@@ -32,7 +32,7 @@
 #define WRITE_GAP_MS 500u        /* 2 writes a second per device at most */
 
 /* What a request of ours is for (tag bits 24-25); n (bits 0-7) is a poll's block or a write's place. */
-enum { TAG_POLL, TAG_READ, TAG_WRITE, TAG_CHECK };
+enum { TAG_POLL, TAG_READ, TAG_WRITE, TAG_CHECK, TAG_FIND };
 enum { W_FREE, W_QUEUED, W_READING, W_WRITING, W_CHECKING };
 enum { WR_OK, WR_UNCHANGED, WR_REFUSED, WR_FAILED, WR_DIFFERS };   /* an EV_WRITE's outcome */
 typedef struct {
@@ -56,6 +56,14 @@ static struct { bool busy; uint8_t rr; uint16_t use; uint32_t since, busy_ms, wi
 static uint32_t s_baud[PORTS];
 static char     s_frame[PORTS][4];      /* "8N1" */
 static void (*s_gone)(int i, const device_t *d);
+#define FIND_MAX 32                /* addresses a search asks at most */
+static D2_BSS struct {
+    bool     used, on;             /* used: there has been one, for the JSON */
+    uint8_t  port, lo, hi, at, tries, gen, blk;
+    uint8_t  found[32], known[32]; /* bit per address */
+    char     profile[25], error[72];
+    device_t d;                    /* its profile (held while it runs), its port's line; replies decoded here */
+} s_find;
 
 void device_init(void)
 {
@@ -63,6 +71,7 @@ void device_init(void)
     memset(s_slot, 0, sizeof s_slot);
     memset(s_port, 0, sizeof s_port);
     memset(s_wq, 0, sizeof s_wq); memset(s_wlast, 0, sizeof s_wlast); s_wseq = 0;
+    memset(&s_find, 0, sizeof s_find);
 }
 
 void device_on_gone(void (*fn)(int i, const device_t *d)) { s_gone = fn; }
@@ -246,6 +255,9 @@ static void block_pdu(const pf_block_t *b, uint8_t pdu[5])
     pdu[0] = b->fn; pdu[1] = (uint8_t)(b->addr >> 8); pdu[2] = (uint8_t)b->addr; pdu[3] = (uint8_t)(b->count >> 8); pdu[4] = (uint8_t)b->count;
 }
 
+/* The data bytes of a block's reply. */
+static size_t block_bytes(const pf_block_t *k) { return k->fn <= 2 ? (k->count + 7u) / 8u : k->count * 2u; }
+
 /* One request of ours into the port's queue; the port is busy until it ends. */
 static bool ask(int port, modbus_t *m, int i, int op, int n, const uint8_t *pdu, uint16_t len)
 {
@@ -314,7 +326,7 @@ static void poll_reply(int port, device_t *d, int b, int st, const uint8_t *pdu,
         miss(d, b, w);
         return;
     }
-    size_t want = k->fn <= 2 ? (k->count + 7u) / 8u : k->count * 2u;
+    size_t want = block_bytes(k);
     if (n < 2 || pdu[0] != k->fn || pdu[1] != want || n != 2 + want) { miss(d, b, "A reply of the wrong size"); return; }
     if (!pf_decode(d->p, b, pdu + 2, want, &d->st)) { miss(d, b, "A reply its profile rejects"); return; }
     d->miss[b] = 0;
@@ -393,10 +405,128 @@ static void write_reply(int port, int i, uint8_t gen, int op, int k, int st, con
     q->stage = W_CHECKING;
 }
 
+/* ---- Finding devices ---- */
+
+static bool find_bit(const uint8_t *set, int a) { return set[a >> 3] >> (a & 7) & 1u; }
+
+static void find_end(const char *why)
+{
+    s_find.on = false;
+    snprintf(s_find.error, sizeof s_find.error, "%s", why);
+    if (s_find.d.p) s_slot[s_find.d.slot].users--;
+    s_find.d.p = NULL;
+}
+
+bool device_find(int port, const char *profile, int lo, int hi, char *err, size_t errlen)
+{
+    device_t *d = &s_find.d;
+#define NO(...) do { if (errlen) snprintf(err, errlen, __VA_ARGS__); return false; } while (0)
+    if (errlen) err[0] = 0;
+    if (s_find.on) NO("A search is already running, on port %u", s_find.port + 1u);
+    if (lo < 1 || hi > 247 || lo > hi) NO("Addresses are 1 to 247, the first no higher than the last");
+    if (hi - lo + 1 > FIND_MAX) NO("Up to %d addresses at once", FIND_MAX);
+    if (port < 0 || port >= PORTS || !bridge_modbus_port(port)) NO("Port %d is off, or not a Modbus gateway", port + 1);
+    if (strlen(profile) >= sizeof d->cfg.profile) NO("No profile '%.24s'", profile);
+    memset(d, 0, sizeof *d);
+    d->cfg.port = (uint8_t)(port + 1);
+    memcpy(d->cfg.profile, profile, strlen(profile) + 1);
+    if (!(d->p = load(d, profile))) NO("%s", d->error);
+    if (line_differs(d)) {
+        line_msg(d, err, errlen);
+        s_slot[d->slot].users--;
+        d->p = NULL;
+        return false;
+    }
+#undef NO
+    s_find.blk = 0;
+    for (int b = d->p->nblock - 1; b >= 0; b--) if (!d->p->block[b].info) s_find.blk = (uint8_t)b;
+    memset(s_find.found, 0, sizeof s_find.found);
+    memset(s_find.known, 0, sizeof s_find.known);
+    for (int i = 0; i < DEVS; i++)                       /* off ones too: they hold their address */
+        if (s_dev[i].used && s_dev[i].cfg.port == port + 1) s_find.known[s_dev[i].cfg.address >> 3] |= (uint8_t)(1u << (s_dev[i].cfg.address & 7));
+    memcpy(s_find.profile, d->cfg.profile, sizeof s_find.profile);
+    s_find.error[0] = 0;
+    s_find.port = (uint8_t)port;
+    s_find.lo = s_find.at = (uint8_t)lo;
+    s_find.hi = (uint8_t)hi;
+    s_find.tries = 0;
+    s_find.gen++;
+    s_find.used = s_find.on = true;
+    return true;
+}
+
+/* The next address to ask, or the end. */
+static void find_next(int port, modbus_t *m, uint32_t now)
+{
+    while (s_find.at <= s_find.hi && find_bit(s_find.known, s_find.at)) s_find.at++;
+    if (s_find.at > s_find.hi) { find_end(""); return; }
+    uint8_t pdu[5];
+    block_pdu(&s_find.d.p->block[s_find.blk], pdu);
+    if (!modbus_local(m, s_find.at, pdu, 5, s_find.d.p->timeout_ms, (uint32_t)TAG_FIND << 24 | (uint32_t)s_find.gen << 16 | s_find.at)) return;
+    s_port[port].busy = true;
+    s_port[port].since = now;
+}
+
+static void find_reply(int port, uint32_t tag, int st, const uint8_t *pdu, size_t n)
+{
+    if (!s_find.on || port != s_find.port || (uint8_t)(tag >> 16) != s_find.gen || (tag & 0xFFu) != s_find.at) return;
+    const pf_block_t *k = &s_find.d.p->block[s_find.blk];
+    size_t want = block_bytes(k);
+    used_line(port, &s_find.d, st == 0 ? n : 0, st != 0);
+    if (st && ++s_find.tries < 2) return;                /* silent: asked once more */
+    pf_state_init(&s_find.d.st);
+    if (!st && n == 2 + want && pdu[0] == k->fn && pdu[1] == want && pf_decode(s_find.d.p, s_find.blk, pdu + 2, want, &s_find.d.st))
+        s_find.found[s_find.at >> 3] |= (uint8_t)(1u << (s_find.at & 7));
+    s_find.at++;
+    s_find.tries = 0;
+}
+
+size_t device_find_json(char *out, size_t max)
+{
+    size_t n = 0;
+    char e[160];
+#define OUT(...) do { int w_ = snprintf(out + n, max - n, __VA_ARGS__); if (w_ < 0 || (size_t)w_ >= max - n) return 0; n += (size_t)w_; } while (0)
+    if (!max) return 0;
+    if (!s_find.used) { OUT("null"); return n; }
+    if (!json_str(s_find.error, e, sizeof e)) return 0;
+    OUT("{\"port\":%u,\"profile\":\"%s\",\"from\":%u,\"to\":%u,\"at\":%u,\"done\":%s,\"found\":[", s_find.port + 1u, s_find.profile,
+        s_find.lo, s_find.hi, s_find.at, s_find.on ? "false" : "true");
+    for (int set = 0; set < 2; set++) {
+        bool first = true;
+        if (set) OUT("],\"known\":[");
+        for (int a = s_find.lo; a <= s_find.hi; a++)
+            if (find_bit(set ? s_find.known : s_find.found, a)) { OUT("%s%d", first ? "" : ",", a); first = false; }
+    }
+    OUT("],\"error\":%s}", e);
+    return n;
+#undef OUT
+}
+
+bool device_profile_scan(const char *profile, int *lo, int *hi)
+{
+    static struct { char id[25]; uint8_t lo, hi; } seen[8];     /* built in: parsed once each */
+    static int nseen;
+    for (int k = 0; k < nseen; k++)
+        if (!strcmp(seen[k].id, profile)) { *lo = seen[k].lo; *hi = seen[k].hi; return true; }
+    size_t n;
+    char e[8];
+    const char *t = profiles_text(profile, &n);
+    if (!t || strlen(profile) >= sizeof seen[0].id || !profile_parse(&s_build, t, n, e, sizeof e)) return false;
+    *lo = s_build.scan_lo;
+    *hi = s_build.scan_hi;
+    if (nseen < 8) {
+        memcpy(seen[nseen].id, profile, strlen(profile) + 1);
+        seen[nseen].lo = s_build.scan_lo;
+        seen[nseen++].hi = s_build.scan_hi;
+    }
+    return true;
+}
+
 void device_reply(int port, uint32_t tag, int st, const uint8_t *pdu, size_t n)
 {
-    int op = (int)(tag >> 24 & 3u), i = (int)(tag >> 8 & 0xFFu), k = (int)(tag & 0xFFu);
+    int op = (int)(tag >> 24 & 7u), i = (int)(tag >> 8 & 0xFFu), k = (int)(tag & 0xFFu);
     if (port >= 0 && port < PORTS) s_port[port].busy = false;
+    if (op == TAG_FIND) { find_reply(port, tag, st, pdu, n); return; }
     if (i >= DEVS || port < 0 || port >= PORTS) return;
     if (op != TAG_POLL) { write_reply(port, i, (uint8_t)(tag >> 16), op, k, st, pdu, n); return; }
     device_t *d = &s_dev[i];
@@ -497,14 +627,22 @@ void device_poll(void)
     uint32_t now = HAL_GetTick();
     wr_sweep();
     for (int port = 0; port < PORTS; port++) {
-        uint16_t turn = 0;
-        bool any = false;
+        modbus_t *m = bridge_modbus_port(port);
+        bool finding = s_find.on && s_find.port == port;
+        if (finding && (!m || line_differs(&s_find.d))) {   /* the port changed under it */
+            char w[72];
+            if (m) line_msg(&s_find.d, w, sizeof w);
+            else snprintf(w, sizeof w, "Port %d is off, or not a Modbus gateway", port + 1);
+            find_end(w);
+            finding = false;
+        }
+        uint16_t turn = finding ? s_find.d.p->turn_ms : 0;
+        bool any = finding;
         for (int i = 0; i < DEVS; i++)
             if (s_dev[i].p && s_dev[i].cfg.port == port + 1) {
                 any = true;
                 if (s_dev[i].p->turn_ms > turn) turn = s_dev[i].p->turn_ms;
             }
-        modbus_t *m = bridge_modbus_port(port);
         if (!any) {                                  /* nothing of ours: no extra quiet, no use */
             if (m) m->turn_us = 0;
             s_port[port].use = 0;
@@ -543,7 +681,8 @@ void device_poll(void)
         if (s_port[port].busy && now - s_port[port].since < LOST_MS) continue;
         if (s_port[port].busy) wr_lost(port);               /* its end never came */
         s_port[port].busy = false;
-        if (!write_next(port, m, now)) submit(port, m, now);
+        if (finding) find_next(port, m, now);              /* polls and writes wait for it */
+        else if (!write_next(port, m, now)) submit(port, m, now);
     }
 }
 

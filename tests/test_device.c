@@ -246,6 +246,73 @@ int main(void)
         Ln = 0; M[1].qn = 0; M[1].state = MB_IDLE;
     }
 
+    /* Finding devices: each address of the range asked for the profile's first block, again
+     * if silent; found if its reply is one the profile accepts. Addresses in use on the port
+     * are not asked, and its polls wait meanwhile. */
+    {
+        char e[96];
+        Ln = 0; M[1].qn = 0; M[1].state = MB_IDLE;
+        assert(device_find_json(j, sizeof j) && !strcmp(j, "null"));                   /* none yet */
+        assert(!device_find(1, "eg4-bms", 1, 33, e, sizeof e) && strstr(e, "32"));     /* too many at once */
+        assert(!device_find(1, "eg4-bms", 0, 4, e, sizeof e) && strstr(e, "1 to 247"));
+        assert(!device_find(1, "eg4-bms", 9, 4, e, sizeof e) && strstr(e, "1 to 247"));
+        assert(!device_find(2, "eg4-bms", 1, 4, e, sizeof e) && strstr(e, "Port 3 is off, or not a Modbus gateway"));
+        assert(!device_find(1, "nope", 1, 4, e, sizeof e) && strstr(e, "No profile 'nope'"));
+        c.port[1].baud = 19200;
+        device_configure(&c);
+        assert(!device_find(1, "eg4-bms", 1, 4, e, sizeof e) && !strcmp(e, "The profile wants 9600 8N1; the port is 19200 8N1"));
+        c.port[1].baud = 9600;
+        device_configure(&c);
+        assert(device_find_json(j, sizeof j) && !strcmp(j, "null"));                   /* refusals leave nothing */
+        Ln = 0; M[1].qn = 0; M[1].state = MB_IDLE;
+
+        uint32_t polls0 = device_get(0)->polls + device_get(1)->polls;
+        t_now += 60000;                                                                  /* every block of theirs overdue */
+        assert(device_find(1, "eg4-bms", 1, 8, e, sizeof e));
+        assert(!device_find(1, "eg4-bms", 1, 8, e, sizeof e) && strstr(e, "already"));
+        assert(device_find_json(j, sizeof j) && json_ok(j) && strstr(j, "\"done\":false") && strstr(j, "\"port\":2"));
+        /* 1: silent, then answers; 2 and 3: in use; 4, 7, 8: silent; 5: answers; 6: an error reply */
+        int asked[17] = { 0 };
+        for (int step = 0; step < 60; step++) {
+            run();
+            if (!Ln) break;
+            assert(Ln == 8 && L[0] >= 1 && L[0] <= 8 && L[1] == 3 && (L[2] << 8 | L[3]) == 0 && (L[4] << 8 | L[5]) == 18);
+            uint8_t u = L[0];
+            asked[u]++;
+            Ln = 0;
+            if ((u == 1 && asked[1] == 2) || u == 5) {
+                size_t k = live1(pdu, 5300);
+                uint8_t f[60] = { u };
+                memcpy(f + 1, pdu, k);
+                answer(f, k + 1);
+            } else if (u == 6) {
+                answer((const uint8_t[]){ 6, 0x83, 2 }, 3);
+            } else {
+                t_now += 1100;
+                modbus_poll(&M[1], t_now, 1000000, true);                                /* no reply */
+            }
+        }
+        assert(asked[1] == 2 && !asked[2] && !asked[3] && asked[4] == 2 && asked[5] == 1 && asked[6] == 1 && asked[7] == 2 && asked[8] == 2);
+        assert(device_get(0)->polls + device_get(1)->polls == polls0);                   /* polls waited */
+        n = device_find_json(j, sizeof j);
+        assert(n && json_ok(j) && strstr(j, "\"profile\":\"eg4-bms\"") && strstr(j, "\"from\":1,\"to\":8") && strstr(j, "\"done\":true") &&
+               strstr(j, "\"found\":[1,5]") && strstr(j, "\"known\":[2,3]") && strstr(j, "\"error\":\"\""));
+        for (size_t k = 0; k < n; k++) assert(!device_find_json(j, k));                 /* never cut short */
+        run();                                                                           /* polls go on */
+        assert(Ln == 8 && (L[0] == 0x10 || L[0] == 2));
+        Ln = 0; M[1].qn = 0; M[1].state = MB_IDLE;
+        int lo, hi;
+        assert(device_profile_scan("eg4-bms", &lo, &hi) && lo == 1 && hi == 16 && !device_profile_scan("nope", &lo, &hi));
+
+        /* The port turned off midway: the search ends, saying why. */
+        assert(device_find(1, "eg4-bms", 4, 4, e, sizeof e));
+        on[1] = false;
+        device_poll();
+        on[1] = true;
+        assert(device_find_json(j, sizeof j) && strstr(j, "\"done\":true") && strstr(j, "Port 2 is off"));
+        Ln = 0; M[1].qn = 0; M[1].state = MB_IDLE;
+    }
+
     /* The last device on a port removed: no extra quiet, no line use. */
     device_reply(1, tag(0, 0), -1, NULL, 0);
     t_now += 61000;

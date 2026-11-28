@@ -65,7 +65,7 @@ typedef struct { uint32_t value; uint16_t name; } pf_vname_t;
     uint16_t id, name, maker; \
     uint32_t baud; \
     char     frame[4]; \
-    uint8_t  stale; \
+    uint8_t  stale, scan_lo, scan_hi;   /* scan: the addresses a search of a port asks (1..16) */ \
     uint16_t timeout_ms, turn_ms; \
     uint8_t  nblock, nreject, nstr; \
     uint16_t nfield, nvname, narg, npool;

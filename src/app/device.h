@@ -46,6 +46,17 @@ size_t device_value(const device_t *d, int f, char *out, size_t max);
  * one gone since part 0 gives only the closing "]}" in part 2. */
 int   device_json_part(int i, int k, char *out, size_t max);
 size_t device_json(int i, char *out, size_t max);   /* all of it; 0 if it does not fit */
+/* Searches port (0-based) for devices of `profile` at addresses lo..hi, at most 32 at once:
+ * each is asked for the profile's first block that is not info (a read), again if it does
+ * not answer, and found if its reply is one the profile accepts. Addresses of the port's
+ * devices are not asked; the port's polls and writes wait meanwhile. False, with why in
+ * err, if it cannot start. */
+bool  device_find(int port, const char *profile, int lo, int hi, char *err, size_t errlen);
+/* The last search: {"port","profile","from","to","at","done","found":[..],"known":[..],"error"},
+ * "known" the addresses in use, not asked; or null if there has been none. 0 if it does not fit. */
+size_t device_find_json(char *out, size_t max);
+/* A built-in profile's addresses for a search (its `scan`, else 1..16). False: no such profile. */
+bool  device_profile_scan(const char *profile, int *lo, int *hi);
 /* Told before device i is removed or changed (devmqtt.c, to clear it from HA). It may
  * hold the device's profile meanwhile, so that it stays loaded. */
 void  device_on_gone(void (*fn)(int i, const device_t *d));

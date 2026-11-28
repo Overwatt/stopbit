@@ -256,8 +256,9 @@ use: nothing reaches the line.
 
 A device is a profile, a port and an address (1 to 247). The gateway polls it over RS485
 and publishes its values to MQTT with Home Assistant discovery, which replaces one ESP32
-per device. Two profiles are built in: `eg4-bms` (EG4 LifePower4 / LL battery) and
-`eg4-hybrid` (EG4 18kPV and FlexBOSS inverters). A profile's controls can be written (see
+per device. Three profiles are built in: `eg4-bms` (an EG4 LifePower4 / LL battery on its
+own RS485 port), `eg4-bms-parallel` (the same packs on their parallel bus, the gateway as
+master) and `eg4-hybrid` (EG4 18kPV and FlexBOSS inverters). A profile's controls can be written (see
 [Controls](#controls)). The profile format is in [profiles/README.md](../profiles/README.md).
 
 The port should be a Modbus gateway (`portN.mode=modbus`) with its usual local port. It
@@ -283,6 +284,25 @@ port is ..." and polling continues.
 tools/n540.py $H set port2.enabled=1 port2.mode=modbus port2.local_port=502 \
   dev1.profile=eg4-bms dev1.name=pack1 dev1.port=2 dev1.address=16
 ```
+
+### Finding devices
+
+**Find devices** on the Devices page searches one Modbus gateway port for devices of one
+profile: each address of the range is asked for the profile's first read (a read only), again
+if it does not answer, and counts as found if its reply is one the profile accepts. Addresses
+of the port's devices are not asked; its polls and writes wait meanwhile. Up to 32 addresses
+at once; the range starts as the profile's own (`scan`, else 1 to 16). What answered is
+listed, and **Add the ticked devices** adds them as the prefix and the address (`pack2`,
+shown as "Pack 2"), on, with controls off: ordinary `devN.` settings, so nothing is searched
+at start-up.
+
+`POST /api/devices/find` starts one (`port=N`, `profile=ID`, and `from=A`, `to=B` if not the
+profile's range, one a line; signed as other changes). `GET /api/devices` gives each profile's
+range (`"scan"`) and the last search (`"find"`: port, profile, from, to, the address being
+asked, done, found, the addresses already in use, and why it stopped, if it did).
+
+On a bus with a master of its own (an EG4 pack at DIP address 1), the gateway's requests
+collide with it: find and poll only where the gateway is the only master.
 
 | Setting | Values |
 |---|---|

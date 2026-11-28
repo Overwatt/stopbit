@@ -55,6 +55,7 @@ int main(void)
         "stale 3\n"
         "timeout 500ms\n"
         "turnaround 50ms\n"
+        "scan 2..15\n"
         "block live hold 0x0000 18 10s\n"
         "block more input 100 4 2m\n"
         "block flags coil 0 16 1h info\n"
@@ -79,6 +80,7 @@ int main(void)
     if (!parse(ok)) { puts(err); assert(0); }
     assert(!strcmp(pf_str(&P, P.id), "test-dev") && !strcmp(pf_str(&P, P.name), "Test device") && !strcmp(pf_str(&P, P.maker), "ACME"));
     assert(P.baud == 19200 && !strcmp(P.frame, "8E1") && P.stale == 3 && P.timeout_ms == 500 && P.turn_ms == 50);
+    assert(P.scan_lo == 2 && P.scan_hi == 15);
     assert(P.nblock == 3 && P.block[0].fn == 3 && P.block[0].count == 18 && P.block[0].period_ms == 10000);
     assert(P.block[1].fn == 4 && P.block[1].addr == 100 && P.block[1].period_ms == 120000 && !P.block[1].info);
     assert(P.block[2].fn == 1 && P.block[2].period_ms == 3600000 && P.block[2].info);
@@ -123,6 +125,14 @@ int main(void)
     bad("profile t 1\nname x\n", "line 2: the name must be \"quoted\", 1 to 40 characters");
     bad("profile t 1\nline 9600 8X1\n", "line 2: bad line settings '8X1'");
     bad("profile t 1\ntimeout 10ms\n", "line 2: timeout must be 50ms to 10000ms");
+    /* scan: the addresses a search of a port asks by default; 1..16 unless given. */
+    assert(parse("profile t 1\nblock b hold 0 1 10s\nsensor v \"V\" b 0 u16\n") && P.scan_lo == 1 && P.scan_hi == 16);
+    assert(parse("profile t 1\nscan 247..247\nblock b hold 0 1 10s\nsensor v \"V\" b 0 u16\n") && P.scan_lo == 247 && P.scan_hi == 247);
+    bad("profile t 1\nscan 0..15\n", "line 2: scan needs addresses lo..hi, 1 to 247");
+    bad("profile t 1\nscan 2..248\n", "line 2: scan needs addresses lo..hi, 1 to 247");
+    bad("profile t 1\nscan 9..3\n", "line 2: scan needs addresses lo..hi, 1 to 247");
+    bad("profile t 1\nscan 5\n", "line 2: scan needs addresses lo..hi, 1 to 247");
+    bad("profile t 1\nscan 2..15 3\n", "line 2: scan needs one value");
     bad("profile t 1\nblock b hold 0 0 10s\n", "line 2: a block of holding or input registers counts 1 to 125");
     bad("profile t 1\nblock b hold 0 126 10s\n", "line 2: a block of holding or input registers counts 1 to 125");
     bad("profile t 1\nblock b fifo 0 2 10s\n", "line 2: unknown block kind 'fifo'");

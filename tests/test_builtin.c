@@ -202,6 +202,38 @@ int main(void)
     assert(!pf_command(&P, F("ac_charge_rate"), "26", &w, why, sizeof why));
     assert(!pf_command(&P, F("ac_charge_by"), "2", &w, why, sizeof why) && !strcmp(why, "not a control"));
     assert(pf_command(&P, F("ac_charge_start_1"), "07:30", &w, why, sizeof why) && w.addr == 68 && w.value[0] == 0x1E07);
+
+    /* ---- EG4 packs on their parallel bus, the gateway as master: one read of 40 a pack ---- */
+    t = profiles_text("eg4-bms-parallel", &n);
+    assert(t && profile_parse(&B, t, n, err, sizeof err));
+    profile_view(&B, &P);
+    assert(P.baud == 19200 && !strcmp(P.frame, "8N1") && P.turn_ms >= 50 && P.timeout_ms >= 300 && P.scan_lo == 2 && P.scan_hi == 15);
+    assert(P.block[0].fn == 3 && P.block[0].addr == 0 && P.block[0].count == 40 && P.block[0].period_ms <= 5000 && !P.block[0].info);
+    assert(P.nblock == 2 && P.block[1].addr == 0x75 && P.block[1].count == 4 && P.block[1].info && P.block[1].period_ms >= 3600000);
+    pf_state_init(&S);
+    {   /* 53.31 V, -1.20 A, cells 3.331 .. 3.346, temps, 150 Ah left, 100 A, SOH 98, SOC 76, discharging,
+         * warning 0x0001, no protection or error, 300 cycles, 0x1F-0x20 = 100 Ah in mA*s, temps 1-6,
+         * 16 cells, design 200.0 Ah, cells 3 and 7 balancing, 120 A */
+        uint16_t r[40] = { 5331, 65416 };
+        for (int k = 0; k < 16; k++) r[2 + k] = (uint16_t)(3331 + k);
+        const uint16_t tail[22] = { 31, 25, (uint16_t)-3, 150, 100, 98, 76, 0x8002, 0x0001, 0, 0, 0, 300,
+                                    (uint16_t)(360000000u >> 16), (uint16_t)360000000u, 0x19E7, 0x1A1B, 0x1C1D, 16, 2000, 0x0044, 120 };
+        memcpy(r + 18, tail, sizeof tail);
+        assert(pf_decode(&P, profile_block(&P, "live"), d, regs(d, r, 40), &S));
+        assert(near(V("total_voltage"), 53.31f) && near(V("current"), -1.2f) && near(V("cell_voltage_1"), 3.331f) && near(V("cell_voltage_16"), 3.346f));
+        assert(V("pcb_temperature") == 31 && V("avg_temperature") == 25 && V("max_temperature") == -3 && V("remaining_capacity") == 150);
+        assert(V("max_charge_current") == 100 && V("state_of_health") == 98 && V("state_of_charge") == 76);
+        assert(!strcmp(text("status"), "Discharging") && V("heating") == 1 && !strcmp(text("warnings"), "Pack OV"));
+        assert(!strcmp(text("protection"), "None") && !strcmp(text("error"), "None"));
+        assert(V("cycle_count") == 300 && near(V("full_charge_capacity"), 100.0f));
+        assert(V("temperature_1") == 25 && V("temperature_2") == -25 && V("temperature_6") == 29);
+        assert(V("cell_count") == 16 && near(V("design_capacity"), 200.0f) && !strcmp(text("balancing"), "3; 7") && V("max_discharge_current") == 120);
+        assert(near(V("power"), -63.972f) && near(V("discharging_power"), 63.972f) && near(V("delta_cell_voltage"), 0.015f));
+        assert(V("min_voltage_cell") == 1 && V("max_voltage_cell") == 16 && V("charging") == 1 && V("discharging") == 1);
+        r[0] = 0;
+        assert(!pf_decode(&P, profile_block(&P, "live"), d, regs(d, r, 40), &S));       /* no voltage: not used */
+        assert(pf_decode(&P, profile_block(&P, "firmware"), d, str(d, "Z02T13\xFF\x04", 4), &S) && !strcmp(text("firmware_version"), "Z02T13"));   /* padded as the packs pad it */
+    }
     puts("builtin: ok");
     return 0;
 }

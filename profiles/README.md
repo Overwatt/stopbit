@@ -15,6 +15,7 @@ line 9600 8N1                           # checked against the port: a mismatch i
 stale 5                                 # misses before a block's values are unavailable (5)
 timeout 1000ms                          # a reply may take this long (1000ms)
 turnaround 50ms                         # quiet on the line before any request (0ms)
+scan 1..16                              # addresses a search of a port asks (1..16)
 
 block live1  hold 0x0000 18 10s
 block live2  hold 0x0012 21 10s
@@ -111,8 +112,30 @@ build, and `tests/test_builtin.c` checks it parses.
 
 | Profile | Device | From | Tried on the device |
 |---|---|---|---|
-| `eg4-bms` | EG4 LifePower4 / LL battery | github.com/RAR/esphome-eg4-bms | yes |
+| `eg4-bms` | EG4 LifePower4 / LL battery, on its own RS485 port | github.com/RAR/esphome-eg4-bms | yes |
+| `eg4-bms-parallel` | EG4 LifePower4 / LL batteries on their parallel bus, the gateway as master | read from the packs on the bus | not yet |
 | `eg4-hybrid` | EG4 18kPV and FlexBOSS hybrid inverters | EG4's "18KPV-12LV Modbus Protocol", read on two FlexBOSS | yes; one setting written on a FlexBOSS |
+
+## eg4-bms-parallel
+
+The packs' parallel bus: RS485 on their paralleling RJ45s (pin 1 A, pin 2 B, pin 8 ground),
+Modbus RTU 19200 8N1, function 3 only. No pack may be at DIP address 1: that pack becomes the
+bus's master, polls the others and answers no one, and the gateway's requests would collide
+with its own. The others answer at their DIP addresses, 2 to 15 (`scan 2..15`).
+
+- One read of 40 holding registers from 0x0000 a pack, every 5 s (the master pack reads 54;
+  the last 14 hold nothing used); 50 ms between requests, 500 ms for a reply. Four packs use
+  about 8% of the line.
+- The values are those of `eg4-bms` for the same registers, with these differences: 0x1F-0x20
+  is the full-charge capacity (mA·s, shown in Ah), 0x25 the design capacity (`eg4-bms` calls
+  it full capacity), 0x24 the cell count as the pack gives it, 0x26 the cells balancing
+  ("3; 7"), 0x27 the max discharge current (inferred).
+- The firmware string at 0x75 (4 registers, padded with 0xFF and 0x04, which are left out),
+  once an hour. Model and serial are not on this bus (zeros).
+- Only reads: the profile has no controls. A write or broadcast on this bus (EG4's rapid
+  shutdown, function 6 to address 255) can open every pack's breaker. Give the port's
+  listener an access list that only reads (`0.0.0.0/0 read`): Modbus TCP clients then get
+  functions 1 to 4 only.
 
 ## eg4-hybrid
 

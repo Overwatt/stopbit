@@ -759,6 +759,18 @@ static bool st_head(ps_t *s, const char *w)
         return true;
     }
     if (!strcmp(w, "timeout")) return ms_of(s->tok[1], 50, 10000, &p->timeout_ms) || fail(s, "timeout must be 50ms to 10000ms");
+    if (!strcmp(w, "scan")) {                       /* lo..hi */
+        const char *t = s->tok[1], *dd = strstr(t, "..");
+        char a[8];
+        int64_t lo, hi;
+        if (!dd || (size_t)(dd - t) >= sizeof a) return fail(s, "scan needs addresses lo..hi, 1 to 247");
+        memcpy(a, t, (size_t)(dd - t));
+        a[dd - t] = 0;
+        if (!num_i(a, 1, 247, &lo) || !num_i(dd + 2, 1, 247, &hi) || lo > hi) return fail(s, "scan needs addresses lo..hi, 1 to 247");
+        p->scan_lo = (uint8_t)lo;
+        p->scan_hi = (uint8_t)hi;
+        return true;
+    }
     return ms_of(s->tok[1], 0, 1000, &p->turn_ms) || fail(s, "turnaround must be 0ms to 1000ms");
 }
 
@@ -768,6 +780,8 @@ bool profile_parse(pf_build_t *p, const char *text, size_t n, char *err, size_t 
     memset(p, 0, sizeof *p);
     p->npool = 1;
     p->stale = 5;
+    p->scan_lo = 1;
+    p->scan_hi = 16;
     p->timeout_ms = 1000;
     memset(&s, 0, sizeof s);
     s.p = p;
@@ -793,7 +807,7 @@ bool profile_parse(pf_build_t *p, const char *text, size_t n, char *err, size_t 
         if (first && strcmp(w, "profile")) return fail(&s, "the first statement must be: profile id 1");
         if (!first && !strcmp(w, "profile")) return fail(&s, "profile is given twice");
         if (!strcmp(w, "profile") || !strcmp(w, "name") || !strcmp(w, "maker") || !strcmp(w, "line") ||
-            !strcmp(w, "stale") || !strcmp(w, "timeout") || !strcmp(w, "turnaround")) ok = st_head(&s, w);
+            !strcmp(w, "stale") || !strcmp(w, "timeout") || !strcmp(w, "turnaround") || !strcmp(w, "scan")) ok = st_head(&s, w);
         else if (!strcmp(w, "block")) ok = st_block(&s);
         else if (!strcmp(w, "sensor")) ok = st_sensor(&s);
         else if (!strcmp(w, "binary")) ok = st_binary(&s);

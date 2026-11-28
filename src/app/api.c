@@ -504,7 +504,15 @@ int api_devices(uint32_t part, char *out, size_t max)
         for (int i = 0; i < DEVS; i++) if (device_get(i)) seen |= 1u << i;
         OUT("{\"profiles\":[");
         for (int i = 0; profiles_id(i); i++) OUT("%s\"%s\"", i ? "," : "", profiles_id(i));
-        OUT("],\"line_use\":[%u,%u,%u,%u],\"devices\":[", device_line_use(0), device_line_use(1), device_line_use(2), device_line_use(3));
+        OUT("],\"scan\":{");                            /* each profile's addresses for a search */
+        bool first = true;
+        for (int i = 0, lo, hi; profiles_id(i); i++)
+            if (device_profile_scan(profiles_id(i), &lo, &hi)) { OUT("%s\"%s\":[%d,%d]", first ? "" : ",", profiles_id(i), lo, hi); first = false; }
+        OUT("},\"find\":");
+        size_t fw = device_find_json(out + n, max - n);
+        if (!fw) return -2;
+        n += fw;
+        OUT(",\"line_use\":[%u,%u,%u,%u],\"devices\":[", device_line_use(0), device_line_use(1), device_line_use(2), device_line_use(3));
         return (int)n;
     }
     if (part <= DEVS * DEV_PARTS) {
@@ -619,16 +627,45 @@ int api_get(const char *path, char *out, size_t max)
     return n;
 }
 
+/* POST /api/devices/find: "port=N", "profile=ID", and "from=A", "to=B" (else the profile's
+ * own range), one a line. The search runs on; GET /api/devices shows it ("find"). */
+static const char *post_find(api_req_t *rq, char *out, size_t max)
+{
+    char profile[32] = "";
+    long port = 0, from = -1, to = -1;
+    for (char *l = rq->body; l && *l;) {
+        char *e = strchr(l, '\n'), *v;
+        if (e) *e = 0;
+        if ((v = strchr(l, '='))) {
+            *v++ = 0;
+            if (!strcmp(l, "port")) port = strtol(v, NULL, 10);
+            else if (!strcmp(l, "profile")) snprintf(profile, sizeof profile, "%s", v);
+            else if (!strcmp(l, "from")) from = strtol(v, NULL, 10);
+            else if (!strcmp(l, "to")) to = strtol(v, NULL, 10);
+        }
+        l = e ? e + 1 : NULL;
+    }
+    int lo, hi;
+    if (port < 1 || port > PORTS) { snprintf(out, max, "Choose a port, 1 to %d", PORTS); return "400 Bad Request"; }
+    if (!device_profile_scan(profile, &lo, &hi)) { snprintf(out, max, "No profile '%.24s'", profile); return "400 Bad Request"; }
+    if (from >= 0) lo = from > 999 ? 999 : (int)from;
+    if (to >= 0) hi = to > 999 ? 999 : (int)to;
+    if (!device_find((int)port - 1, profile, lo, hi, out, max)) return "400 Bad Request";
+    snprintf(out, max, "{}");
+    return "200 OK";
+}
+
 bool api_is_post(const char *path)
 {
     return !strcmp(path, "/api/config") || !strcmp(path, "/api/password") ||
            !strcmp(path, "/api/keep") || !strcmp(path, "/api/check") || !strcmp(path, "/api/cli") ||
-           !strcmp(path, "/api/tls") || !strcmp(path, "/api/acme");
+           !strcmp(path, "/api/tls") || !strcmp(path, "/api/acme") || !strcmp(path, "/api/devices/find");
 }
 
 const char *api_post(const char *path, api_req_t *rq, char *out, size_t max)
 {
     if (!strcmp(path, "/api/config")) return post_config(rq, out, max);
+    if (!strcmp(path, "/api/devices/find")) return post_find(rq, out, max);
     if (!strcmp(path, "/api/cli")) {
         cli_run(rq->body, out, max);
         return "200 OK";

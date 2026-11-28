@@ -223,7 +223,7 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-w
   <table class="stack log"><colgroup><col style="width:230px"><col></colgroup><thead><tr><th>When</th><th>What happened</th></tr></thead><tbody id="evrows"><tr><td colspan="2">Reading…</td></tr></tbody></table>
   <div class="acts" style="margin-top:18px"><button id="evmore" type="button" hidden>Older</button></div>
   <p class="hint">Kept in the gateway through restarts and power cuts: the last 200 or so.</p></div>
- <div id="p-devices" hidden><div class="top"><a class="back" href="#status">All stations</a><div class="head"><h2>Devices</h2><button id="devadd" class="primary" type="button" data-auth="">Add device</button></div><p class="say" id="dsay"></p></div>
+ <div id="p-devices" hidden><div class="top"><a class="back" href="#status">All stations</a><div class="head"><h2>Devices</h2><div class="acts"><button id="devfind" type="button" data-auth="">Find devices</button><button id="devadd" class="primary" type="button" data-auth="">Add device</button></div></div><p class="say" id="dsay"></p></div>
   <table class="stack" id="devrows"></table>
   <section id="devone" hidden><div class="head"><h3 id="devname"></h3><button id="devedit" type="button" data-auth="">Edit</button><button id="devtoggle" type="button" data-auth="">Turn off</button><button id="devdel" class="danger" type="button" data-auth="">Remove</button></div><p class="hint" id="devwhy"></p><table class="stack" id="devvals"></table></section>
   <section id="devform" hidden></section>
@@ -724,8 +724,46 @@ function drawDevices(){if(!devs||page!=="devices")return;const D=devs.devices,on
  if(d&&!devEd){put($("devname"),d.label||d.name);$("devtoggle").textContent=d.enabled?"Turn off":"Turn on";
   put($("devwhy"),!d.enabled?"Off: not read, and not in Home Assistant. Its settings are kept.":plural(d.polls,"read")+", "+d.misses.toLocaleString()+(d.misses===1?" miss":" misses")+(d.why?". Last: "+d.why:"")+".");
   fillRows($("devvals"),["Value","Now"],(d.values||[]).map(v=>[v[1],devVal(v[2],v[3])]))}
- $("devform").hidden=!devEd;authUI()}   /* the form is built when opened, so a refresh does not wipe what is typed */
-function devOpen(d){devEd=d;if(d)$("devform").replaceChildren(devForm(d));drawDevices()}
+ $("devform").hidden=!devEd;drawFind();authUI()}   /* the form is built when opened, so a refresh does not wipe what is typed */
+function devOpen(d){devEd=d;if(d)$("devform").replaceChildren(d.find?findForm():devForm(d));drawDevices()}
+/* Finding devices: a search of one Modbus port, one address at a time (POST /api/devices/find);
+ * its progress and what answered come back in /api/devices ("find"). */
+function findForm(){const mb=cfg.ports.map((p,i)=>[i+1,p]).filter(([,p])=>p.mode==="modbus"),rng=id=>(devs.scan||{})[id]||[1,16];
+ const f=el("form",{},el("h3",{},"Find devices"),
+  el("div",{class:"grid-f"},
+   el("label",{},"Port",el("select",{name:"port"},...mb.map(([n,p])=>el("option",{value:n},n+" "+(p.name||"Port "+n))))),
+   el("label",{},"Profile",el("select",{name:"profile",onchange(){const r=rng(this.value);f.elements.from.value=r[0];f.elements.to.value=r[1]}},...devs.profiles.map(p=>el("option",{value:p},p)))),
+   el("label",{},"From address",el("input",{name:"from",type:"number",min:1,max:247,required:true})),
+   el("label",{},"To address",el("input",{name:"to",type:"number",min:1,max:247,required:true})),
+   el("label",{},"Names start with",el("input",{name:"prefix",value:"dev",maxLength:20,required:true,pattern:"[a-z0-9_\\-]+",title:"a-z, 0-9, _ and -"}))),
+  el("p",{class:"hint"},mb.length?"Each address is asked once for the profile's first read, and again if it does not answer. The port's devices wait meanwhile. Up to 32 addresses.":"First set a port to Modbus gateway."),
+  el("div",{id:"findres"}),
+  el("div",{class:"acts"},el("button",{class:"primary",id:"findgo","data-auth":""},"Search"),el("button",{type:"button",onclick(){devEd=null;drawDevices()}},"Close"),el("p",{class:"msg",role:"status"})));
+ const r=rng(f.elements.profile.value);f.elements.from.value=r[0];f.elements.to.value=r[1];
+ f.onsubmit=async ev=>{ev.preventDefault();const e=f.elements,m=f.querySelector(".msg");
+  say(m,"Starting…");try{await post("/api/devices/find",["port="+e.port.value,"profile="+e.profile.value,"from="+e.from.value,"to="+e.to.value].join("\n"));say(m,"");await devices(true)}catch(x){say(m,x.message,"bad")}};
+ return f}
+function drawFind(){const box=$("findres"),F=devs&&devs.find;if(!box)return;
+ const go=$("findgo"),pick=!!(F&&F.done&&!F.error&&F.found.length);   /* with a list to add from, searching again is secondary */
+ go.className=pick?"":"primary";go.textContent=F&&F.done?"Search again":"Search";
+ if(!F){box.replaceChildren();return}
+ const key=JSON.stringify(F);if(box.dataset.key===key)return;box.dataset.key=key;   /* redrawn only when it changes: ticks survive a refresh */
+ const where="port "+F.port+", addresses "+F.from+"–"+F.to;
+ if(!F.done){box.replaceChildren(el("p",{class:"hint"},"Asking address "+F.at+" ("+where+")…"));setTimeout(()=>devices(true),1000);return}
+ const said=F.error?F.error:(F.found.length?plural(F.found.length,"device")+" answered":"No device answered")+" on "+where+(F.known.length?"; already added: "+F.known.join(", "):"")+".";
+ if(F.error||!F.found.length){box.replaceChildren(el("p",{class:F.error?"hint warn":"hint"},said));return}
+ box.replaceChildren(el("p",{class:"hint"},said),
+  el("div",{class:"checks",style:"margin:8px 0 12px"},...F.found.map(a=>el("label",{class:"check"},el("input",{type:"checkbox",name:"addr",value:a,checked:true}),el("span",{},"Address "+a)))),
+  el("div",{class:"acts",style:"margin-bottom:24px"},el("button",{type:"button",class:"primary","data-auth":"",onclick:addFound},"Add the ticked devices"),el("p",{class:"msg",role:"status",id:"findmsg"})));
+ authUI()}
+async function addFound(){const f=$("devform").querySelector("form"),F=devs.find,pre=f.elements.prefix.value.trim(),m=$("findmsg");
+ const want=[...f.querySelectorAll("input[name=addr]:checked")].map(x=>+x.value);if(!want.length)return say(m,"Tick at least one.","bad");
+ if(!/^[a-z0-9_-]+$/.test(pre))return say(m,"Names may have a-z, 0-9, _ and -.","bad");
+ const free=[...Array(16).keys()].map(k=>k+1).filter(k=>!devs.devices.some(x=>x.n===k));
+ if(free.length<want.length)return say(m,"Only "+free.length+" of 16 places are free.","bad");
+ const cap=pre.charAt(0).toUpperCase()+pre.slice(1),
+  L=want.flatMap((a,k)=>{const d="dev"+free[k]+".";return[d+"profile="+F.profile,d+"name="+pre+a,d+"label="+cap+" "+a,d+"port="+F.port,d+"address="+a,d+"enabled=1",d+"controls=0"]});
+ say(m,"Adding…");try{await post("/api/config",L.join("\n"));devEd=null;await devices(true)}catch(x){say(m,x.message,"bad")}}
 function devForm(d){const mb=cfg.ports.map((p,i)=>[i+1,p]).filter(([,p])=>p.mode==="modbus");
  const f=el("form",{},el("h3",{},d.n?"Edit "+(d.label||d.name):"Add a device"),
   el("div",{class:"grid-f"},
@@ -747,6 +785,7 @@ function devForm(d){const mb=cfg.ports.map((p,i)=>[i+1,p]).filter(([,p])=>p.mode
   say(m,"Saving…");try{await post("/api/config",L.join("\n"));devEd=null;devSel=n;await devices(true)}catch(x){say(m,x.message,"bad")}};
  return f}
 $("devadd").onclick=()=>devOpen({});
+$("devfind").onclick=()=>devOpen({find:true});
 $("devedit").onclick=()=>devOpen(devs.devices.find(x=>x.n===devSel)||null);
 $("devtoggle").onclick=async()=>{const d=devs.devices.find(x=>x.n===devSel);if(!d)return;
  try{await post("/api/config","dev"+d.n+".enabled="+(d.enabled?0:1));await devices(true)}catch(e){say($("devwhy"),e.message,"bad")}};
