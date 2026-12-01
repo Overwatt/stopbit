@@ -1,10 +1,11 @@
 #!/bin/sh
 # Load loader_ram.bin into AXI SRAM over SWD and start it. Writes no flash.
-# usage: tools/ramrun.sh [host-with-stlink]
+# usage: tools/ramrun.sh [host-with-stlink] [build-dir]
 set -e
 H=${1:-swd-host}
 D=$(cd "$(dirname "$0")/.." && pwd)
-B=$D/build/loader_ram.bin
+B=${2:-$D/build}/loader_ram.bin
+case "$2" in /*) ;; ?*) B=$D/$2/loader_ram.bin;; esac
 SP=0x$(xxd -e -l 4 "$B" | awk '{print $2}')
 PC=0x$(xxd -e -s 4 -l 4 "$B" | awk '{print $2}')
 scp -q "$B" "$H":n540_dumps/loader_ram.bin

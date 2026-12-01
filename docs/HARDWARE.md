@@ -1,6 +1,6 @@
-# Hardware notes — USR-N540
+# Hardware notes — USR-N540 and USR-N580
 
-What we know about the board, how to access the stock unit, and the pin map we
+What we know about the N540 board, how to access the stock unit, and the pin map we
 still have to recover. The authoritative, machine-readable pin map is
 [`src/board/n540/board.h`](../src/board/n540/board.h); this doc is the human context.
 
@@ -75,3 +75,70 @@ or off.
 Our firmware uses the UART's hardware driver enable: DE rises one bit before a burst and
 falls a quarter bit after the last stop bit. With A and B swapped, received bytes come out
 as `(~b << 1) | 1`.
+
+## USR-N580
+
+The 8-port sibling of the N540, by the same maker. Stopbit builds for it with
+`-DBOARD=n580`; the pin map is [`src/board/n580/board.h`](../src/board/n580/board.h). The
+facts below come from the chip markings and from a read-only look at the stock firmware
+while it ran.
+
+### Parts
+
+| Part | N580 | Compared with the N540 |
+|---|---|---|
+| Processor | STM32H750VBT6, LQFP100, 25 MHz crystal, read protection level 0 | Same |
+| RS485 | 8 × TI SN65HVD75 | Same part, 8 instead of 4 |
+| Ethernet | Micrel KSZ8863RLL 3-port switch: two jacks and an RMII port to the processor | IP101G PHY |
+| External flash | 2 × GigaDevice GD25Q16E: QSPI bank 2 (PB2, PC11, PE7-10) and SPI4 (PE2, PE5, PE6, CS PE4) | Same parts, same pins |
+| Supervisor | SP706RE, watchdog input on PC10 (seen toggling) | UM706SS, also PC10 |
+| Reload button | PA8, low when pressed | Same |
+| Console | WCH CH340C on a micro-USB, from LPUART1 (PB6/PB7) | 3-pin TTL header |
+| Other | USB-A host port; SLVU2.8-4 surge protection on each jack | None |
+| Internal flash | Stock boot code, the same as the N540's | Same |
+
+### Serial ports
+
+From stock's GPIO setup and its own port table in RAM.
+
+| Port | UART | TX / RX | Transmit enable |
+|---|---|---|---|
+| 1 | USART1 | PA9 / PA10 | PA12 (hardware) |
+| 2 | USART2 | PD5 / PD6 | PD4 (hardware) |
+| 3 | USART3 | PD8 / PD9 | PD12 (hardware) |
+| 4 | UART4 | PD1 / PD0 | PA15 (hardware) |
+| 5 | UART5 | PC12 / PD2 | PC8 (hardware) |
+| 6 | USART6 | PC6 / PC7 | PE12 (GPIO only: USART6_DE is on PG8/PG12, not in this package) |
+| 7 | UART7 | PB4 / PB3 | PE14 (GPIO only: UART7_DE is on PE9, taken by QSPI, or PF8) |
+| 8 | UART8 | PE1 / PE0 | PD15 (hardware) |
+
+Ports 1-4 match the N540. The order is stock's table order. On the N540 it matched the
+physical ports; on the N580 that is still to be checked at bring-up. Firmware drives ports 6
+and 7's transmit enable as a plain pin (see the firmware's serial code); the other six use
+the UART's own driver enable.
+
+### Other outputs
+
+Stock's other outputs and their idle levels: PA3 low (the N540's work light), PA4 and PA5
+high, PA6 low, PB10 low, PD13 high, PE15 low. Their functions are not known; one of them is
+likely the switch's reset. Stopbit sets all of them to stock's idle levels at start, which
+keeps the switch out of reset whichever pin it is. Stock drives MDIO and MDC (PA2, PC1) as
+plain GPIO and runs the processor's Ethernet at 100 Mbit/s full duplex. It does not enable
+the USB controllers.
+
+Still unknown: PA4, PA5, PA6, PD13, PE15 and PB10.
+
+### SWD header
+
+Five pads, labelled VDD_3V3 (the square pad), GND, MR, SWDIO and SWCLK. MR is the SP706's
+manual-reset input, so an ST-Link's reset wire goes there; it resets the processor through
+the supervisor. As on the N540, the watchdog on PC10 resets the chip about every 1.6 s unless
+it is toggled, even while halted, so long SWD flash writes are not safe; run the loader from
+RAM (`tools/ramrun.sh HOST build-n580`) and let it install itself.
+
+### How the pin map was read
+
+Read-only, over SWD, while stock ran: the GPIO registers of every port (mode, output type,
+alternate function, output data) and stock's port table in RAM at `0x240007b8`, stride
+`0xb0`, in port order. Nothing was written to the unit. The stock firmware images stay
+private (`dumps/` is not in the repository).

@@ -3,7 +3,8 @@
 # Stopbit
 
 Open firmware for the **USR-N540**, a 4-port RS485-to-Ethernet gateway, that replaces
-the vendor's closed one. Bare-metal C on an STM32H750, with lwIP. A for-fun project: open,
+the vendor's closed one. It also builds for the 8-port **USR-N580** (see [Build](#build)
+and [hardware notes](docs/HARDWARE.md)); that board has not been run with this firmware yet. Bare-metal C on an STM32H750, with lwIP. A for-fun project: open,
 hackable and observable, not a copy of the vendor's whole feature list.
 
 Not made or endorsed by the vendor.
@@ -103,6 +104,17 @@ The first configure creates `secrets/n540.key`, the update key, and compiles it 
 The version is the release tag when built from one (`2026.48.0`), else the short commit. It
 is set when CMake configures, so run the first command again after committing.
 
+The 8-port USR-N580 builds in a directory of its own:
+
+```sh
+cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580
+cmake --build build-n580
+```
+
+Its outputs are the same files under `build-n580/`. Each board's images carry their own
+magic numbers, so the N540 refuses the N580's images and the N580 the N540's, at the loader,
+in `selfupdate` and on the Firmware page. The update key is shared.
+
 `-DAPP_LTO=ON` makes `app.bin` about 16 KB smaller. It is off unless asked for.
 
 ## Releases
@@ -139,6 +151,9 @@ tools/n540.py n540-xxxxxx.local selfupdate build/loader_flash.bin
 tools/n540.py n540-xxxxxx.local update build/app.bin
 ```
 
+**On an N580:** it is installed over SWD for now, as the N540 is (`tools/ramrun.sh HOST_WITH_STLINK build-n580`).
+Installing from the stock firmware's own web page is planned.
+
 ## Hardware
 
 | | |
@@ -148,6 +163,9 @@ tools/n540.py n540-xxxxxx.local update build/app.bin
 | Ethernet | IC Plus IP101G, 10/100 |
 | RS485 | 4 × TI SN65HVD75 |
 | Watchdog | UM706SS, external |
+
+The table is the N540. The N580 has 8 ports, a KSZ8863 switch behind its two jacks and an
+SP706RE watchdog; see [HARDWARE.md](docs/HARDWARE.md).
 
 The app runs from RAM: internal flash is one 128 KB erase block, so it holds only the
 loader. Pins, and how sure we are of each, are in [HARDWARE.md](docs/HARDWARE.md).

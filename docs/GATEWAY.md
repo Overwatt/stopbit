@@ -83,7 +83,7 @@ updates and flash dumps still need the update key. The endpoints are `POST /inst
 
 Turn off **Announce to Home Assistant** (`mqtt.announce=0`) to publish only the data. The
 discovery entries are withdrawn once; everything else stays the same, retained:
-`HOST/port1` to `HOST/port4` and `HOST/device` (JSON), and `HOST/status` (`online`, or
+`HOST/port1` to `HOST/port4` (`port8` on the N580) and `HOST/device` (JSON), and `HOST/status` (`online`, or
 `offline` from the last will). With changes allowed, `HOST/port1/set/KEY` takes any port
 setting except `listen_only` and `access`. Firmware older than this ignores the setting and announces.
 
@@ -140,7 +140,7 @@ while releasing would act; holding past 15 seconds cancels. Set a new password w
 
 ## Ports
 
-All four ship disabled. Each one is a TCP server (default 4001-4004, up to 4
+All ports ship disabled (four on the N540, eight on the N580). Each one is a TCP server (default 4001 upward, 4001-4004 on the N540, up to 4
 connections), a TCP client that reconnects, UDP, or a Modbus TCP gateway (below).
 **Data ports have no password.** To use a server-mode port from a Linux program that only
 talks to serial devices, [proxy/](../proxy/README.md) makes it one (`/dev/ttyN540-1`).
@@ -178,7 +178,7 @@ Hardware page shows how many have been in use at once.
 A port with an address of its own (`portN.ip`) listens only there, so two ports can both
 be on 502, each at its own address: two inverters, each found by a program that looks for
 one device per address on 502. An address that is not the gateway's main one is taken on
-beside it, up to 3:
+beside it, one per port: up to 3 on the N540, up to 7 on the N580:
 
 - It is static and in the main address's subnet, with the same mask and router; with DHCP
   it is checked when the main address is known. One outside the subnet, or its network or broadcast address, is not used.
@@ -309,7 +309,7 @@ collide with it: find and poll only where the gateway is the only master.
 | devN.profile | a built-in profile id (`eg4-bms` or `eg4-hybrid`); N is 1 to 16. Empty removes the device |
 | devN.name | a to z, 0 to 9, `_` and `-`, up to 24; unique. In topics and Home Assistant ids |
 | devN.label | Home Assistant's name for the device, up to 32; empty: the name |
-| devN.port | 1 to 4 |
+| devN.port | 1 to 4 (1 to 8 on the N580) |
 | devN.address | 1 to 247; unique on its port |
 | devN.ids | `own` (the default) or `esphome` (below) |
 | devN.prefix | the ESP32's name, a to z, 0 to 9 and `_`; needed for `ids=esphome` |
