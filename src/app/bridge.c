@@ -350,12 +350,14 @@ static void resolved(port_t *p, const ip_addr_t *ip)
     p->state = LS_BOUND;
 }
 
+#define TAG_BITS 3                      /* a DNS question's tag: the port's index in these low bits, its generation above */
+_Static_assert(PORTS <= 1 << TAG_BITS, "a port's index fits in the tag");
 static void cb_dns(const char *name, const ip_addr_t *ip, void *arg)
 {
-    uint32_t tag = (uint32_t)arg;           /* gen << 2 | port */
-    port_t *p = &s_p[tag & 3];
+    uint32_t tag = (uint32_t)arg;           /* gen << TAG_BITS | port */
+    port_t *p = &s_p[tag & ((1u << TAG_BITS) - 1)];
     (void)name;
-    if (p->state == LS_CONNECTING && (p->gen & 0x3FFFFFFFu) == tag >> 2) resolved(p, ip);
+    if (p->state == LS_CONNECTING && (p->gen & (UINT32_MAX >> TAG_BITS)) == tag >> TAG_BITS) resolved(p, ip);
 }
 
 static void start_resolve(port_t *p)
@@ -364,7 +366,7 @@ static void start_resolve(port_t *p)
     uint32_t i = (uint32_t)(p - s_p);
     p->state = LS_CONNECTING;
     p->gen++;
-    err_t e = dns_gethostbyname(p->cfg.remote_host, &ip, cb_dns, (void *)(p->gen << 2 | i));
+    err_t e = dns_gethostbyname(p->cfg.remote_host, &ip, cb_dns, (void *)(p->gen << TAG_BITS | i));
     if (e == ERR_OK) resolved(p, &ip);
     else if (e != ERR_INPROGRESS) schedule_retry(p);
 }

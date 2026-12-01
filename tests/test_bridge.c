@@ -94,7 +94,9 @@ err_t udp_sendto_if_src(struct udp_pcb *u, struct pbuf *q, const ip_addr_t *ip, 
 static uint32_t want_ip[PORTS]; static int wants;
 void addrs_want(const uint32_t ip[PORTS]) { memcpy(want_ip, ip, sizeof want_ip); wants++; }
 static bool addr_held = true; bool addrs_held(uint32_t ip) { (void)ip; return addr_held; }
-err_t dns_gethostbyname(const char *n, ip_addr_t *ip, void (*f)(const char *, const ip_addr_t *, void *), void *a) { ip->addr = dns_answer; return ERR_OK; }
+static bool dns_later; static void (*dns_cb)(const char *, const ip_addr_t *, void *); static void *dns_arg;   /* later: answered by hand */
+err_t dns_gethostbyname(const char *n, ip_addr_t *ip, void (*f)(const char *, const ip_addr_t *, void *), void *a)
+{ if (dns_later) { dns_cb = f; dns_arg = a; return ERR_INPROGRESS; } ip->addr = dns_answer; return ERR_OK; }
 char *ipaddr_ntoa_r(const ip_addr_t *ip, char *b, int n) { inet_ntop(AF_INET, &ip->addr, b, (socklen_t)n); return b; }
 
 /* ---- helpers ---- */
@@ -603,6 +605,21 @@ int main(void)
     set("port4.ip=");
     u4 = U_bound; USn = 0; dgram(u4, "10.0.0.9", 99, "w"); heard(3, "r");
     assert(line(3, "w") && u4->local == 0 && USn == 1 && US[0].src == 0);
+    }
+    /* ---- a name answered later reaches the port that asked, the last one too ---- */
+    {
+    char t[200];
+    snprintf(t, sizeof t, "port%d.mode=client\nport%d.remote_host=far.lan\nport%d.remote_port=502\nport%d.ip=\nport%d.access=\nport%d.enabled=1",
+             PORTS, PORTS, PORTS, PORTS, PORTS, PORTS);
+    dns_later = true; dns_cb = NULL; connects = 0;
+    set(t);
+    assert(dns_cb && connects == 0 && !strcmp(info(PORTS - 1).state, "connecting"));
+    ip_addr_t far = { ip("10.0.0.70") };
+    dns_cb("far.lan", &far, dns_arg);
+    struct tcp_pcb *fp = NULL;
+    for (int i = 0; i < 256; i++) if (T[i].used && T[i].connecting && T[i].remote_ip.addr == far.addr) fp = &T[i];
+    assert(connects == 1 && fp && fp->remote_port == 502);
+    dns_later = false;
     }
     puts("ok");
     return 0;
