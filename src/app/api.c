@@ -1,3 +1,4 @@
+#include "bufsizes.h"
 #include "api.h"
 #include "addrs.h"
 #include "clock.h"
@@ -542,11 +543,7 @@ static size_t escaped(const char *s, char *out, size_t max)
 
 int api_settings(uint32_t part, char *out, size_t max)
 {
-#ifdef BOARD_N580
-    static char text[7168];                             /* 8 ports: 6057 bytes of lines, a header of at most 190, 512 spare */
-#else
-    static char text[3456];
-#endif
+    static char text[EXPORT_MAX];                       /* bufsizes.h */
     static cfg_t c;                                     /* as it was at part 0 */
     size_t w;
     if (part == 0) {

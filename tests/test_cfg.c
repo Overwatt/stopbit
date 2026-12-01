@@ -3,17 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bufsizes.h"
 #if PORTS == 8                 /* the first port number past the last */
-#ifndef RESP_MAX
-#error "8 ports: -DRESP_MAX=<http.c's N580 value>, -DEXPORT_MAX=<api.c's text[] there>"
-#endif
-#define JSON_LIM (RESP_MAX - 256)           /* http.c: js[RESP_MAX - 256] */
-#define EXPORT_LIM (EXPORT_MAX - 190)       /* api.c: text[], after a header of at most 190 */
+#define JSON_LIM RESP_MAX
 #define PNEXT "port9"
 #define PNEXT_N "9"
 #else
 #define JSON_LIM 4344
-#define EXPORT_LIM (3456 - 200)
 #define PNEXT "port5"
 #define PNEXT_N "5"
 #endif
@@ -325,7 +321,30 @@ int main(void)
 #undef TOUCHES
     }
 
-    /* Worst case must fit the HTTP response buffer alongside its headers. */
+#if PORTS == 8
+    /* Worst case: every text at its longest and made of characters the JSON doubles (" and \\), every number at
+     * its longest, every flag in the form that prints longest ("false"), the longest access entries, with write. */
+    cfg_defaults(&c);
+    memset(c.device_name, '\\', sizeof c.device_name - 1);
+    memset(c.mqtt.host, '"', sizeof c.mqtt.host - 1); memset(c.mqtt.user, '"', sizeof c.mqtt.user - 1);
+    memset(c.more.ntp, '"', sizeof c.more.ntp - 1); memset(c.more.topic, '"', sizeof c.more.topic - 1);
+    c.mqtt.port = 65535; c.mqtt.no_announce = 1; c.net.dhcp = 0;
+    c.net.ip = c.net.mask = c.net.gw = c.net.dns = 0xFFFFFFFFu;   /* "255.255.255.255" each */
+    c.quiet = (quiet_bits_t)~0u;                                  /* "1440" each */
+    c.more.modbus_no_tcp = c.more.modbus_answer = 0xFF;           /* "false", "answer" */
+    memset(c.more.ip, 0xFF, sizeof c.more.ip);
+    for (int i = 0; i < PORTS; i++) {
+        port_cfg_t *p = &c.port[i];
+        memset(p->name, '"', sizeof p->name - 1); memset(p->remote_host, '"', sizeof p->remote_host - 1);
+        p->baud = 2000000; p->data_bits = 8; p->stop_bits = 2; p->parity = PARITY_EVEN; p->mode = MODE_SERVER;
+        p->gap_ms = 1000; p->packet_len = 1400; p->local_port = p->remote_port = 65535;
+        c.more.modbus_timeout[i] = 65535;
+        c.access[i].n = ACL_MAX;
+        for (int k = 0; k < ACL_MAX; k++)            /* 255.255.255.254/31 write: the longest text */
+            c.access[i].e[k] = (acl_ent_t){ .ip = 0xFEFFFFFFu, .bits = 31, .write = 1 };
+    }
+#else   /* 4 ports: the check as it was. A fill as strong as the N580's makes the export 3356 bytes, 3546 with
+         * api.c's header: more than its text[3456] (reported, not changed here: the N540 is not touched) */
     for (int i = 0; i < PORTS; i++) {
         memset(c.port[i].name, '"', 23); memset(c.port[i].remote_host, 'a', 47);
         c.port[i].baud = 2000000;
@@ -333,11 +352,20 @@ int main(void)
     }
     memset(c.device_name, '\\', 31);
     memset(c.more.ip, 0xFF, sizeof c.more.ip);                   /* "255.255.255.255" each */
+#endif
     l = cfg_json(&c, j, sizeof j);
     printf("ok: %d change sets, worst-case JSON %zu bytes\n", n, l);
-    assert(l && l < JSON_LIM);                      /* 4 ports: 4344; 8: http.c RESP_MAX - 256 */
-    { static char ll[3600 * PORTS / 4]; size_t k = cfg_lines(&c, ll, sizeof ll); printf("longest settings text %zu bytes\n", k); assert(k);
-      assert(k <= (size_t)EXPORT_LIM); }        /* api.c: text[], after a header of at most ~190 bytes (4 ports: 3456 - 200) */
+#if PORTS == 8
+    assert(l && l + REPLY_HEADER + SPARE_MIN <= RESP_MAX);          /* bufsizes.h: the settings reply */
+#else
+    assert(l && l < 4344);                          /* 4 ports: as it was */
+#endif
+    { static char ll[8192]; size_t k = cfg_lines(&c, ll, sizeof ll); printf("longest settings text %zu bytes\n", k); assert(k);
+#if PORTS == 8
+      assert(k + EXPORT_HEADER + SPARE_MIN <= EXPORT_MAX); }       /* bufsizes.h: api.c's text[] */
+#else
+      assert(k <= 3456 - 200); }                    /* api.c: text[3456], after a header of at most ~190 bytes */
+#endif
 #if PORTS == 8
     cfg_defaults(&c);                           /* the worst-case fill above is not valid settings */
     { cfg_t d; cfg_defaults(&d); assert(!strcmp(d.device_name, "N580 gateway")); }

@@ -13,13 +13,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bufsizes.h"
 #if PORTS == 8
-#ifndef RESP_MAX
-#error "8 ports: -DRESP_MAX=<http.c's N580 value>"
-#endif
-#define STATE_LIM (RESP_MAX - 256)      /* http.c: js[RESP_MAX - 256]; the checks keep 900 more for the rest of the reply */
+#define STATE_LIM RESP_MAX
 #else
 #define STATE_LIM 4344
+#endif
+/* What bridge_json's ports part may take: the reply less the rest of /api/state and the HTTP headers; at 8 ports also the spare. */
+#if PORTS == 8
+#define STATE_LIM_FREE (STATE_LIM - STATE_REST - REPLY_HEADER - SPARE_MIN)
+#else
+#define STATE_LIM_FREE (STATE_LIM - 900)
 #endif
 
 uint32_t t_now = 1000; t_regs_t t_regs; t_rtc_t t_rtc; uint32_t SystemCoreClock;
@@ -561,11 +565,11 @@ int main(void)
     for (int p = 0; p < PORTS; p++) { memset((void *)&g_uart[p], 0xFF, sizeof g_uart[p]); char t[64]; snprintf(t, sizeof t, "port%d.enabled=1", p + 1); set(t); for (int k = 0; k < 5; k++) from((u16_t)(4001 + p), "255.255.255.255"); }
     n = bridge_json(j, sizeof j);
     printf("widest port state %zu bytes\n", n);
-    assert(n && n < STATE_LIM - 900);
+    assert(n && n < STATE_LIM_FREE);
     for (int p = 0; p < PORTS; p++) { char t[96]; snprintf(t, sizeof t, "port%d.mode=modbus\nport%d.local_port=%d", p + 1, p + 1, 502 + p); set(t); for (int k = 0; k < 5; k++) from((u16_t)(502 + p), "255.255.255.255"); }
     n = bridge_json(j, sizeof j);
     printf("widest with Modbus %zu bytes, and its 11 figures as long as they get\n", n + PORTS * 11 * 9);
-    assert(n && n + PORTS * 11 * 9 + PORTS * 40 + PORTS * 58 < STATE_LIM - 900);   /* and "fwd_us" and "peer_lost" at their longest */
+    assert(n && n + PORTS * 11 * 9 + PORTS * 40 + PORTS * 58 < STATE_LIM_FREE);   /* and "fwd_us" and "peer_lost" at their longest */
     for (size_t k = 0; k < n; k++) assert(!bridge_json(j, k));
     /* ---- a port at an address of its own (portN.ip) ---- */
     {
