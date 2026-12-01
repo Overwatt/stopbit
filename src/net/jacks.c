@@ -26,7 +26,7 @@ bool jacks_poll(jacks_read_t rd, jack_t *j, int n)
         /* BMSR's link bit latches low: the second read is the state now. */
         if (!rd(j[i].addr, 1, &bmsr) || !rd(j[i].addr, 1, &bmsr) || !rd(j[i].addr, 0, &bmcr)) continue;
         j[i].link = (bmsr & (1u << 2)) != 0;
-        if (!j[i].link) continue;
+        if (!j[i].link) { j[i].speed100 = j[i].full_duplex = false; continue; }     /* not the last link's */
         any = true;
         if (!(bmcr & (1u << 12))) {                     /* forced */
             j[i].speed100 = (bmcr & (1u << 13)) != 0;

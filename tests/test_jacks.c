@@ -31,6 +31,7 @@ int main(void)
     phy(1, false, 0); phy(2, true, 0x0061);    /* partner 10 Mb/s only, full and half */
     assert(jacks_poll(rd, j, 2));
     assert(!j[0].link && j[1].link && !j[1].speed100 && j[1].full_duplex);
+    assert(!j[0].speed100 && !j[0].full_duplex);  /* a jack without link has no speed: not its last one */
 
     phy(2, false, 0);
     assert(!jacks_poll(rd, j, 2));
