@@ -217,6 +217,18 @@ if(BOARD STREQUAL "n580")
                 ${CMAKE_SOURCE_DIR}/tools/mkinstaller.py ${CMAKE_SOURCE_DIR}/tools/mkstock.py
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     add_custom_target(installer ALL DEPENDS ${CMAKE_BINARY_DIR}/stopbit-n580-install.bin)
+
+    # With -DUSR_UPLOAD_KEY_FILE=path (32 hex characters, never in the repository), also the file the
+    # stock page accepts: the installer encrypted as the stock firmware expects (tools/usrcrypt.py).
+    set(USR_UPLOAD_KEY_FILE "" CACHE FILEPATH "Key file for the stock web page's upload encryption (N580)")
+    if(USR_UPLOAD_KEY_FILE)
+        add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/stopbit-n580-install-usr.bin
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/usrcrypt.py
+                    ${USR_UPLOAD_KEY_FILE} stopbit-n580-install.bin stopbit-n580-install-usr.bin
+            DEPENDS ${CMAKE_BINARY_DIR}/stopbit-n580-install.bin ${CMAKE_SOURCE_DIR}/tools/usrcrypt.py ${USR_UPLOAD_KEY_FILE}
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        add_custom_target(installer_usr ALL DEPENDS ${CMAKE_BINARY_DIR}/stopbit-n580-install-usr.bin)
+    endif()
 endif()
 
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
