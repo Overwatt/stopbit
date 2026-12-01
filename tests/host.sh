@@ -52,6 +52,7 @@ t pools8   -DBOARD_N580 -DAPP_IMAGE -Isrc/net -Isrc/app tests/test_pools.c
 t events8  -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_events.c src/app/events.c src/app/cfg.c src/app/acl.c src/common/slots.c src/common/image.c src/common/sha256.c
 if out=$(python3 -I tests/test_mkstock.py 2>&1); then echo "mkstock: $out"; else echo "mkstock: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_mkinstaller.py 2>&1); then echo "mkinstaller: $out"; else echo "mkinstaller: FAILED"; echo "$out"; fail=1; fi
+if out=$(python3 -I tests/test_usrcrypt.py 2>&1); then echo "usrcrypt: $out"; else echo "usrcrypt: FAILED"; echo "$out"; fail=1; fi
 # The gateway's printf (newlib nano) has no 64-bit numbers: %ll prints "lu".
 if grep -rn '%[-0-9.]*ll[dux]' src --include='*.c' --include='*.h'; then echo "printf: no %ll on the gateway"; fail=1; fi
 exit $fail
