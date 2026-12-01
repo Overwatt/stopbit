@@ -156,3 +156,22 @@ written to flash, and the board went back to stock with a reset:
 - With the processor's side fixed at 100 Mbit/s full duplex, the loader took an address by
   DHCP and answered `/status` and ping through LAN1, then through LAN2 when the cable was
   moved; each jack's link followed the cable. No receive errors.
+- A jack without link kept reporting the speed and duplex bits of its last link; link is
+  what counts. The firmware now clears them when the link goes.
+- Not checked: the status light, and a second device chained through the other jack.
+
+### Stopbit's memory on the N580
+
+The app for the N580, against the N540's, as built on 2026-12-01 (bytes, from the linker):
+
+| Region | N580 | N540 | What grew on the N580 |
+|---|---|---|---|
+| ITCM, 64,512 | 62,592 (1,920 free) | 54,912 | the 3 web reply buffers, 8,192 each (5,632 on the N540) |
+| DTCM, 131,072 | 117,616: 25,744 for the stack | 103,864: 39,496 for the stack | the export's text (7,168) and the reply scratch; 8 ports' state and settings |
+| D2, 294,912 | 285,888 (9,024 free) | 245,808 | 8 ports' Modbus state, send buffers, traffic and history; lwIP's pools for 8 ports. The receive buffers are 2 KB, so 8 take what the N540's 4 take |
+| D3, 65,536 | 58,112 | 58,112 | |
+| AXI, 524,288 | 369,360 | 368,824 | the program; the TLS heap takes the rest |
+
+The linker's DTCM figure includes a 12,288-byte guard for heap and stack; the stack's room is
+131,072 less the figure without that guard. The reply sizes and their worst cases are in
+[`src/app/bufsizes.h`](../src/app/bufsizes.h).

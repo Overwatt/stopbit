@@ -173,6 +173,13 @@ another sender's data is offered again every quarter of a second until one is fr
 nothing is lost. The
 Hardware page shows how many have been in use at once.
 
+Bytes heard on a line wait for the main loop in a receive buffer of the port's own: 4 KB on
+the N540, 2 KB on the N580, where eight of 4 KB do not fit beside everything else. A busy
+line fills 2 KB in 178 ms at 115200 baud and in 44 ms at 460800, and the main loop
+usually comes round in a few milliseconds (its longest pause is on the Hardware page). So
+on the N580, at 460800 baud or more, a long pause of the main loop can lose bytes from the
+line; they are counted in `rx_lost` and in the port's errors.
+
 ### Extra addresses
 
 A port with an address of its own (`portN.ip`) listens only there, so two ports can both
