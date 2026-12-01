@@ -1,28 +1,33 @@
 #!/bin/sh
-# Dry run of the N580 install program over SWD: the install program, the app and the loader
-# go into RAM where the stub would put them, with a mailbox that says "dry run". The install
-# program then checks the board, both images and both flash chips, reports in the mailbox
-# and blinks, and writes nothing. Writes no flash. Reset the board afterwards to get stock back.
+# Runs the N580 install program over SWD: the install program, the app and the loader go into
+# RAM where the stub would put them, with a mailbox that says whether this is a dry run.
+#   Default (dry run): the program checks the board, both images and both flash chips, reports
+#     in the mailbox and blinks, and writes nothing to flash. Reset the board afterwards to get
+#     stock back.
+#   --real: NOT a dry run. The program writes the app into a slot of the external flash,
+#     confirms it, then writes the loader into the internal flash and restarts. After that the
+#     unit runs Stopbit and stock is gone.
 # usage: tools/installrun.sh [host-with-stlink] [build-dir] [--hold-switch] [--real]
 #   build-dir: build-n580
-#   --hold-switch: before starting, drive PD13 (the switch's reset) low, so the switch is held
-#     in reset and the program's reset path can be exercised in a dry run.
-#   --real (last): not a dry run: the install program writes the app slot and internal flash.
+#   --hold-switch: before starting, drive PD13 (the switch's reset) low. This does NOT test the
+#     switch-reset path: board_outputs_init releases PD13 before eth_init runs, so the switch is
+#     out of reset again by the time the program looks for a PHY.
+#   --real (see above) and --hold-switch may stand anywhere; other --options are refused.
 set -e
-REAL=0 HOLD=0 ARGS=
+REAL=0 HOLD=0 HOST= BDIR=
 for a in "$@"; do
     case "$a" in
     --real) REAL=1;;
     --hold-switch) HOLD=1;;
-    *) ARGS="$ARGS $a";;
+    --*) echo "unknown option: $a" >&2; exit 2;;
+    *) if [ -z "$HOST" ]; then HOST=$a; elif [ -z "$BDIR" ]; then BDIR=$a
+       else echo "too many arguments: $a" >&2; exit 2; fi;;
     esac
 done
-set -- $ARGS
 [ $REAL = 1 ] && echo "--real: this writes the app slot and internal flash"
-H=${1:-swd-host}
+H=${HOST:-swd-host}
 D=$(cd "$(dirname "$0")/.." && pwd)
-B=${2:-build-n580}; case "$B" in /*) ;; *) B=$D/$B;; esac
-I=$B/installer_ram.bin A=$B/app.bin L=$B/loader_flash.bin
+B=${BDIR:-build-n580}; case "$B" in /*) ;; *) B=$D/$B;; esac
 w() { xxd -e -s "$2" -l 4 "$1" | awk '{print "0x"$2}'; }
 size() { wc -c < "$1" | tr -d ' '; }
 T=$(mktemp)

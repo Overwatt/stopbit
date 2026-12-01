@@ -74,7 +74,7 @@ r = post("/api/password", PW, signed=False)
 assert " 200 " in r, ("first password refused in the window", r)
 l = login()
 assert l["password_set"] and l["pw_first_s"] == 0, l
-assert " 200 " not in post("/api/password", PW, signed=False), "second unsigned password accepted"
+assert OPEN in post("/api/password", PW, signed=False), "second unsigned password not a 401"   # the page then asks /api/login
 assert " 200 " not in post("/api/password", b"clear", signed=False)
 assert OPEN not in post("/rollback", b"sha=" + b"0" * 64, key=NEWKEY), "the new password's key does not work"
 assert OPEN in post("/rollback", b"sha=" + b"0" * 64, key=d.key)

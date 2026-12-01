@@ -163,7 +163,8 @@ password there. The file has no update key, so until a password exists nothing c
 changed, and the page offers the password form only for those first 10 minutes, so that
 nobody else can set one later. If the time passes, restart the unit (power it off and on, or
 hold the reload button for 3 to 15 seconds, which also puts the network back to DHCP) and
-set the password within 10 minutes of that start. Do it on a network you trust: the first
+set the password within 10 minutes of that start. If someone else sets a password first, the
+window closes at once and the page says so; only the reload button clears it. Do it on a network you trust: the first
 password travels unencrypted, as the page is plain HTTP. Later updates come from the
 Firmware page, signed in with that password.
 
@@ -174,6 +175,17 @@ Firmware page, signed in with that password.
   replaced except by SWD.
 - It is for the N580 only. On an N540 it refuses, and the stock firmware is already gone by
   then, so SWD is needed.
+- **While it installs**, the install program does not drive STATUS, so the light shows whatever
+  stock left. Do not cut the power: the write into the internal flash near the end takes a
+  couple of seconds, and an interrupted one needs SWD. Allow up to 5 minutes before deciding
+  it failed (no time has been measured). Success is the unit appearing on the network.
+- **A refused install** is shown by STATUS: N short blinks, a pause of 1.5 seconds, again. N is
+  1 the hand-over (mailbox) was damaged, 2 the board did not identify as an N580 (its switch did not answer), 3 the app image is bad, 4 the
+  loader image is bad, 5 the flash chips are not the expected ones, 6 the app could not be
+  written to its slot, 7 it was written but could not be confirmed. The network does not come
+  up, and the stock firmware is already gone, so recovery is over SWD (the SWD header is in
+  [HARDWARE.md](docs/HARDWARE.md#swd-header)). Stock's own recovery is not reached either: the
+  stopped program keeps feeding the watchdog.
 
 To keep `tools/n540.py update` and recovery through the loader, build your own, with your own
 key (made in `secrets/` on the first build): install it once over SWD

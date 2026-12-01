@@ -3,8 +3,9 @@
 #include "board_init.h"
 
 /* Put every GPIO the stock firmware drove at its stock idle level (the table is
- * the board file's). Which of the high ones (if any) is the PHY reset is not
- * known yet. */
+ * the board file's). The one that is the PHY's or switch's reset (BOARD_ETH_RESET_PIN: PD13 on the
+ * N580, whose table holds it high, so the switch runs) is released here and is pulsed later by
+ * eth_init, only when no PHY answers. */
 void board_outputs_init(void)
 {
     static const struct { GPIO_TypeDef *p; uint16_t hi, lo; } T[] = { BOARD_IDLE_OUTPUTS };

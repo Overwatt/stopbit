@@ -220,15 +220,15 @@ N540 and N580); it is not in this repository.
 
 ### Stopbit's memory on the N580
 
-The app for the N580, against the N540's, as built on 2026-12-01 (bytes, from the linker):
+The app for the N580, against the N540's, as built on 2026-12-01, remeasured at the end of the branch (bytes, from the linker):
 
 | Region | N580 | N540 | What grew on the N580 |
 |---|---|---|---|
 | ITCM, 64,512 | 62,592 (1,920 free) | 54,912 | the 3 web reply buffers, 8,192 each (5,632 on the N540) |
-| DTCM, 131,072 | 117,616: 25,744 for the stack | 103,864: 39,496 for the stack | the export's text (7,168) and the reply scratch; 8 ports' state and settings |
-| D2, 294,912 | 285,888 (9,024 free) | 245,808 | 8 ports' Modbus state, send buffers, traffic and history; lwIP's pools for 8 ports. The receive buffers are 2 KB, so 8 take what the N540's 4 take |
+| DTCM, 131,072 | 118,664: 24,696 for the stack | 103,872: 39,488 for the stack | the export's text (7,168) and the reply scratch; 8 ports' state and settings |
+| D2, 294,912 | 289,888 (5,024 free) | 245,808 (49,104 free) | 8 ports' Modbus state, send buffers, traffic and history; lwIP's pools for 8 ports. The receive buffers are 2 KB, so 8 take what the N540's 4 take |
 | D3, 65,536 | 58,112 | 58,112 | |
-| AXI, 524,288 | 369,360 | 368,824 | the program; the TLS heap takes the rest |
+| AXI, 524,288 | 371,784 | 369,320 | the program; the TLS heap takes the rest |
 
 The linker's DTCM figure includes a 12,288-byte guard for heap and stack; the stack's room is
 131,072 less the figure without that guard. The reply sizes and their worst cases are in

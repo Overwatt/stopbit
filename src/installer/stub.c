@@ -3,7 +3,7 @@
  * What the boot code leaves: the payload mapped from QSPI flash at 0x90001000, caches off, MPU
  * reset, VTOR = 0x90001000, MSP and PC from the first two words, clocks as it set them (HSI or
  * the PLL: we use whatever is there). Nothing feeds the board's watchdog (SP706 on PC10, about
- * 1.6 s, never under 1.0 s) from the jump on, so this code does, every 4 KB it copies or sums.
+ * 1.6 s, never under 1.0 s) from the jump on, so this code does, every 4 KB it copies and every 1 KB it sums.
  *
  * It copies the install program, the application and the loader (the table at 0x90002000, made
  * by tools/mkinstaller.py) into RAM, checks their CRC-32, fills the install program's mailbox,

@@ -59,7 +59,6 @@ int main(void)
 
     /* A burst of frames inside one flicker is one flicker. */
     T += 1000;
-    f += 0;
     linklight_step(&s, T, true, f);
     int m = 0;
     bool was = true;

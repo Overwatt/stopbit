@@ -32,7 +32,8 @@ static void delay_feed(uint32_t ms)
     while (ms) { uint32_t n = ms > 10 ? 10 : ms; HAL_Delay(n); wdt_feed(); ms -= n; }
 }
 
-/* Stop: `error` short blinks every 2 s; no error (a finished dry run): steady 1 Hz. */
+/* Stop: `error` short blinks, a 1.5 s pause, again (the pause is the same for every error, so the
+ * groups can be counted); no error (a finished dry run): steady 1 Hz. */
 static void stop(volatile install_box_t *box, uint32_t err)
 {
     box->error = err;
@@ -44,7 +45,7 @@ static void stop(volatile install_box_t *box, uint32_t err)
             for (uint32_t i = 0; i < err; i++) {
                 led(1); delay_feed(150); led(0); delay_feed(150);
             }
-            delay_feed(2000 - err * 300);
+            delay_feed(1500);
         }
     }
 }
@@ -80,6 +81,11 @@ void install_run(void)
     box->step = ST_APP_CONFIRMED;
 
     box->step = ST_FLASHING;
+    /* Stock's RTC backup registers survive the restart: a stale crash count or stay-in-loader flag
+     * there could keep the new loader in network mode instead of starting the app. */
+    bkp_init();
+    bkp_set(BKP_CRASHES, 0);
+    bkp_set(BKP_STAY, 0);
     self_flash(loader, loader_size);
     for (;;) wdt_feed();      /* not reached */
 }

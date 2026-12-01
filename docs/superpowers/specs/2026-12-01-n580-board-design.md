@@ -120,7 +120,8 @@ Ethernet at 100 Mbit/s full duplex. Stock does not enable the USB controllers.
 
 The N580's idle table is stock's: PA4, PA5, PD13, PE4 high; PA3, PA6, PA12, PA15, PB10, PC8,
 PD4, PD12, PD15, PE12, PE14, PE15 low. Copying stock keeps the switch out of reset, whichever
-pin that is. PA3 stays the status light until bring-up shows otherwise.
+pin that is. The status light is PA4 and the link light PA5, both active-low (bring-up showed
+this; PA3 is not a light).
 
 ## Memory
 
@@ -167,8 +168,9 @@ signature check has been found in the stock code.
   state. A power cut during step 3 (about 2 s) needs SWD.
 - Stock's settings are not converted; Stopbit starts from its defaults.
 - Known limit: stock copies an upload over its own app before starting it, so after a refused
-  (wrong-board) install, stock is gone and the board needs SWD or stock's TFTP recovery. The
-  file name and the README make the board explicit.
+  (wrong-board) install, stock is gone. Stock's TFTP recovery is never reached: the install
+  program's stop loop keeps feeding the watchdog, so stock does not restart. Recovery is over
+  SWD. The file name and the README make the board explicit.
 
 ## Bring-up
 
@@ -228,3 +230,14 @@ The design above stays as approved. Where the work went otherwise:
 - The final memory figures are in `docs/HARDWARE.md`.
 - Bring-up's app run from RAM and the port tests wait for the install: the app writes its
   event log to flash when it starts.
+- The USB console moved into scope (the micro-USB through the CH340C, on an LPUART), with
+  the case lights; the "out of scope" line above is superseded.
+- Lights: STATUS is PA4 and LINK PA5, both active-low (the design said PA3).
+- The stock page accepts only an encrypted upload: `tools/usrcrypt.py` encrypts the installer
+  file with a key that sits in the stock firmware. The key is never in the repository (a
+  repository secret in CI).
+- Public builds (`-DUPDATE_KEY=none`, which the release installer is) carry no update key.
+  The first web password is set from the page, unsigned, in a 10-minute window after the unit
+  starts, and only while none is set.
+- The switch's reset is on PD13 (active low). It is pulsed only when no PHY answers, so a
+  restart does not drop the link of devices chained through the second jack.

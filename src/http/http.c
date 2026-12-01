@@ -806,7 +806,10 @@ static err_t on_request(conn_t *c)
 #if defined(NO_UPDATE_KEY) && defined(APP_IMAGE)
     /* The one request that needs no signature: the first web password, in the first minutes after
      * the unit starts, while none is set (a build without an update key has no other way to get one).
-     * The hash of the body is still checked, and api.c refuses it unless no password is set. */
+     * The hash of the body is still checked, and api.c refuses it unless no password is set.
+     * X-Body-SHA256 must stay required here: a custom header forces a CORS preflight, which this
+     * server refuses, and that is what stops other web sites from setting the first password
+     * from a visitor's browser. */
     if (act == ACT_API && !strcmp(path, "/api/password") && http_first_pw_left()) {
         const char *sh = header(c, "X-Body-SHA256");
         if (!sh || !unhex32(sh, c->body_sha)) return fail(c, "401 Unauthorized", "bad auth");
