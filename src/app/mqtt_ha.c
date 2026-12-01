@@ -462,9 +462,10 @@ void mqtt_ha_poll(const cfg_t *c)
         return;
     }
     if (s_state == M_MOVING) {                  /* empty and retained: the broker forgets it */
-        static const char *const OLD[] = { "port1", "port2", "port3", "port4", "device", "status" };
-        while (s_clear < (int)(sizeof OLD / sizeof OLD[0])) {
-            snprintf(topic, sizeof topic, "%s/%s", s_old, OLD[s_clear]);
+        static const char *const LAST[] = { "device", "status" };    /* after port1 to portPORTS */
+        while (s_clear < PORTS + 2) {
+            if (s_clear < PORTS) snprintf(topic, sizeof topic, "%s/port%d", s_old, s_clear + 1);
+            else snprintf(topic, sizeof topic, "%s/%s", s_old, LAST[s_clear - PORTS]);
             if (!pub(topic, "", true)) return;
             s_clear++;
         }
