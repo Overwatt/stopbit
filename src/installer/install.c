@@ -12,6 +12,7 @@
 #include "eth_mac.h"
 #include "wdt.h"
 #include "install.h"
+#include "led.h"
 
 static void led_init(void)
 {
@@ -23,7 +24,7 @@ static void led_init(void)
 
 static void led(int on)
 {
-    HAL_GPIO_WritePin(BOARD_LED_PORT, BOARD_LED_PIN, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    BOARD_LED_PORT->BSRR = led_bsrr(BOARD_LED_PIN, on, BOARD_LED_ACTIVE_LOW);
 }
 
 static void delay_feed(uint32_t ms)

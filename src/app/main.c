@@ -25,6 +25,9 @@
 #include "api.h"
 #include "addrs.h"
 #include "console.h"
+#include "eth_mac.h"
+#include "led.h"
+#include "linklight.h"
 
 #define HEALTHY_MS  30000u     /* uptime that clears the crash counter */
 #define TRIAL_MS   180000u     /* unconfirmed images give up after this */
@@ -54,14 +57,28 @@ static void supervise(void)
     }
 }
 
-/* Work light: board_outputs_init() made the pin an output. */
+/* Work light (the N580's STATUS): board_outputs_init() made the pin an output. */
 static void led_poll(void)
 {
     static uint32_t t;
+    static bool on;
     if (HAL_GetTick() - t < (hwinfo_button_armed() ? 80u : 500u)) return;
     t = HAL_GetTick();
-    BOARD_LED_PORT->BSRR = (BOARD_LED_PORT->ODR & BOARD_LED_PIN) ? (uint32_t)BOARD_LED_PIN << 16 : BOARD_LED_PIN;
+    on = !on;
+    BOARD_LED_PORT->BSRR = led_bsrr(BOARD_LED_PIN, on, BOARD_LED_ACTIVE_LOW);
 }
+
+#ifdef BOARD_LINK_LED_PORT
+/* The LINK light: on with a link, off-flicker for traffic (linklight.c). */
+static void link_led_poll(void)
+{
+    static linklight_t s;
+    bool on = linklight_step(&s, HAL_GetTick(), g_eth.link_up, g_eth.rx_frames + g_eth.tx_frames);
+    BOARD_LINK_LED_PORT->BSRR = led_bsrr(BOARD_LINK_LED_PIN, on, BOARD_LINK_LED_ACTIVE_LOW);
+}
+#else
+#define link_led_poll() ((void)0)
+#endif
 
 /* While a save waits for flash: the ports carry on, the rest can wait. */
 static void meanwhile(void)
@@ -130,6 +147,6 @@ int main(void)
         console_poll();
         STEP(17, "supervise"); supervise(); clock_poll();
         STEP(18, "events"); events_poll();
-        hwinfo_step("led"); led_poll();
+        hwinfo_step("led"); led_poll(); link_led_poll();
     }
 }

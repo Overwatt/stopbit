@@ -59,10 +59,10 @@ loaded by a small internal bootloader. See ROADMAP M0.
 | RS485 ports 1-4 | USART1 PA9/PA10, USART2 PD5/PD6, USART3 PD8/PD9, UART4 PD1/PD0 (TX/RX) | ✅ tested on each port with a USB-RS485 adapter |
 | RS485 DE 1-4 | **PA12, PD4, PD12, PA15** (high = transmit; the UARTs' RTS/DE pins) | ✅ same; also stock's own per-port table |
 | Reload button | PA8, pull-up, low when pressed | ✅ pressed on the bench; same 3 to 15 s hold as stock |
-| Work light | PA3 | ✅ seen blinking |
+| Work light | PA3 (N540) | ✅ seen blinking |
 | `T R G` console | LPUART1 PB6/PB7 | likely: stock sets it up beside the four ports; not tested |
 | N580 micro-USB console | CH340C on LPUART1, TX PB6, RX PB7 (AF8) | Stopbit's console runs on it at 115200 8N1 (see `docs/GATEWAY.md`) |
-| Other stock outputs | PA4 PA5 PC8 PD13 PD15 PE12 PE14 | unknown (PA4 and PA5 likely status lights) |
+| Other stock outputs | PC8 PD13 PD15 PE12 PE14 | unknown |
 
 ### How the direction pins were found
 
@@ -125,8 +125,10 @@ the UART's own driver enable.
 
 ### Other outputs
 
-Stock's other outputs and their idle levels: PA3 low (the N540's work light), PA4 and PA5
-high, PA6 low, PB10 low, PD13 high, PE15 low. Stopbit sets all of them to stock's idle levels
+Stock's other outputs and their idle levels: PA3 low (the N540's work light; on the N580 stock
+pulses it only while updating), PA4 and PA5 high (the N580's two case lights, below), PA6 low,
+PB10 low, PD13 high, PE15 low (PA6, PB10 and PE15 are hardware-version straps that stock reads
+once at start and then leaves low as outputs). Stopbit sets all of them to stock's idle levels
 at start. Stock drives MDIO and MDC (PA2, PC1) as plain GPIO and runs the processor's Ethernet
 at 100 Mbit/s full duplex. It does not enable the USB controllers.
 
@@ -137,7 +139,17 @@ all pins at their normal levels, and a 20 ms low pulse on PD13 made it answer at
 at start, so a normal restart does not drop the link of devices chained through the second
 jack.
 
-Still unknown: PA4, PA5, PA6, PE15 and PB10.
+### N580 case lights
+
+| Light | Pin | Lit when | Stopbit shows |
+|---|---|---|---|
+| STATUS | PA4 | the pin is low (active low) | heartbeat blink (slow; fast while the reload button would act); steady on in the loader |
+| LINK | PA5 | the pin is low (active low) | on with a link on either jack; dark for about 30 ms on traffic (at most four times a second); off in the loader |
+
+Both idle high (off) at start, as stock leaves them. From the stock firmware's code, not yet
+checked on the bench with these lights.
+
+Still unknown: the straps' meaning (PA6, PE15, PB10), which stock only holds low.
 
 ### SWD header
 

@@ -12,6 +12,7 @@
 #include "wdt.h"
 #include "slots.h"
 #include "board_init.h"
+#include "led.h"
 #ifdef INSTALLER
 #include "install.h"
 #endif
@@ -57,6 +58,9 @@ int main(void)
     g_clock_hse = SystemClock_Config();
 
     board_outputs_init();
+#ifdef BOARD_LOADER_LED_ON
+    BOARD_LED_PORT->BSRR = led_bsrr(BOARD_LED_PIN, true, BOARD_LED_ACTIVE_LOW);   /* loader, not app */
+#endif
     wdt_feed();
     bkp_init();
     bkp_log_reset(g_reset_cause);

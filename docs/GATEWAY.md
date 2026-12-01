@@ -149,6 +149,16 @@ cleared, and the gateway restarts. Ports, names and MQTT stay. The work light bl
 while releasing would act; holding past 15 seconds cancels. Set a new password with
 `tools/n540.py HOST passwd`.
 
+## Lights
+
+The N540 has one light, the work light: it blinks slowly while the firmware runs and fast
+while the reload button is held long enough to act. The N580 has two case lights:
+
+| Light | Shows |
+|---|---|
+| STATUS | slow blink while the firmware runs; fast while the reload button would act; steady on in the loader (the update program), so loader and firmware can be told apart |
+| LINK | on while either network jack has a link, off without one; it goes dark for about 30 ms when frames pass, at most four times a second |
+
 ## Ports
 
 All ports ship disabled (four on the N540, eight on the N580). Each one is a TCP server (default 4001 upward, 4001-4004 on the N540, up to 4

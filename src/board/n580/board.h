@@ -15,8 +15,17 @@
 #define BOARD_HSE_VALUE_HZ      25000000U
 #define BOARD_SYSCLK_HZ         400000000U
 
-#define BOARD_LED_PORT          GPIOA        /* stock blinks PA3 */
-#define BOARD_LED_PIN           GPIO_PIN_3
+/* The two case lights, both active low (lit when the pin is low; stock idles both high =
+ * off), as found in the stock firmware: STATUS on PA4 (Stopbit's heartbeat; steady in the
+ * loader) and LINK on PA5 (on with a link, a flicker for traffic). PA3 is not a case light:
+ * stock pulses it only while updating. */
+#define BOARD_LED_PORT          GPIOA
+#define BOARD_LED_PIN           GPIO_PIN_4
+#define BOARD_LED_ACTIVE_LOW    1
+#define BOARD_LINK_LED_PORT     GPIOA
+#define BOARD_LINK_LED_PIN      GPIO_PIN_5
+#define BOARD_LINK_LED_ACTIVE_LOW 1
+#define BOARD_LOADER_LED_ON     1            /* the loader lights STATUS steadily, so it shows apart from the app */
 
 /* Reload button: to ground, pull-up in the chip (stock reload.c). */
 #define BOARD_BUTTON_PORT       GPIOA
@@ -191,6 +200,8 @@
 #define BOARD_ETH_RESET_PIN     GPIO_PIN_13
 
 /* Outputs at start, at the stock firmware's idle levels: { port, high, low }.
+ * PA4 and PA5 are the case lights (high = off). PA6, PB10 and PE15 are hardware-version straps
+ * stock reads once at start and then leaves low as outputs; PA3 is stock's update pulse.
  * PC10 is the watchdog (wdt.h). */
 #define BOARD_IDLE_OUTPUTS \
     { GPIOA, GPIO_PIN_4 | GPIO_PIN_5, GPIO_PIN_3 | GPIO_PIN_6 | GPIO_PIN_12 | GPIO_PIN_15 }, \
