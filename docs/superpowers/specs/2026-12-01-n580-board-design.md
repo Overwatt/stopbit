@@ -199,3 +199,26 @@ Each step that writes flash waits for the user's go.
 Separate networks on the two jacks; the USB console and the USB-A port; converting stock
 settings; an installer for the N540 (the method carries over: same flag); more than 3 extra
 addresses.
+
+## As executed (2026-12-01)
+
+The design above stays as approved. Where the work went otherwise:
+
+- Extra addresses: every N580 port may have an address of its own, so up to 7 extra
+  addresses (`EXTRA_IPS` is `PORTS - 1`, `IPALIAS_MAX` 7). The user's decision of
+  2026-12-01; the N540 keeps 3.
+- Memory: history and traffic stay in D2, and the N580's serial receive ring is 2 KB a port
+  instead (the fallback above). On the N580 DTCM was already 84.6% full: the 23 KB move
+  would have overflowed it by about 3.7 KB, and moving history alone would have cut the
+  stack's room from about 32 KB to 22 KB. Halving the rings freed 16 KB of D2. The cost: at
+  460800 baud or more a long main-loop pause can lose received bytes, counted in `rx_lost`
+  (`docs/GATEWAY.md`).
+- Reply and export sizes are defined once, per board, in `src/app/bufsizes.h`: replies
+  8,192 bytes on the N580 (5,632 on the N540), the export's text 7,168 (3,456). Each keeps
+  512 bytes beyond its worst case, except `/api/state` on the N580, which keeps 384: a
+  larger reply buffer does not fit in ITCM.
+- lwIP's pools are per board (`src/net/lwipopts.h`): on the N580 48 connections, 12
+  listeners, 16 UDP and 256 segments, checked against what the firmware opens.
+- The final memory figures are in `docs/HARDWARE.md`.
+- Bring-up's app run from RAM and the port tests wait for the install: the app writes its
+  event log to flash when it starts.
