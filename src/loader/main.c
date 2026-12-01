@@ -12,6 +12,9 @@
 #include "wdt.h"
 #include "slots.h"
 #include "board_init.h"
+#ifdef INSTALLER
+#include "install.h"
+#endif
 
 extern const uint32_t g_pfnVectors[];
 
@@ -21,6 +24,7 @@ const fw_id_t g_fw_id = { FW_ID_MAGIC_LOADER, (uint32_t)g_pfnVectors, FW_VERSION
 uint32_t g_reset_cause;
 bool     g_clock_hse;
 
+#ifndef INSTALLER
 /* Boots the best app slot; returns only if the loader should stay up. */
 static void try_boot_app(void)
 {
@@ -38,6 +42,7 @@ static void try_boot_app(void)
     bkp_set(BKP_SLOT, (uint32_t)s);
     jump_to_image(STAGE_ADDR);
 }
+#endif
 
 int main(void)
 {
@@ -58,6 +63,9 @@ int main(void)
     /* Pulling the plug is not a crash; only count resets while powered. */
     if (g_reset_cause & RCC_RSR_PORRSTF) bkp_set(BKP_CRASHES, 0);
     extflash_init();
+#ifdef INSTALLER
+    install_run();                        /* never returns */
+#else
     try_boot_app();
 
     HAL_Delay(50);                        /* let the PHY come out of reset */
@@ -68,4 +76,5 @@ int main(void)
         net_poll();
         http_poll();
     }
+#endif
 }

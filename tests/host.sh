@@ -37,6 +37,7 @@ t quiet   -Isrc/app tests/test_quiet.c
 t events  -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_events.c src/app/events.c src/app/cfg.c src/app/acl.c src/common/slots.c src/common/image.c src/common/sha256.c
 t store   -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/cfg_store.c src/app/cfg.c src/app/acl.c src/common/sha256.c
 t board_id  -Isrc/common tests/test_board_id.c
+t install_plan -Isrc/installer tests/test_install_plan.c src/installer/plan.c
 t pools   -DAPP_IMAGE -Isrc/net -Isrc/app tests/test_pools.c
 t board_id8 -DBOARD_N580 -Isrc/common tests/test_board_id.c
 # The N580: the tests whose subject sizes itself by PORTS, at 8.

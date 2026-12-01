@@ -188,6 +188,15 @@ foreach(where flash ram)
         ${LOADER_SRC} ${CORE_SRC} ${COMMON_SRC} ${NET_SRC} ${HTTP_SRC} ${LWIP_SRC})
 endforeach()
 
+# The N580 install program: the loader's code with INSTALLER, run from RAM by the stub.
+if(BOARD STREQUAL "n580")
+    n540_image(installer_ram loader_ram.ld
+        ${LOADER_SRC} ${CORE_SRC} ${COMMON_SRC} ${NET_SRC} ${HTTP_SRC} ${LWIP_SRC}
+        ${CMAKE_SOURCE_DIR}/src/installer/install.c ${CMAKE_SOURCE_DIR}/src/installer/plan.c)
+    target_compile_definitions(installer_ram.elf PRIVATE INSTALLER)
+    target_include_directories(installer_ram.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer)
+endif()
+
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/embed.py
             ${CMAKE_SOURCE_DIR}/web/index.html ${CMAKE_BINARY_DIR}/gen/web_page.h
