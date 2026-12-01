@@ -31,6 +31,11 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake
           cmake --build build
           arm-none-eabi-size build/app.elf
+      - name: Firmware, N580
+        run: |
+          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580
+          cmake --build build-n580
+          arm-none-eabi-size build-n580/app.elf
       - name: Simulator
         run: |
           CC=clang ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0 tests/sim/run.sh > sim.log 2>&1 &
@@ -39,6 +44,14 @@ jobs:
           python3 tests/test_tls.py 127.0.0.1:8541 8543
           python3 tests/test_install.py 127.0.0.1:8541
           python3 tests/test_metrics_http.py 127.0.0.1:8541
+      - name: Simulator without an update key
+        run: |
+          pkill n540sim || true
+          sleep 1
+          SIM_FLAGS=-DNO_UPDATE_KEY CC=clang ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0 tests/sim/run.sh > sim-nokey.log 2>&1 &
+          for i in $(seq 600); do curl -s -m 2 http://127.0.0.1:8541/status >/dev/null && break; sleep 1; done
+          python3 tests/test_nokey.py 127.0.0.1:8541
+          pkill n540sim || true
       - name: MQTT over TLS, against Mosquitto
         run: CC=clang tests/mqtt_tls/run.sh
       - name: Extra addresses, against real lwIP

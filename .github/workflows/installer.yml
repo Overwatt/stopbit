@@ -4,9 +4,11 @@
 # (tools/usrcrypt.py). That key is not in this repository: it is the repository secret
 # USR_UPLOAD_KEY (32 hex characters), written to a file for the build and removed after.
 #
-# No secrets/n540.key is restored, so tools/gen_key.py makes a fresh random update key in
-# this job. Nobody holds it: units installed from this file are updated with their web
-# password, and the file is safe to publish because it carries nobody's key.
+# The file is public, and a key inside a public file can be read out of it, so it is built with
+# -DUPDATE_KEY=none: it carries no update key at all (gen_key.py does not run). Units installed
+# from it are updated from the Firmware page with their web password. A unit whose app no
+# longer starts stays in its loader, which accepts no network update without a key: recovery
+# is by SWD.
 name: installer
 on:
   release:
@@ -20,6 +22,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The release tag, annotated
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # the firmware version comes from "git describe --exact-match", which needs the annotated tag
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ninja-build
       - name: Stock page key
@@ -30,9 +41,17 @@ jobs:
           mkdir -p secrets
           ( umask 077; printf '%s\n' "$USR_UPLOAD_KEY" > secrets/usr-upload.key )
       - name: Build
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580 -DUSR_UPLOAD_KEY_FILE="$PWD/secrets/usr-upload.key"
+          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580 -DUPDATE_KEY=none -DUSR_UPLOAD_KEY_FILE="$PWD/secrets/usr-upload.key"  > configure.log
+          cat configure.log
+          if [ "$EVENT" = release ]; then
+            test "$(sed -n 's/^-- Firmware version: //p' configure.log)" = "$TAG" || { echo "::error::the firmware version is not the release tag"; exit 1; }
+          fi
           cmake --build build-n580
+          test ! -e build-n580/gen/secret_key.h
           test -s build-n580/stopbit-n580-install-usr.bin
           ls -l build-n580/stopbit-n580-install-usr.bin
       - name: Attach to the release
