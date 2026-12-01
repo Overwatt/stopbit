@@ -61,7 +61,11 @@ uint32_t cfg_port_ip(const cfg_t *c, int i) { uint32_t a; memcpy(&a, c->more.ip[
 void cfg_defaults(cfg_t *c)
 {
     memset(c, 0, sizeof *c);
+#ifdef BOARD_N580
+    snprintf(c->device_name, sizeof c->device_name, "N580 gateway");
+#else
     snprintf(c->device_name, sizeof c->device_name, "N540 gateway");
+#endif
     c->net.dhcp = 1;
     c->mqtt.port = 1883;
     for (int i = 0; i < PORTS; i++) {
@@ -262,7 +266,7 @@ static bool apply(cfg_t *c, const char *k, const char *v)
         for (unsigned q = 0; q < 16; q++)
             if (QUIET_MIN[q] == min) {
                 int sh = 4 * (k[4] - '1');
-                c->quiet = (uint16_t)((c->quiet & ~(15u << sh)) | q << sh);
+                c->quiet = (quiet_bits_t)((c->quiet & ~(15u << sh)) | q << sh);
                 return true;
             }
         return false;

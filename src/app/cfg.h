@@ -12,7 +12,22 @@
 #include <stddef.h>
 #include "acl.h"
 
-#define PORTS 4
+/* Serial ports: 4 on the N540, 8 on the N580 (BOARD_N580 comes from the build).
+ * Per-port bit fields below are 8 bits wide. */
+#ifdef BOARD_N580
+#define PORTS     8
+#define PORTS_STR "8"
+#else
+#define PORTS     4
+#define PORTS_STR "4"
+#endif
+_Static_assert(PORTS <= 8, "per-port bit fields are 8 bits");
+/* quiet: 4 bits per port. Stored: on 4 ports it fills the padding after web_key. */
+#if PORTS > 4
+typedef uint32_t quiet_bits_t;
+#else
+typedef uint16_t quiet_bits_t;
+#endif
 
 enum { MODE_SERVER, MODE_CLIENT, MODE_UDP, MODE_MODBUS };   /* older firmware takes an unknown mode as UDP */
 #define MB_TIMEOUT_MS 1000u        /* a Modbus gateway's wait for a reply, unless set */
@@ -63,7 +78,7 @@ typedef struct {
                                       older firmware, and a save cut short between the two records reads old or new */
     uint8_t dev_off[2];            /* bit per device (devN.enabled=0): its settings kept, not polled, not in HA.
                                       Older firmware polls it */
-    uint8_t spare[127];            /* for later settings */
+    uint8_t spare[127 - 6 * (PORTS - 4)];   /* for later settings: 127 on 4 ports, 103 on 8 */
 } more_cfg_t;
 _Static_assert(sizeof(more_cfg_t) == 256, "more_cfg_t is stored: keep its size");
 
@@ -84,7 +99,7 @@ typedef struct {
     port_cfg_t port[PORTS];
     uint8_t    web_set;            /* a web password exists */
     uint8_t    web_salt[16], web_key[32];
-    uint16_t   quiet;              /* 4 bits per port, see cfg_quiet_min. Was padding, always 0 */
+    quiet_bits_t quiet;             /* 4 bits per port, see cfg_quiet_min. Was padding, always 0 */
     /* --- end of schema 1 --- */
     mqtt_cfg_t mqtt;
     /* --- end of schema 2; what follows is stored apart, see cfg_store.c --- */

@@ -3,6 +3,11 @@
 #include "traffic.h"
 #include <assert.h>
 #include <stdio.h>
+#if PORTS == 8                  /* the first port number past the last */
+#define PNEXT_N "9"
+#else
+#define PNEXT_N "5"
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -54,7 +59,7 @@ int main(int argc, char **argv)
     cfg_defaults(&C);
     traffic_init();
     HAS("help", "wiretest"); HAS("  status ", "1d 1h"); HAS("status", "power on"); HAS("ports", "TCP server 4001");
-    HAS("port 1", "Port 1"); HAS("port", "usage"); HAS("port 5", "usage"); HAS("port 12", "usage"); HAS("port 0", "usage");
+    HAS("port 1", "Port 1"); HAS("port", "usage"); HAS("port " PNEXT_N, "usage"); HAS("port 12", "usage"); HAS("port 0", "usage");
     HAS("nope", "unknown command"); assert(!*run("")); assert(!*run("  \t "));
     HAS("set port1.baud=19200 port1.parity=even", "ok"); assert(C.port[0].baud == 19200 && C.port[0].parity == PARITY_EVEN);
     HAS("set port1.baud 38400", "ok"); assert(C.port[0].baud == 38400);

@@ -1,5 +1,6 @@
 /* cc -w -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' \
  *    tests/test_store.c src/app/{cfg_store,cfg,acl}.c src/common/sha256.c -o /tmp/s && /tmp/s */
+#define SIZE2 (PORTS == 8 ? 1028 : 656)   /* the schema 2 record, see cfg_store.c */
 #include "cfg_store.h"
 #include "sha256.h"
 #include "stm32h7xx_hal.h"
@@ -38,8 +39,8 @@ int main(void)
     for (int i = 0; i < 2; i++) {
         uint32_t h[4]; uint8_t dg[32]; sha256_t s;
         memcpy(h, F[1] + 0xF0000 + 0x1000 * i, 16);
-        assert(h[0] == 0x47464335u && h[1] == 2 && h[3] == 656);
-        sha256_init(&s); sha256_update(&s, h + 1, 12); sha256_update(&s, F[1] + 0xF0000 + 0x1000 * i + 48, 656); sha256_final(&s, dg);
+        assert(h[0] == 0x47464335u && h[1] == 2 && h[3] == SIZE2);
+        sha256_init(&s); sha256_update(&s, h + 1, 12); sha256_update(&s, F[1] + 0xF0000 + 0x1000 * i + 48, SIZE2); sha256_final(&s, dg);
         assert(!memcmp(dg, F[1] + 0xF0000 + 0x1000 * i + 16, 32));
     }
 
@@ -258,7 +259,7 @@ int main(void)
         bool second = m1 == 0x47464335u && (m0 != 0x47464335u || s1 > s0);
         static cfg_t old;
         cfg_defaults(&old);
-        memcpy(&old, F[1] + (second ? 0xF1000 : 0xF0000) + 48, 656);  /* what older firmware reads */
+        memcpy(&old, F[1] + (second ? 0xF1000 : 0xF0000) + 48, SIZE2);  /* what older firmware reads */
         assert(old.port[0].enabled && old.port[0].listen_only && !old.port[1].enabled && !old.port[2].enabled && !old.port[3].enabled);
         assert(cfg_validate(&old, e, sizeof e));
         assert(cfg_load(&d) && !memcmp(&c, &d, sizeof c));

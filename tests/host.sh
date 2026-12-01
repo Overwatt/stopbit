@@ -37,6 +37,14 @@ t events  -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tes
 t store   -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/cfg_store.c src/app/cfg.c src/app/acl.c src/common/sha256.c
 t board_id  -Isrc/common tests/test_board_id.c
 t board_id8 -DBOARD_N580 -Isrc/common tests/test_board_id.c
+# The N580: the tests whose subject sizes itself by PORTS, at 8.
+t cfg8     -DBOARD_N580 -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
+t store8   -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/cfg_store.c src/app/cfg.c src/app/acl.c src/common/sha256.c
+t bridge8  -DBOARD_N580 -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c src/app/bridge.c src/app/cfg.c src/app/acl.c src/app/knock.c src/app/traffic.c src/app/history.c src/app/modbus.c
+t cli8     -DBOARD_N580 -DD2_BSS= -Isrc/app tests/test_cli.c src/app/cli.c src/app/cfg.c src/app/acl.c src/app/traffic.c
+t history8 -DBOARD_N580 -DD2_BSS= -Isrc/app tests/test_history.c src/app/history.c
+t device8  -DBOARD_N580 -DD2_BSS= -I"$O" -Itests/stub -Isrc/app tests/test_device.c tests/stub/events_stub.c src/app/pfwrite.c src/app/device.c src/app/modbus.c src/app/profiles.c src/app/profile.c src/app/pfdecode.c src/app/cfg.c src/app/acl.c -lm
+t events8  -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_events.c src/app/events.c src/app/cfg.c src/app/acl.c src/common/slots.c src/common/image.c src/common/sha256.c
 # The gateway's printf (newlib nano) has no 64-bit numbers: %ll prints "lu".
 if grep -rn '%[-0-9.]*ll[dux]' src --include='*.c' --include='*.h'; then echo "printf: no %ll on the gateway"; fail=1; fi
 exit $fail

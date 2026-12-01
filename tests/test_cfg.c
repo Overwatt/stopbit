@@ -3,6 +3,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#if PORTS == 8                 /* the first port number past the last */
+#define PNEXT "port9"
+#define PNEXT_N "9"
+#else
+#define PNEXT "port5"
+#define PNEXT_N "5"
+#endif
+
 static char err[96];
 static int n;
 static bool set(cfg_t *c, const char *text)
@@ -24,27 +32,27 @@ static bool set(cfg_t *c, const char *text)
 int main(void)
 {
     cfg_t c;
-    char j[4344];
+    char j[4344 * PORTS / 4];
     cfg_defaults(&c);
     assert(cfg_validate(&c, err, sizeof err));
     for (int i = 0; i < PORTS; i++) assert(!c.port[i].enabled);
 
     assert(!c.mqtt.no_announce); OK("mqtt.announce=0"); assert(c.mqtt.no_announce == 1); BAD("mqtt.announce=2"); BAD("mqtt.no_announce=1");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"announce\":false")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "mqtt.announce=0\n")); }
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"announce\":false")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "mqtt.announce=0\n")); }
     OK("mqtt.announce=1"); assert(!c.mqtt.no_announce);
     assert(!c.more.ntp[0]); OK("net.ntp=time.example.com"); assert(!strcmp(c.more.ntp, "time.example.com"));
     OK("net.ntp=10.20.0.1"); BAD("net.ntp=a b"); BAD("net.ntp=x/y"); BAD("net.ntp=123456789012345678901234567890123456789012345678");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"ntp\":\"10.20.0.1\"")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "net.ntp=10.20.0.1\n"));
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"ntp\":\"10.20.0.1\"")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "net.ntp=10.20.0.1\n"));
       static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && !strcmp(t.more.ntp, "10.20.0.1")); }
     OK("net.ntp="); assert(!c.more.ntp[0]);
     assert(!c.more.topic[0]); OK("mqtt.topic=solar/gateway"); assert(!strcmp(c.more.topic, "solar/gateway"));
     OK("mqtt.topic=a.b-c_d/e1"); BAD("mqtt.topic=/lead"); BAD("mqtt.topic=trail/"); BAD("mqtt.topic=a//b"); BAD("mqtt.topic=a/+/b");
     BAD("mqtt.topic=a/#"); BAD("mqtt.topic=$SYS"); BAD("mqtt.topic=a b"); BAD("mqtt.topic=123456789012345678901234567890123456789012345678");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"topic\":\"a.b-c_d/e1\"")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "mqtt.topic=a.b-c_d/e1\n"));
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"topic\":\"a.b-c_d/e1\"")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "mqtt.topic=a.b-c_d/e1\n"));
       static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && !strcmp(t.more.topic, "a.b-c_d/e1")); }
     OK("mqtt.topic="); assert(!c.more.topic[0]);
     assert(!c.more.mqtt_tls); OK("mqtt.tls=1"); assert(c.more.mqtt_tls == 1); BAD("mqtt.tls=2"); BAD("mqtt.tls="); BAD("mqtt.tls=on");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"tls\":true,")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "mqtt.tls=1\n"));
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"tls\":true,")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "mqtt.tls=1\n"));
       static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && t.more.mqtt_tls == 1); }
     OK("mqtt.enabled=1\nmqtt.host=broker.example.com");
     BAD("mqtt.host=10.0.0.5"); assert(strstr(err, "name, not its address"));     /* its certificate names the host */
@@ -61,12 +69,12 @@ int main(void)
     { char o[32]; assert(json_str("a\nb\t\"\x01", o, sizeof o) && !strcmp(o, "\"a\\nb\\t\\\"?\"")); }   /* a file's line breaks survive */
     OK("# a settings file's note\nport3.baud=4800\n#port3.baud=x\n"); assert(c.port[2].baud == 4800);      /* notes are skipped */
     OK("port3.quiet_min=1\nport1.quiet_min=1440"); assert(cfg_quiet_min(&c, 2) == 1 && cfg_quiet_min(&c, 0) == 1440 && !cfg_quiet_min(&c, 1) && !cfg_quiet_min(&c, 3));
-    BAD("port1.quiet_min=4"); BAD("port1.quiet_min=-1"); BAD("port1.quiet_min="); BAD("port5.quiet_min=1");
+    BAD("port1.quiet_min=4"); BAD("port1.quiet_min=-1"); BAD("port1.quiet_min="); BAD(PNEXT ".quiet_min=1");
     OK("port3.quiet_min=0"); assert(cfg_quiet_min(&c, 2) == 0 && cfg_quiet_min(&c, 0) == 1440); OK("port1.quiet_min=0"); assert(c.quiet == 0);
     OK("port2.listen_only=1"); assert(c.port[1].listen_only == 1 && !c.port[0].listen_only && !c.port[2].listen_only);
     OK("port2.access=10.0.0.5 read, 10.0.0.0/24 write"); assert(c.access[1].n == 2 && !c.access[0].n && !c.access[2].n);
-    BAD("port2.access=10.0.0.5"); assert(strstr(err, "Access:")); BAD("port2.access=10.0.0.5 read, 10.0.0.5 write"); BAD("port5.access=10.0.0.5 read"); BAD("mqtt.access="); BAD("device.access=");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"access\":\"10.0.0.5 read, 10.0.0.0/24 write\"")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "port2.access=10.0.0.5 read, 10.0.0.0/24 write\n") && strstr(jj, "port1.access=\n"));
+    BAD("port2.access=10.0.0.5"); assert(strstr(err, "Access:")); BAD("port2.access=10.0.0.5 read, 10.0.0.5 write"); BAD(PNEXT ".access=10.0.0.5 read"); BAD("mqtt.access="); BAD("device.access=");
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"access\":\"10.0.0.5 read, 10.0.0.0/24 write\"")); assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "port2.access=10.0.0.5 read, 10.0.0.0/24 write\n") && strstr(jj, "port1.access=\n"));
       static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && !memcmp(t.access, c.access, sizeof t.access)); }
     OK("port2.access="); assert(!c.access[1].n);
     BAD("port2.loopback=1"); BAD("port3.listen_only=1\nport3.loopback=1"); BAD("port1.listen_only=2");
@@ -88,8 +96,8 @@ int main(void)
     OK("port3.modbus_tcp=0"); assert(c.more.modbus_no_tcp == 4 && !cfg_modbus_tcp(&c, 2) && cfg_modbus_tcp(&c, 1));
     OK("port3.modbus_broadcast=1"); assert(c.more.modbus_no_tcp == 4 && c.more.modbus_broadcast == 4);
     OK("port1.modbus_tcp=0\nport3.modbus_tcp=1"); assert(c.more.modbus_no_tcp == 1 && c.more.modbus_broadcast == 4);
-    BAD("port3.modbus_tcp=2"); BAD("port3.modbus_tcp="); BAD("port5.modbus_tcp=0"); BAD("mqtt.modbus_tcp=0");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"modbus_broadcast\":\"0\",\"modbus_framing\":\"tcp\",\"modbus_tcp\":false}") &&
+    BAD("port3.modbus_tcp=2"); BAD("port3.modbus_tcp="); BAD(PNEXT ".modbus_tcp=0"); BAD("mqtt.modbus_tcp=0");
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"modbus_broadcast\":\"0\",\"modbus_framing\":\"tcp\",\"modbus_tcp\":false}") &&
                                    strstr(jj, "\"modbus_broadcast\":\"1\",\"modbus_framing\":\"tcp\",\"modbus_tcp\":true}"));
       assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "port1.modbus_tcp=0\n") && strstr(jj, "port3.modbus_tcp=1\n"));
       static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && t.more.modbus_no_tcp == 1); }
@@ -107,7 +115,7 @@ int main(void)
     assert(!cfg_modbus_rtu(&c, 1)); OK("port2.modbus_framing=rtu"); assert(c.more.modbus_rtu == 2 && cfg_modbus_rtu(&c, 1));
     BAD("port2.modbus_framing=RTU"); BAD("port2.modbus_framing=");
     OK("port4.modbus_broadcast=answer");
-    { static char jj[4344]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"modbus_broadcast\":\"answer\",\"modbus_framing\":\"tcp\"") &&
+    { static char jj[4344 * PORTS / 4]; assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"modbus_broadcast\":\"answer\",\"modbus_framing\":\"tcp\"") &&
                                    strstr(jj, "\"modbus_framing\":\"rtu\""));
       assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "port2.modbus_framing=rtu\n") && strstr(jj, "port4.modbus_broadcast=answer\n"));
       static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && t.more.modbus_rtu == 2 && t.more.modbus_answer == 8); }
@@ -134,7 +142,7 @@ int main(void)
     BAD("port1.baud=0"); BAD("port1.baud=299"); BAD("port1.baud=2000001");
     BAD("port1.baud=4294976896");              /* wraps to 9600 in 32 bits */
     BAD("port1.baud=-1"); BAD("port1.baud=9600x"); BAD("port1.baud=");
-    BAD("port0.baud=9600"); BAD("port5.baud=9600"); BAD("port1.nope=1"); BAD("port1.baud"); BAD("=");
+    BAD("port0.baud=9600"); BAD(PNEXT ".baud=9600"); BAD("port1.nope=1"); BAD("port1.baud"); BAD("=");
     BAD("port1.mode=Server"); BAD("port1.data_bits=9"); BAD("port1.enabled=2");
     BAD("port1.packet_len=0"); BAD("port1.packet_len=1401"); BAD("port1.gap_ms=1001");
     BAD("port1.name=123456789012345678901234"); /* 24 chars, no room for NUL */
@@ -173,7 +181,7 @@ int main(void)
     OK("mqtt.enabled=1\nmqtt.host=homeassistant.local\nmqtt.user=n540\nmqtt.control=1");
     strcpy(c.mqtt.password, "hunter2-secret");
     BAD("mqtt.user=");                          /* password without user */
-    assert(offsetof(cfg_t, mqtt) == 472);       /* schema 1 size: stored configs depend on it */
+    assert(offsetof(cfg_t, mqtt) == (PORTS == 8 ? 844 : 472));     /* schema 1 size: stored configs depend on it */
 
     size_t l = cfg_json(&c, j, sizeof j);
     assert(l && l == strlen(j));
@@ -200,7 +208,7 @@ int main(void)
     REFUSED("dev1.name=a#b"); REFUSED("dev1.name=EG4M"); REFUSED("dev1.name=1234567890123456789012345");
     REFUSED("dev1.prefix=a-b"); REFUSED("dev1.prefix=a/b"); REFUSED("dev1.prefix=a+b"); REFUSED("dev1.prefix=a#b");
     REFUSED("dev1.prefix=a\"b"); REFUSED("dev1.prefix=a b"); REFUSED("dev1.prefix=A");
-    REFUSED("dev1.address=248"); REFUSED("dev1.address=0"); REFUSED("dev1.port=5"); REFUSED("dev1.port=0");
+    REFUSED("dev1.address=248"); REFUSED("dev1.address=0"); REFUSED("dev1.port=" PNEXT_N); REFUSED("dev1.port=0");
     REFUSED("dev1.profile=EG4"); REFUSED("dev1.ids=maybe"); REFUSED("dev1.x=1");
     BAD("dev17.name=x"); BAD("dev0.name=x");
     OK("dev1.name=a_b-9\ndev1.prefix=a_b9"); OK("dev1.name=eg4m\ndev1.prefix=");   /* what they take */
@@ -253,12 +261,12 @@ int main(void)
         uint32_t b;
         assert(ip4_parse("10.20.0.11", &b));
         OK("port2.ip=10.20.0.11"); assert(cfg_port_ip(&c, 1) == b && !cfg_port_ip(&c, 0));
-        static char jj[4344];
+        static char jj[4344 * PORTS / 4];
         assert(cfg_json(&c, jj, sizeof jj) && strstr(jj, "\"ip\":\"10.20.0.11\",\"quiet_min\"") && strstr(jj, "\"ip\":\"\",\"quiet_min\""));
         assert(cfg_lines(&c, jj, sizeof jj) && strstr(jj, "port2.ip=10.20.0.11\n") && strstr(jj, "port1.ip=\n"));
         static cfg_t t; cfg_defaults(&t); assert(cfg_parse(&t, jj, err, sizeof err) && cfg_port_ip(&t, 1) == b);
         OK("port2.ip="); assert(!cfg_port_ip(&c, 1));
-        BAD("port2.ip=10.20.0"); BAD("port2.ip=10.20.0.256"); BAD("port5.ip=10.20.0.11");
+        BAD("port2.ip=10.20.0"); BAD("port2.ip=10.20.0.256"); BAD(PNEXT ".ip=10.20.0.11");
         /* Against a static main address: in its subnet, not its network, broadcast or router. */
         OK("net.mode=static\nnet.ip=10.20.0.10\nnet.mask=255.255.255.0\nnet.gateway=10.20.0.1");
         OK("port1.enabled=0\nport4.enabled=0\nport2.enabled=1\nport2.mode=modbus\nport2.local_port=502\nport3.enabled=1\nport3.mode=modbus\nport3.local_port=4003");
@@ -320,8 +328,22 @@ int main(void)
     memset(c.more.ip, 0xFF, sizeof c.more.ip);                   /* "255.255.255.255" each */
     l = cfg_json(&c, j, sizeof j);
     printf("ok: %d change sets, worst-case JSON %zu bytes\n", n, l);
-    assert(l && l < 4344);                      /* http.c: RESP_MAX - 256 */
-    { static char ll[3600]; size_t k = cfg_lines(&c, ll, sizeof ll); printf("longest settings text %zu bytes\n", k); assert(k);
+    assert(l && l < 4344 * PORTS / 4);                      /* http.c: RESP_MAX - 256 */
+    { static char ll[3600 * PORTS / 4]; size_t k = cfg_lines(&c, ll, sizeof ll); printf("longest settings text %zu bytes\n", k); assert(k);
+#if PORTS == 4
       assert(k <= 3456 - 200); }                /* api.c: text[3456], after a header of at most ~190 bytes */
+#else
+      }                                         /* 8 ports: api.c text[] and http.c RESP_MAX are sized by a later task (sizes8) */
+#endif
+#if PORTS == 8
+    cfg_defaults(&c);                           /* the worst-case fill above is not valid settings */
+    { cfg_t d; cfg_defaults(&d); assert(!strcmp(d.device_name, "N580 gateway")); }
+    OK("port8.baud=19200\nport5.name=Five"); assert(c.port[7].baud == 19200 && !strcmp(c.port[4].name, "Five"));
+    OK("port8.quiet_min=1440\nport5.quiet_min=1"); assert(cfg_quiet_min(&c, 7) == 1440 && cfg_quiet_min(&c, 4) == 1 && !cfg_quiet_min(&c, 3));
+    OK("port8.quiet_min=0\nport5.quiet_min=0"); assert(c.quiet == 0);
+    _Static_assert(sizeof(more_cfg_t) == 256, "more_cfg_t stays 256 bytes");
+#else
+    { cfg_t d; cfg_defaults(&d); assert(!strcmp(d.device_name, "N540 gateway")); }
+#endif
     return 0;
 }

@@ -125,7 +125,7 @@ static void c_ports(out_t *o, int argc, char **argv)
 static void c_port(out_t *o, int argc, char **argv)
 {
     int i = argc == 2 ? port_arg(argv[1]) : -1;
-    if (i < 0) { put(o, "error: usage: port <1-4>\n"); return; }
+    if (i < 0) { put(o, "error: usage: port <1-" PORTS_STR ">\n"); return; }
     const port_cfg_t *c = &cli_cfg()->port[i];
     cli_port_t p;
     char l[24], n[80];
@@ -193,7 +193,7 @@ static void onoff(out_t *o, int argc, char **argv, int on)
 {
     char b[32];
     int i = argc == 2 ? port_arg(argv[1]) : -1;
-    if (i < 0) { put(o, "error: usage: %s <1-4>\n", argv[0]); return; }
+    if (i < 0) { put(o, "error: usage: %s <1-" PORTS_STR ">\n", argv[0]); return; }
     snprintf(b, sizeof b, "port%d.enabled=%d\n", i + 1, on);
     apply(o, b);
 }
@@ -246,7 +246,7 @@ static void c_send(out_t *o, int argc, char **argv)
     uint8_t d[256];
     char err[96];
     int i = argc >= 3 ? port_arg(argv[1]) : -1;
-    if (i < 0) { put(o, "error: usage: send <1-4> \"text\\r\\n\"   or   send <1-4> hex 01 03 00 ff\n"); return; }
+    if (i < 0) { put(o, "error: usage: send <1-" PORTS_STR "> \"text\\r\\n\"   or   send <1-" PORTS_STR "> hex 01 03 00 ff\n"); return; }
     int n = 0;
     if (!strcmp(argv[2], "hex")) {
         for (int k = 3; k < argc && n >= 0; k++)
@@ -269,9 +269,9 @@ static void c_send(out_t *o, int argc, char **argv)
 static void c_log(out_t *o, int argc, char **argv)
 {
     int i = argc >= 2 ? port_arg(argv[1]) : -1;
-    if (i < 0 || argc > 3) { put(o, "error: usage: log <1-4> [clear]\n"); return; }
+    if (i < 0 || argc > 3) { put(o, "error: usage: log <1-" PORTS_STR "> [clear]\n"); return; }
     if (argc == 3) {
-        if (strcmp(argv[2], "clear")) { put(o, "error: usage: log <1-4> [clear]\n"); return; }
+        if (strcmp(argv[2], "clear")) { put(o, "error: usage: log <1-" PORTS_STR "> [clear]\n"); return; }
         traffic_clear(i);
         put(o, "ok\n");
         return;
@@ -330,14 +330,14 @@ static const struct { const char *name, *usage, *help; void (*fn)(out_t *, int, 
     { "help",     "",                 "this list", c_help },
     { "status",   "",                 "device, network and MQTT", c_status },
     { "ports",    "",                 "all ports at a glance", c_ports },
-    { "port",     "<1-4>",            "one port in detail", c_port },
+    { "port",     "<1-" PORTS_STR ">",            "one port in detail", c_port },
     { "get",      "[prefix]",         "settings, e.g. get port1", c_get },
     { "set",      "<key>=<value> ...", "change settings; all apply or none do", c_set },
-    { "enable",   "<1-4>",            "turn a port on", c_enable },
-    { "disable",  "<1-4>",            "turn a port off", c_disable },
+    { "enable",   "<1-" PORTS_STR ">",            "turn a port on", c_enable },
+    { "disable",  "<1-" PORTS_STR ">",            "turn a port off", c_disable },
     { "keep",     "",                 "keep network settings that are on trial", c_keep },
-    { "send",     "<1-4> \"text\\r\"",  "send on the line; or: send <1-4> hex 01 03", c_send },
-    { "log",      "<1-4> [clear]",    "recent traffic on a port", c_log },
+    { "send",     "<1-" PORTS_STR "> \"text\\r\"",  "send on the line; or: send <1-" PORTS_STR "> hex 01 03", c_send },
+    { "log",      "<1-" PORTS_STR "> [clear]",    "recent traffic on a port", c_log },
     { "wiretest", "",                 "which ports hear which (see its warning)", c_wiretest },
     { "resets",   "",                 "why it last restarted", c_resets },
     { "restart",  "",                 "restart the gateway", c_restart },

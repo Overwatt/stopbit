@@ -6,13 +6,20 @@
 #define DEV    1
 #define MAGIC  0x47464335u
 #define SCHEMA 2u                       /* bump when the layout before `access` changes */
+#if PORTS == 4
 #define SIZE1  472u                     /* schema 1: cfg_t without mqtt */
 #define SIZE2  656u                     /* schema 2: cfg_t without access lists */
+#define QUIET_AT 470u                   /* quiet fills the padding after web_key */
+#else
+#define SIZE1  844u                     /* the N580's, fixed from its first release */
+#define SIZE2  1028u
+#define QUIET_AT 840u
+#endif
 _Static_assert(offsetof(cfg_t, mqtt) == SIZE1, "schema 1 layout must not move");
 _Static_assert(offsetof(cfg_t, access) == SIZE2, "schema 2 layout must not move");
 _Static_assert(sizeof(port_cfg_t) == 92 && offsetof(port_cfg_t, listen_only) == 91, "listen_only fills the padding");
 _Static_assert(sizeof(mqtt_cfg_t) == 184 && offsetof(mqtt_cfg_t, no_announce) == 182, "no_announce fills the padding");
-_Static_assert(offsetof(cfg_t, quiet) == 470, "quiet fills the padding after web_key");
+_Static_assert(offsetof(cfg_t, quiet) == QUIET_AT, "quiet does not move");
 
 /* Two kinds of record, each in two alternating sectors. Access lists have their own
  * so that older firmware, after a rollback, still reads everything else: it accepts
