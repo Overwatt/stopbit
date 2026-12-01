@@ -1,4 +1,4 @@
-/* src/installer/crc32.h against zlib's CRC-32 (known values; the Python tests cross-check). */
+/* src/installer/crc32.h against zlib's CRC-32 (values computed with Python's zlib.crc32: b"123456789" -> 0xCBF43926, bytes(4) -> 0x2144DF1C). */
 #include <stdio.h>
 #include <string.h>
 #include "crc32.h"

@@ -16,13 +16,13 @@
  * feeding the watchdog and spins. The SP706 resets the board in about 1.6 s, and the stock boot
  * code counts the failed start, as it does for any image that does not come up. */
 #include <stdint.h>
-#include "stm32h750xx.h"
+#include "stm32h7xx.h"
+#include "wdt.h"
 #include "crc32.h"
 #include "install.h"
 
 #define TABLE_ADDR   0x90002000u
 #define TABLE_MAGIC  0x4254534Eu             /* "NSTB" little-endian */
-#define PAYLOAD_END  0x90164000u             /* the file's last possible byte + 1 */
 
 #define INSTALL_ADDR 0x24060000u
 #define INSTALL_MAX  0x20000u
@@ -30,7 +30,8 @@
 #define APP_MAX      0x60000u
 #define LOADER_ADDR  0x30020000u
 #define LOADER_MAX   (0x20000u - 32u)        /* the install program pads its flash write past the end */
-#define STEP         4096u
+#define STEP         4096u                   /* copy: feed every 4 KB */
+#define CRC_STEP     1024u                   /* CRC: every 1 KB (caches are off: each instruction is a QSPI read) */
 
 typedef struct { uint32_t offset, size; } piece_t;
 typedef struct { uint32_t magic; piece_t p[3]; uint32_t crc; } table_t;
@@ -40,10 +41,7 @@ __attribute__((noreturn)) static void hang(void)
     for (;;) { }                       /* no watchdog feed: the board resets */
 }
 
-static void feed(void)
-{
-    GPIOC->ODR ^= GPIO_ODR_OD10;
-}
+static void feed(void) { wdt_feed(); }
 
 /* Words, from 4-byte aligned XIP flash to RAM; feed every 4 KB. */
 static void copy(uint32_t dst, uint32_t src, uint32_t n)
@@ -59,7 +57,7 @@ static void copy(uint32_t dst, uint32_t src, uint32_t n)
 static uint32_t crc_of(uint32_t crc, uint32_t addr, uint32_t n)
 {
     while (n) {
-        uint32_t k = n > STEP ? STEP : n;
+        uint32_t k = n > CRC_STEP ? CRC_STEP : n;
         crc = crc32_update(crc, (const uint8_t *)addr, k);
         addr += k; n -= k;
         feed();
@@ -70,11 +68,9 @@ static uint32_t crc_of(uint32_t crc, uint32_t addr, uint32_t n)
 __attribute__((noreturn)) void stub_reset(void)
 {
     __asm volatile("cpsid i");
-    RCC->AHB4ENR |= RCC_AHB4ENR_GPIOCEN;
+    wdt_init();                        /* GPIOC clock, PC10 push-pull output */
     RCC->AHB2ENR |= RCC_AHB2ENR_D2SRAM1EN | RCC_AHB2ENR_D2SRAM2EN | RCC_AHB2ENR_D2SRAM3EN;
     (void)RCC->AHB2ENR;                /* the clocks are running a few cycles later */
-    (void)RCC->AHB4ENR;
-    GPIOC->MODER = (GPIOC->MODER & ~(3u << 20)) | (1u << 20);   /* PC10: push-pull output */
 
     const table_t *t = (const table_t *)TABLE_ADDR;
     static const uint32_t max[3] = { INSTALL_MAX, APP_MAX, LOADER_MAX };
@@ -82,7 +78,7 @@ __attribute__((noreturn)) void stub_reset(void)
     if (t->magic != TABLE_MAGIC) hang();
     for (int i = 0; i < 3; i++) {
         uint32_t o = t->p[i].offset, n = t->p[i].size;
-        if (n == 0 || n > max[i] || (o & 3) || o < 0x1040u || 0x90001000u + o + n > PAYLOAD_END) hang();
+        if (n == 0 || n > max[i] || (o & 3) || o < 0x1040u || o > 0x163000u - n) hang();
     }
 
     for (int i = 0; i < 3; i++)
@@ -97,14 +93,28 @@ __attribute__((noreturn)) void stub_reset(void)
     box->dry_run = 0; box->step = 0; box->error = 0;
     box->magic = INSTALL_MAGIC;                                  /* last: it says the rest is there */
 
+    /* Hand over as jump_to_image() in src/common/system.c does: the install program expects
+     * SysTick and interrupts as a freshly started image has them (HAL_Delay needs both). */
     __asm volatile("cpsid i");
+    SysTick->CTRL = 0;
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+    for (int i = 0; i < 8; i++) { NVIC->ICER[i] = 0xFFFFFFFFu; NVIC->ICPR[i] = 0xFFFFFFFFu; }
     SCB->VTOR = INSTALL_ADDR;
     __DSB(); __ISB();
     uint32_t sp = *(volatile uint32_t *)INSTALL_ADDR, pc = *(volatile uint32_t *)(INSTALL_ADDR + 4);
-    __asm volatile("msr msp, %0\n\tbx %1" :: "r"(sp), "r"(pc) : "memory");
+    __asm volatile("msr msp, %0\n\tdsb\n\tisb\n\tcpsie i\n\tbx %1" :: "r"(sp), "r"(pc) : "memory");
     for (;;) { }
 }
 
-/* Enough of a table that a fault (or any stray exception) stops feeding too. */
+/* Everything that is not a fault: stop SysTick (the boot code's may still be running before the
+ * cpsid at the top) and return. Faults stop feeding the watchdog. */
+static void quiet(void) { SysTick->CTRL = 0; }
+
 __attribute__((section(".isr_vector"), used))
-static const void *const vectors[4] = { (void *)0x20020000u, (void *)stub_reset, (void *)hang, (void *)hang };
+static const void *const vectors[16] = {
+    (void *)0x20020000u, (void *)stub_reset,
+    (void *)hang, (void *)hang, (void *)hang, (void *)hang, (void *)hang,   /* NMI, Hard, Mem, Bus, Usage */
+    0, 0, 0, 0,
+    (void *)quiet, (void *)quiet, 0,                                        /* SVCall, DebugMon */
+    (void *)quiet, (void *)quiet                                            /* PendSV, SysTick */
+};

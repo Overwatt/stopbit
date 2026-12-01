@@ -14,7 +14,7 @@ import mkstock
 STUB_MAX = 0x1000
 INSTALL_MAX = 0x20000
 APP_MAX = 0x60000
-LOADER_MAX = 0x20000 - 32       # the stub pads its flash write past the loader's end: leave 32 bytes of RAM
+LOADER_MAX = 0x20000 - 32       # the install program's self_flash pads its write past the loader's end: leave 32 bytes of RAM
 FIRST = 0x1040
 
 def payload(stub, install, app, loader, limit=mkstock.MAX):
