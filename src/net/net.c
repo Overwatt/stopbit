@@ -15,6 +15,7 @@
 #ifdef APP_IMAGE
 #include "ipalias.h"
 #endif
+#include "fw_id.h"
 
 uint8_t g_mac[6];
 char    g_hostname[16];
@@ -139,7 +140,7 @@ void net_init(void)
     g_mac[0] = 0x02; g_mac[1] = 0x54;
     g_mac[2] = (uint8_t)(h >> 24); g_mac[3] = (uint8_t)(h >> 16);
     g_mac[4] = (uint8_t)(h >> 8);  g_mac[5] = (uint8_t)h;
-    snprintf(g_hostname, sizeof g_hostname, "n540-%02x%02x%02x", g_mac[3], g_mac[4], g_mac[5]);
+    snprintf(g_hostname, sizeof g_hostname, BOARD_HOST_PREFIX "-%02x%02x%02x", g_mac[3], g_mac[4], g_mac[5]);
     s_rand = h;
 
     rng_init();

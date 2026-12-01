@@ -227,7 +227,7 @@ size_t hwinfo_json(char *out, size_t max)
 #define U(x) ((unsigned long)(x))
     uint32_t id = DBGMCU->IDCODE;
     const uint32_t *uid = (const uint32_t *)UID_BASE;
-    OUT("{\"cpu\":{\"id\":\"0x%03lx\",\"rev\":\"0x%04lx\",\"uid\":\"%08lx%08lx%08lx\",\"mhz\":%lu,"
+    OUT("{\"board\":\"" BOARD_ID "\",\"cpu\":{\"id\":\"0x%03lx\",\"rev\":\"0x%04lx\",\"uid\":\"%08lx%08lx%08lx\",\"mhz\":%lu,"
         "\"crystal\":%s,\"flash_kb\":%u",
         U(id & 0xFFF), U(id >> 16), U(uid[2]), U(uid[1]), U(uid[0]), U(SystemCoreClock / 1000000u),
         g_clock_hse ? "true" : "false", (unsigned)*(const uint16_t *)FLASHSIZE_BASE);

@@ -350,7 +350,7 @@ static bool announce(int n, bool remove)
     if (e->flags & DIAG) ADD(",\"entity_category\":\"diagnostic\"");
     if (e->flags & HIDE) ADD(",\"enabled_by_default\":false");
     ADD("%s,\"device\":{\"identifiers\":[\"%s\"],\"name\":%s,\"manufacturer\":\"USR (open firmware)\","
-        "\"model\":\"N540\",\"sw_version\":\"%s\",\"configuration_url\":\"http://%s/\"}}",
+        "\"model\":\"" BOARD_MODEL "\",\"sw_version\":\"%s\",\"configuration_url\":\"http://%s/\"}}",
         e->extra, g_hostname, dname, g_fw_id.version, ip);
     return pub(topic, s_buf, true);
 }

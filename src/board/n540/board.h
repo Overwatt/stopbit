@@ -58,7 +58,10 @@
  * HARDWARE.md). DE is each UART's RTS/DE pin, on the same AF as TX/RX. */
 
 /* --- Port 1 = USART1 --- */
+#define RS485_1_NAME            "USART1"
 #define RS485_1_UART            USART1
+#define RS485_1_IRQn            USART1_IRQn
+#define RS485_1_IRQ_HANDLER     USART1_IRQHandler
 #define RS485_1_UART_CLK_EN()   __HAL_RCC_USART1_CLK_ENABLE()
 #define RS485_1_TX_PORT         GPIOA
 #define RS485_1_TX_PIN          GPIO_PIN_9
@@ -67,9 +70,14 @@
 #define RS485_1_AF              GPIO_AF7_USART1
 #define RS485_1_DE_PORT         GPIOA
 #define RS485_1_DE_PIN          GPIO_PIN_12
+#define RS485_1_DE_SOFT         0
+#define RS485_1_APB2            1
 
 /* --- Port 2 = USART2 --- */
+#define RS485_2_NAME            "USART2"
 #define RS485_2_UART            USART2
+#define RS485_2_IRQn            USART2_IRQn
+#define RS485_2_IRQ_HANDLER     USART2_IRQHandler
 #define RS485_2_UART_CLK_EN()   __HAL_RCC_USART2_CLK_ENABLE()
 #define RS485_2_TX_PORT         GPIOD
 #define RS485_2_TX_PIN          GPIO_PIN_5
@@ -78,9 +86,14 @@
 #define RS485_2_AF              GPIO_AF7_USART2
 #define RS485_2_DE_PORT         GPIOD
 #define RS485_2_DE_PIN          GPIO_PIN_4
+#define RS485_2_DE_SOFT         0
+#define RS485_2_APB2            0
 
 /* --- Port 3 = USART3 --- */
+#define RS485_3_NAME            "USART3"
 #define RS485_3_UART            USART3
+#define RS485_3_IRQn            USART3_IRQn
+#define RS485_3_IRQ_HANDLER     USART3_IRQHandler
 #define RS485_3_UART_CLK_EN()   __HAL_RCC_USART3_CLK_ENABLE()
 #define RS485_3_TX_PORT         GPIOD
 #define RS485_3_TX_PIN          GPIO_PIN_8
@@ -89,9 +102,14 @@
 #define RS485_3_AF              GPIO_AF7_USART3
 #define RS485_3_DE_PORT         GPIOD
 #define RS485_3_DE_PIN          GPIO_PIN_12
+#define RS485_3_DE_SOFT         0
+#define RS485_3_APB2            0
 
 /* --- Port 4 = UART4 --- */
+#define RS485_4_NAME            "UART4"
 #define RS485_4_UART            UART4
+#define RS485_4_IRQn            UART4_IRQn
+#define RS485_4_IRQ_HANDLER     UART4_IRQHandler
 #define RS485_4_UART_CLK_EN()   __HAL_RCC_UART4_CLK_ENABLE()
 #define RS485_4_TX_PORT         GPIOD
 #define RS485_4_TX_PIN          GPIO_PIN_1
@@ -100,6 +118,8 @@
 #define RS485_4_AF              GPIO_AF8_UART4
 #define RS485_4_DE_PORT         GPIOA
 #define RS485_4_DE_PIN          GPIO_PIN_15
+#define RS485_4_DE_SOFT         0
+#define RS485_4_APB2            0
 
 /* Default serial parameters for each RS485 port (changeable at runtime). */
 #define RS485_DEFAULT_BAUD      9600U
@@ -131,5 +151,15 @@
  *                    MDC   = PC1  (SMI)
  * These are the exact pins the vendor firmware uses; HAL ETH GPIO init
  * (milestone 3) will configure precisely these.                          */
+
+/* Outputs at start, at the stock firmware's idle levels: { port, high, low }.
+ * PC10 is the watchdog (wdt.h). */
+#define BOARD_IDLE_OUTPUTS \
+    { GPIOA, GPIO_PIN_4 | GPIO_PIN_5, GPIO_PIN_3 | GPIO_PIN_12 | GPIO_PIN_15 }, \
+    { GPIOC, 0, GPIO_PIN_8 }, \
+    { GPIOD, GPIO_PIN_13, GPIO_PIN_4 | GPIO_PIN_12 | GPIO_PIN_15 }, \
+    { GPIOE, GPIO_PIN_4, GPIO_PIN_12 | GPIO_PIN_14 },
+#define BOARD_IDLE_CLOCKS() do { __HAL_RCC_GPIOA_CLK_ENABLE(); __HAL_RCC_GPIOC_CLK_ENABLE(); \
+                                 __HAL_RCC_GPIOD_CLK_ENABLE(); __HAL_RCC_GPIOE_CLK_ENABLE(); } while (0)
 
 #endif /* BOARD_H */

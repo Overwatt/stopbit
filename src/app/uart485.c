@@ -15,16 +15,19 @@ typedef struct {
     IRQn_Type irq;
     GPIO_TypeDef *txp, *rxp, *dep;
     uint16_t txn, rxn, den;
-    uint8_t af;
+    uint8_t af, de_soft, apb2;
 } hw_t;
 
-#define HW(n, un, irqn) { un, RS485_##n##_UART, irqn, RS485_##n##_TX_PORT, RS485_##n##_RX_PORT, \
-                      RS485_##n##_DE_PORT, RS485_##n##_TX_PIN, RS485_##n##_RX_PIN, \
-                      RS485_##n##_DE_PIN, RS485_##n##_AF }
+#define HW(n) { RS485_##n##_NAME, RS485_##n##_UART, RS485_##n##_IRQn, RS485_##n##_TX_PORT, \
+                RS485_##n##_RX_PORT, RS485_##n##_DE_PORT, RS485_##n##_TX_PIN, RS485_##n##_RX_PIN, \
+                RS485_##n##_DE_PIN, RS485_##n##_AF, RS485_##n##_DE_SOFT, RS485_##n##_APB2 }
 static const hw_t H[PORTS] = {
-    HW(1, "USART1", USART1_IRQn), HW(2, "USART2", USART2_IRQn),
-    HW(3, "USART3", USART3_IRQn), HW(4, "UART4", UART4_IRQn),
+    HW(1), HW(2), HW(3), HW(4),
+#if PORTS > 4
+    HW(5), HW(6), HW(7), HW(8),
+#endif
 };
+_Static_assert(sizeof H / sizeof H[0] == PORTS && BOARD_RS485_PORT_COUNT == PORTS, "the board's ports");
 
 static D2 uint8_t s_rx[PORTS][RX_SZ];
 static D2 uint8_t s_tx[PORTS][TX_SZ];
@@ -87,10 +90,16 @@ static void isr(int p)
     }
 }
 
-void USART1_IRQHandler(void) { isr(0); }
-void USART2_IRQHandler(void) { isr(1); }
-void USART3_IRQHandler(void) { isr(2); }
-void UART4_IRQHandler(void)  { isr(3); }
+void RS485_1_IRQ_HANDLER(void) { isr(0); }
+void RS485_2_IRQ_HANDLER(void) { isr(1); }
+void RS485_3_IRQ_HANDLER(void) { isr(2); }
+void RS485_4_IRQ_HANDLER(void) { isr(3); }
+#if PORTS > 4
+void RS485_5_IRQ_HANDLER(void) { isr(4); }
+void RS485_6_IRQ_HANDLER(void) { isr(5); }
+void RS485_7_IRQ_HANDLER(void) { isr(6); }
+void RS485_8_IRQ_HANDLER(void) { isr(7); }
+#endif
 
 void uart485_init(void)
 {
@@ -101,11 +110,20 @@ void uart485_init(void)
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
     RS485_1_UART_CLK_EN();
     RS485_2_UART_CLK_EN();
     RS485_3_UART_CLK_EN();
     RS485_4_UART_CLK_EN();
+#if PORTS > 4
+    RS485_5_UART_CLK_EN();
+    RS485_6_UART_CLK_EN();
+    RS485_7_UART_CLK_EN();
+    RS485_8_UART_CLK_EN();
+#endif
     memset((void *)g_uart, 0, sizeof g_uart);
 }
 
@@ -140,7 +158,7 @@ void uart485_open(int p, const port_cfg_t *c)
     uart485_close(p);
     NVIC_ClearPendingIRQ(H[p].irq);
 
-    uint32_t clk = p == 0 ? HAL_RCC_GetPCLK2Freq() : HAL_RCC_GetPCLK1Freq(), presc = 0, brr;
+    uint32_t clk = H[p].apb2 ? HAL_RCC_GetPCLK2Freq() : HAL_RCC_GetPCLK1Freq(), presc = 0, brr;
     while ((brr = (clk / DIV[presc] + c->baud / 2) / c->baud) > 0xFFFFu) presc++;
 
     /* Word length counts the parity bit. */
@@ -157,7 +175,7 @@ void uart485_open(int p, const port_cfg_t *c)
     u->CR2 = c->stop_bits == 2 ? USART_CR2_STOP_1 : 0;
     /* Listen only: the transmitter and its pins stay off (see uart485_close). */
     S[p].mute = c->listen_only;
-    u->CR3 = S[p].mute ? 0 : USART_CR3_DEM | (c->loopback ? USART_CR3_HDSEL : 0);   /* DE active high */
+    u->CR3 = S[p].mute ? 0 : (H[p].de_soft ? 0 : USART_CR3_DEM) | (c->loopback ? USART_CR3_HDSEL : 0);   /* DE active high */
     u->PRESC = presc;
     u->BRR = brr;
     u->ICR = 0xFFFFFFFFu;
@@ -173,7 +191,7 @@ void uart485_open(int p, const port_cfg_t *c)
         u->CR1 |= USART_CR1_TE;
         /* TE drives TX idle-high before the pin is handed over. */
         g.Pin = H[p].txn; HAL_GPIO_Init(H[p].txp, &g);
-        g.Pin = H[p].den; g.Pull = GPIO_NOPULL; HAL_GPIO_Init(H[p].dep, &g);
+        if (!H[p].de_soft) { g.Pin = H[p].den; g.Pull = GPIO_NOPULL; HAL_GPIO_Init(H[p].dep, &g); }
         g.Pull = GPIO_PULLUP;
     }
     g.Pin = H[p].rxn; HAL_GPIO_Init(H[p].rxp, &g);
