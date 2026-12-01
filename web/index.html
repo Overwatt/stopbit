@@ -131,7 +131,14 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-w
 </div></header>
 <div class="notes">
  <div id="offline" class="note bad" role="alert" hidden><p>The gateway is not responding. Retrying…</p></div>
- <div id="nopw" class="note warn" hidden><p>No web password is set, so settings cannot be saved yet. On the computer that builds the firmware, run <code id="pwcmd"></code> from the project folder. Sign in then becomes available.</p></div>
+ <div id="nopw" class="note warn" hidden>
+  <p id="nopwkey">No web password is set, so settings cannot be saved yet. On the computer that builds the firmware, run <code id="pwcmd"></code> from the project folder. Sign in then becomes available.</p>
+  <p id="nopwshut">No web password is set, and the time to set one has passed. Restart the gateway (switch the power off and on, or hold the reload button), then set a password here within 10 minutes of it starting.</p>
+  <form id="firstpw" hidden style="flex:1 1 100%"><p style="margin-bottom:10px">No web password is set. Set one now, before anyone else does: this is open for <b id="pwleft"></b> more after the gateway started. This page is not encrypted, so do it from a network you trust.</p>
+   <div class="grid-f" style="margin-bottom:14px"><label>New password<input name="a" type="password" autocomplete="new-password" minlength="8"></label>
+   <label>Repeat password<input name="b" type="password" autocomplete="new-password"></label></div>
+   <div class="acts"><button class="primary">Set password</button><p class="msg" role="status"></p></div></form>
+ </div>
  <div id="trial" class="note warn" role="status" hidden><p>New network settings are on trial. They revert in <b id="trialsec"></b> unless you keep them.</p><p class="msg" id="keepmsg" role="status"></p><button id="keep" type="button">Keep settings</button></div>
  <div id="fwtrial" class="note warn" role="status" hidden><p>This firmware is on trial. Unless you keep it, the gateway reverts to the previous version.</p><p class="msg" id="fwkeepmsg" role="status"></p><button id="fwkeep" type="button">Keep firmware</button></div>
 </div>
@@ -279,7 +286,7 @@ const dur=s=>nb(s<60?s+" s":s<3600?Math.floor(s/60)+" min":s<86400?Math.floor(s/
 function say(m,text,cls){m.textContent=text;m.className="msg "+(cls||"")}
 
 /* ---- API ---- */
-let updating=false,key=null,cfg=null,st=null,salt="",pwset=false,rate=[];
+let updating=false,key=null,cfg=null,st=null,salt="",pwset=false,nokey=false,pwleft=0,rate=[];
 try{const k=sessionStorage.getItem("n540key");if(k)key=unhex(k)}catch(e){}
 async function req(path,opt){const {wait=8000,...o}=opt||{},c=new AbortController(),t=setTimeout(()=>c.abort(),wait);
  try{const r=await fetch(path,{cache:"no-store",signal:c.signal,...o});return {ok:r.ok,status:r.status,text:await r.text()}}
@@ -296,7 +303,8 @@ async function post(path,body,mk,withKey,wait){const k=withKey||key;if(!k)throw 
   throw new Error(r.text.trim()||"Request failed ("+r.status+")")}}
 function setKey(k){key=k;try{k?sessionStorage.setItem("n540key",hex(k)):sessionStorage.removeItem("n540key")}catch(e){}authUI()}
 function authUI(){const open=!$("login").hidden&&!key&&pwset;
- $("login").hidden=!open;$("signin").hidden=!!key||!pwset||open;$("signout").hidden=!key;$("nopw").hidden=pwset||!st;
+ $("login").hidden=!open;$("signin").hidden=!!key||!pwset||open;$("signout").hidden=!key;$("nopw").hidden=pwset||!st;const win=nokey&&pwleft>0;$("nopwkey").hidden=nokey;$("nopwshut").hidden=!nokey||win;$("firstpw").hidden=!win;
+ if(win)$("pwleft").textContent=pwleft>=60?Math.ceil(pwleft/60)+" minutes":pwleft+" seconds";
  $("pwcmd").textContent="tools/n540.py "+(st?st.host+".local":"HOST")+" passwd";
  for(const b of document.querySelectorAll("[data-auth],#net button,#mqtt button,#dev button,#fw button,#restart,#chpw,#keep,#fwkeep,#restore button[class=primary],#tlson,#tlsforget,#tlsreq button,#tlscert button,#acme button"))b.disabled=!key||(updating&&b.closest("#p-firmware")!==null);
  for(const b of document.querySelectorAll("#net button,#mqtt button,#dev button,#fw button,#restart,#chpw,#keep,#fwkeep,[data-auth]"))b.title=key?"":"Sign in to change settings";
@@ -407,6 +415,12 @@ $("pwform").onsubmit=async ev=>{ev.preventDefault();const f=$("pwform"),m=f.quer
  say(m,"Saving…");const s=crypto.getRandomValues(new Uint8Array(16)),nk=pbkdf2(utf(a),s,ROUNDS),old=key;
  try{await post("/api/password","",nonce=>{const pad=hmac(old,utf("newkey\n"+nonce));return "salt="+hex(s)+"\nkey="+hex(nk.map((x,i)=>x^pad[i]))});
   salt=hex(s);setKey(nk);f.reset();f.hidden=true;say($("devmsg"),"Password changed.","ok")}catch(e){say(m,e.message,"bad")}};
+$("firstpw").onsubmit=async ev=>{ev.preventDefault();const f=$("firstpw"),m=f.querySelector(".msg"),a=f.elements.a.value;
+ if(a.length<8)return say(m,"Use at least 8 characters.","bad");if(a!==f.elements.b.value)return say(m,"The passwords do not match.","bad");
+ say(m,"Saving…");await new Promise(r=>setTimeout(r));const s=crypto.getRandomValues(new Uint8Array(16)),nk=pbkdf2(utf(a),s,ROUNDS);
+ try{const body="salt="+hex(s)+"\nkey="+hex(nk),r=await req("/api/password",{method:"POST",body,headers:{"X-Body-SHA256":hex(sha(utf(body))),"Content-Type":"text/plain"}});
+  if(!r.ok)throw new Error(r.status===401||r.status===403?"The time to set a password has passed. Restart the gateway and try again within 10 minutes.":r.text.trim()||"Request failed ("+r.status+")");
+  pwset=true;salt=hex(s);f.reset();setKey(nk);say($("devmsg"),"Password set.","ok")}catch(e){say(m,e.message,"bad")}};
 $("signin").onclick=()=>{$("login").hidden=false;$("signin").hidden=true;$("pw").focus()};
 $("signout").onclick=()=>setKey(null);
 $("login").onsubmit=async ev=>{ev.preventDefault();const m=$("loginmsg"),b=$("login").querySelector("button");m.hidden=true;b.disabled=true;
@@ -426,8 +440,8 @@ async function tick(){clearTimeout(timer);
   if(samples.length&&s.uptime_s<samples[samples.length-1].s.uptime_s)samples=[];
   samples.push({s,t:now});while(samples.length>2&&now-samples[1].t>5000)samples.shift(); /* rates over about 5 s hold steadier than 1 s */
   const a=samples[0],dt=(now-a.t)/1000;rate=dt>.4?s.ports.map((p,i)=>[(p.serial_rx-a.s.ports[i].serial_rx)/dt,(p.serial_tx-a.s.ports[i].serial_tx)/dt]):[];
-  st=s;const first=!cfg;if(!cfg||failing){const l=await getj("/api/login");pwset=l.password_set;salt=l.salt;cfg=await getj("/api/config");if(first){fillForms();buildList();show()}authUI()}
-  else if(!pwset){const l=await getj("/api/login");if(l.password_set){pwset=true;salt=l.salt;authUI()}} /* set while we were open */
+  st=s;const first=!cfg;if(!cfg||failing){const l=await getj("/api/login");pwset=l.password_set;salt=l.salt;nokey=l.update_key===false;pwleft=l.pw_first_s||0;cfg=await getj("/api/config");if(first){fillForms();buildList();show()}authUI()}
+  else if(!pwset){const l=await getj("/api/login");nokey=l.update_key===false;pwleft=l.pw_first_s||0;if(l.password_set){pwset=true;salt=l.salt}authUI()} /* set while we were open */
   failing=0;okAt=now;document.body.classList.remove("stale");$("offline").hidden=true;
   $("dip").textContent=s.ip;$("dup").textContent="Up "+dur(s.uptime_s);
   $("trial").hidden=!s.net_pending;$("trialsec").textContent=s.net_pending_s+" seconds";$("fwtrial").hidden=!s.fw_trial||updating;
