@@ -28,6 +28,8 @@ done
 H=${HOST:-swd-host}
 D=$(cd "$(dirname "$0")/.." && pwd)
 B=${BDIR:-build-n580}; case "$B" in /*) ;; *) B=$D/$B;; esac
+I=$B/installer_ram.bin A=$B/app.bin L=$B/loader_flash.bin
+for f in "$I" "$A" "$L"; do [ -f "$f" ] || { echo "missing $f (build $B first)" >&2; exit 1; }; done
 w() { xxd -e -s "$2" -l 4 "$1" | awk '{print "0x"$2}'; }
 size() { wc -c < "$1" | tr -d ' '; }
 T=$(mktemp)
