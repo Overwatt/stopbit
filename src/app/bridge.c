@@ -33,13 +33,19 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef STUB_NET_H              /* the real lwIP (not tests/stub_net): its pools hold what the firmware opens */
+_Static_assert(MEMP_NUM_TCP_PCB_LISTEN >= NET_LISTENERS, "lwipopts.h: a listener for every port, the web page and HTTPS");
+_Static_assert(MEMP_NUM_TCP_PCB >= NET_TCP_PCBS, "lwipopts.h: a connection for every client of every port, and the rest");
+_Static_assert(MEMP_NUM_UDP_PCB >= NET_UDP_PCBS, "lwipopts.h: every port in UDP mode, and lwIP's own");
+#endif
+
 #ifndef D2
 #define D2 __attribute__((section(".d2_bss")))
 #endif
 #define RING TCP_WND
 #define BEHIND 16               /* of lwIP's 32: a fast line and a peer slow to acknowledge stay below this */
 #ifndef RINGS
-#define RINGS 6                 /* of 16 places; a ring is 5.7 KB */
+#define RINGS 6                 /* of 16 places (32 on the N580); a ring is 5.7 KB */
 #endif
 
 typedef struct {

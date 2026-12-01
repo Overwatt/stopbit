@@ -23,7 +23,17 @@
 #else
 #define MEMP_NUM_PBUF               16
 #endif
-#ifdef APP_IMAGE                    /* 4 ports x 4 clients + web */
+#if defined(APP_IMAGE) && defined(BOARD_N580)
+/* 8 ports: what the app opens at most (bridge.h NET_*, checked in bridge.c) and some spare. Connections: 8 ports
+ * x 4 clients, web 8, HTTPS 4, MQTT, hclient = 46; listeners: 8 ports, web, HTTPS = 10; UDP: 8 ports, DHCP, SNTP,
+ * mDNS and DNS's 4 source ports = 15. Segments are shared, as on the N540: 32 a port keeps half of all clients
+ * able to be BEHIND (bridge.c) at once. MEM_SIZE stays: twice would not fit in D2, and a write it cannot take
+ * costs only that client its packet (net_lost), as on the N540. */
+#define MEMP_NUM_TCP_PCB            48
+#define MEMP_NUM_TCP_PCB_LISTEN     12
+#define MEMP_NUM_TCP_SEG            256
+#define MEMP_NUM_UDP_PCB            16
+#elif defined(APP_IMAGE)            /* 4 ports x 4 clients + web */
 #define MEMP_NUM_TCP_PCB            32
 #define MEMP_NUM_TCP_PCB_LISTEN     8
 #define MEMP_NUM_TCP_SEG            128

@@ -9,6 +9,12 @@
 
 #define MAX_CLIENTS 4
 
+/* What the firmware opens at most, for lwIP's pools (src/net/lwipopts.h, each board's; checked in bridge.c,
+ * and on the host by tests/test_pools.c). */
+#define NET_LISTENERS (PORTS + 2)                   /* a server or Modbus port's each; the web page's (80), HTTPS (443) */
+#define NET_TCP_PCBS  (PORTS * MAX_CLIENTS + 14)    /* every port's clients; web 8 (http.c), HTTPS 4 (tls.c), MQTT, hclient */
+#define NET_UDP_PCBS  (PORTS + 4)                   /* a UDP port's each; DHCP, SNTP, mDNS, and a DNS lookup */
+
 /* How long a packet heard on the line waited before going out on the network: from its
  * last byte (the silence that ends it included) to its sending. Counts per bucket, the
  * last one for longer than any bound. */
