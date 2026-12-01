@@ -3,7 +3,8 @@
     tools/usrcrypt.py KEYFILE IN OUT       IN is the plain stock-format image, OUT the file to upload
 
 The stock /upload handler ignores the first 4 bytes of the file and decrypts the rest as one
-continuous stream with a self-synchronising stream cipher. A plain image uploaded as it is
+continuous stream with an autokey stream cipher (the key buffer follows the plaintext, so one
+wrong byte garbles everything after it). A plain image uploaded as it is
 decrypts to garbage and is refused.
 
 The 16-byte key is a constant inside the stock firmware (the same on the N540 and the N580).

@@ -1,7 +1,7 @@
 """tools/usrcrypt.py, the stock web page's update encryption. Only a dummy key is used here.
 
 The known-answer vector was made with an emulation of the stock firmware's own seed and
-per-byte routines (run unprivately, outside this repo): the dummy key was written into the
+per-byte routines (run privately, outside this repo): the dummy key was written into the
 emulated RAM buffer the seed routine reads its key from, the plaintext was encrypted byte by
 byte with those routines, and the stock stream routine decrypted it back to the plaintext."""
 import os, random, subprocess, sys, tempfile
