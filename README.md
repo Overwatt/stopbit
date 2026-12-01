@@ -119,8 +119,8 @@ in `selfupdate` and on the Firmware page. The update key is shared.
 
 ## Releases
 
-Tagged `YEAR.WEEK.N`, by ISO week. They carry no firmware images: every image holds the
-update key it was built with, so build your own, and its key is yours. The one binary a
+Tagged `YEAR.WEEK.N`, by ISO week. They carry no firmware images: an ordinary build holds the
+update key it was made with, so build your own, and its key is yours. The one binary a
 release carries is `stopbit-n580-install-<tag>.bin`, the N580 installer for the stock web
 page (below). It carries no update key at all, because a key in a public file can be read out
 of it. It is encrypted with the stock page's constant, which is already in every stock unit's
@@ -158,9 +158,14 @@ tools/n540.py n540-xxxxxx.local update build/app.bin
 **On an N580, from its stock web page** (no ST-Link needed): download
 `stopbit-n580-install-<tag>.bin` from the release, log in to the stock page, choose the firmware
 upgrade, pick the file and wait. The unit restarts into Stopbit and comes back by DHCP as
-`n580-xxxxxx`. Set a web password first thing: with no update key in the file, the web
-password is all that authorises changes. Later updates come from the Firmware page with that
-password.
+`n580-xxxxxx`. Open its page **within 10 minutes of the unit starting** and set a web
+password there. The file has no update key, so until a password exists nothing can be
+changed, and the page offers the password form only for those first 10 minutes, so that
+nobody else can set one later. If the time passes, restart the unit (power it off and on, or
+hold the reload button for 3 to 15 seconds, which also puts the network back to DHCP) and
+set the password within 10 minutes of that start. Do it on a network you trust: the first
+password travels unencrypted, as the page is plain HTTP. Later updates come from the
+Firmware page, signed in with that password.
 
 - `tools/n540.py update` needs an update key, which this file does not have. Update from the
   Firmware page.

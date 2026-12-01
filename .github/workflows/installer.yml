@@ -8,7 +8,8 @@
 # -DUPDATE_KEY=none: it carries no update key at all (gen_key.py does not run). Units installed
 # from it are updated from the Firmware page with their web password. A unit whose app no
 # longer starts stays in its loader, which accepts no network update without a key: recovery
-# is by SWD.
+# is by SWD. With no key, the first web password is set from the page, without a signature, in
+# the first 10 minutes after the unit starts (and only while none is set).
 name: installer
 on:
   release:
@@ -45,8 +46,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580 -DUPDATE_KEY=none -DUSR_UPLOAD_KEY_FILE="$PWD/secrets/usr-upload.key"  > configure.log
-          cat configure.log
+          set -o pipefail
+          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580 -DUPDATE_KEY=none -DUSR_UPLOAD_KEY_FILE="$PWD/secrets/usr-upload.key" | tee configure.log
           if [ "$EVENT" = release ]; then
             test "$(sed -n 's/^-- Firmware version: //p' configure.log)" = "$TAG" || { echo "::error::the firmware version is not the release tag"; exit 1; }
           fi

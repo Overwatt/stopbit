@@ -7,6 +7,9 @@ web password, which is unset at first:
 tools/n540.py n540-a1b2c3.local passwd
 ```
 
+(The public N580 installer file has no update key: there the page sets the first password
+itself, in the first 10 minutes after the unit starts; see the README.)
+
 The same settings from the command line (signed with the update key):
 
 ```sh

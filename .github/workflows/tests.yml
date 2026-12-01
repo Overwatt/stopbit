@@ -4,6 +4,8 @@
 # signed with a throwaway key, so they are not offered for download (the release installer is
 # built by installer.yml).
 name: tests
+permissions:
+  contents: read
 on:
   push:
   pull_request:
@@ -17,6 +19,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Host tests
         run: CC=clang tests/host.sh
   firmware-and-simulator:
@@ -24,6 +28,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ninja-build mosquitto mosquitto-clients
       - name: Firmware
@@ -44,13 +50,22 @@ jobs:
           python3 tests/test_tls.py 127.0.0.1:8541 8543
           python3 tests/test_install.py 127.0.0.1:8541
           python3 tests/test_metrics_http.py 127.0.0.1:8541
+          python3 tests/test_nokey.py 127.0.0.1:8541 default
       - name: Simulator without an update key
         run: |
           pkill n540sim || true
           sleep 1
-          SIM_FLAGS=-DNO_UPDATE_KEY CC=clang ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0 tests/sim/run.sh > sim-nokey.log 2>&1 &
-          for i in $(seq 600); do curl -s -m 2 http://127.0.0.1:8541/status >/dev/null && break; sleep 1; done
-          python3 tests/test_nokey.py 127.0.0.1:8541
+          nokey() {
+            SIM_FLAGS="-DNO_UPDATE_KEY -DSIM_NO_PW -DFIRST_PW_WINDOW_S=8" CC=clang ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0 tests/sim/run.sh >> sim-nokey.log 2>&1 &
+            for i in $(seq 600); do curl -s -m 2 http://127.0.0.1:8541/status >/dev/null && break; sleep 1; done
+          }
+          nokey
+          python3 tests/test_nokey.py 127.0.0.1:8541 window
+          pkill n540sim || true
+          sleep 1
+          nokey
+          sleep 9
+          python3 tests/test_nokey.py 127.0.0.1:8541 late
           pkill n540sim || true
       - name: MQTT over TLS, against Mosquitto
         run: CC=clang tests/mqtt_tls/run.sh
@@ -60,7 +75,7 @@ jobs:
         run: CC=clang FUZZ_OUT=fuzz tests/fuzz/run.sh 30 cfg http hclient acme modbus profile
       - name: Simulator log
         if: failure()
-        run: tail -100 sim.log
+        run: tail -100 sim.log; tail -100 sim-nokey.log
       - name: Fuzz findings
         if: failure()
         run: for f in fuzz/*/crash-*.log fuzz/*/hang-*.log; do [ -f "$f" ] && { echo "== $f"; head -40 "$f"; }; done; true
