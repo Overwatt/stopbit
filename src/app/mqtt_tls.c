@@ -11,6 +11,7 @@
  */
 #include "mqtt_tls.h"
 #include "roots.h"
+#include "tls.h"
 #include "worker.h"
 #include "stm32h7xx_hal.h"
 #include "lwip/altcp.h"
@@ -185,6 +186,7 @@ static const char *reason(int r)
 
 static bool setup(void)
 {
+    if (!tls_crypto()) { s_why = "The TLS library could not start"; return false; }   /* heap, PSA: before any parsing */
     mbedtls_ssl_init(&s_t.ssl);
     mbedtls_ssl_config_init(&s_t.conf);
     mbedtls_x509_crt_init(&s_t.roots);

@@ -1,5 +1,6 @@
 #include "hclient.h"
 #include "roots.h"
+#include "tls.h"
 #include "worker.h"
 #include "clock.h"
 #include "stm32h7xx_hal.h"
@@ -131,6 +132,7 @@ static const char *open_to(const char *host)
     if (s_c.setup && !s_c.lost && !s_c.eof && !strcmp(s_c.host, host)) return NULL;   /* still open */
     hc_close();
     if (!clock_synced()) return "the time is not known yet";   /* certificates; AWS allows 5 minutes */
+    if (!tls_crypto()) return "the TLS library could not start";   /* before anything is opened or parsed */
     s_dns = 0;
     err_t e = dns_gethostbyname(host, &s_ip, cb_dns, NULL);
     if (e == ERR_OK) s_dns = 1;

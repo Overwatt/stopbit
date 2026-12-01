@@ -588,17 +588,31 @@ static void service(struct tls *t)
 static const int SUITES[] = { MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, 0 };   /* as a server */
 static const uint16_t GROUPS[] = { MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1, MBEDTLS_SSL_IANA_TLS_GROUP_NONE };
 
+/* The heap and the PSA library, for HTTPS, MQTT over TLS and the HTTP client alike.
+ * Not s_ready: that one means HTTPS is set up, and tls_poll() works on it. */
+bool tls_crypto(void)
+{
+    static bool heap_up, psa_up;
+    if (psa_up) return true;
+    if (!heap_up) {                      /* once: it may be in use even if PSA failed */
+        mbedtls_memory_buffer_alloc_init(HEAP_AT, HEAP_SIZE);
+        heap_up = true;
+    }
+    psa_up = psa_crypto_init() == PSA_SUCCESS;
+    if (!psa_up) s_err = "The random number generator failed";
+    return psa_up;
+}
+
 static bool setup(void)
 {
     if (s_ready) return true;
-    mbedtls_memory_buffer_alloc_init(HEAP_AT, HEAP_SIZE);
+    if (!tls_crypto()) return false;
     mbedtls_x509_crt_init(&s_crt);
     mbedtls_pk_init(&s_key);
     mbedtls_ssl_config_init(&s_conf);
     mbedtls_ssl_ticket_init(&s_tick);
-    s_ready = psa_crypto_init() == PSA_SUCCESS;
-    if (!s_ready) s_err = "The random number generator failed";
-    return s_ready;
+    s_ready = true;
+    return true;
 }
 
 static void deactivate(void)

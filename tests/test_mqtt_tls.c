@@ -19,6 +19,7 @@
 #include "lwip/mem.h"
 #include "lwip/memp.h"
 #include "lwip/timeouts.h"
+#include "tls.h"
 #include "psa/crypto.h"
 #include "mbedtls/memory_buffer_alloc.h"
 #include "mbedtls/platform.h"
@@ -73,6 +74,22 @@ int mbedtls_sha256_update(struct mbedtls_sha256_context *c, const unsigned char 
 int tls_sha256_update(struct mbedtls_sha256_context *c, const unsigned char *d, size_t n) { return mbedtls_sha256_update(c, d, n); }
 
 typedef struct { const unsigned char *der; size_t len; } root_t;      /* as roots.h */
+/* The gateway's tls_crypto(): the heap and PSA start here, on the first call, so a
+ * connection that parsed a root before asking would find no heap. */
+static unsigned char s_heap[180000];            /* the gateway's TLS heap is 212 KB */
+static unsigned s_crypto_calls;
+static bool s_crypto_up, s_crypto_fail;
+bool tls_crypto(void)
+{
+    s_crypto_calls++;
+    if (s_crypto_fail) return false;
+    if (!s_crypto_up) {
+        mbedtls_memory_buffer_alloc_init(s_heap, sizeof s_heap);
+        assert(psa_crypto_init() == PSA_SUCCESS);
+        s_crypto_up = true;
+    }
+    return true;
+}
 root_t g_roots[1];
 unsigned g_nroots = 1;
 static unsigned char s_ca[4096], s_other[4096];
@@ -302,16 +319,24 @@ static size_t load(const char *dir, const char *name, unsigned char *b, size_t m
 
 int main(int argc, char **argv)
 {
-    static unsigned char heap[180000];          /* the gateway's TLS heap is 212 KB */
     assert(argc == 3);
     pid_t broker = (pid_t)atoi(argv[2]);
     srand(540);
     signal(SIGPIPE, SIG_IGN);
-    mbedtls_memory_buffer_alloc_init(heap, sizeof heap);
-    assert(psa_crypto_init() == PSA_SUCCESS);
     mem_init();
     memp_init();
     size_t ca = load(argv[1], "ca.der", s_ca, sizeof s_ca), other = load(argv[1], "other.der", s_other, sizeof s_other);
+
+    /* the library cannot start: no root is parsed (this one is unreadable on purpose), and
+     * the reason is the library's */
+    g_roots[0] = (root_t){ s_ca, 3 };
+    s_crypto_fail = true;
+    fails("a library that will not start", "mqtt.test", 18883, "The TLS library could not start");
+    assert(s_crypto_calls == 1 && !s_crypto_up);
+    s_crypto_fail = false;
+    /* it asks before the first root, and the heap does not exist until it does */
+    s_crypto_calls = 0;
+    g_roots[0] = (root_t){ s_ca, ca };
 
     /* refused: none of these may connect, and each says why */
     g_roots[0] = (root_t){ s_other, other };
@@ -324,6 +349,7 @@ int main(int argc, char **argv)
     s_skew = 0;
     fails("another name", "other.test", 18883, "Its certificate is for another name");
     fails("a closed port", "mqtt.test", 18899, "");   /* no TLS reason: TCP failed */
+    assert(s_crypto_up && s_crypto_calls >= 4);   /* every attempt that reaches TLS asks */
     size_t base = heap_now();
 
     /* ECDSA certificate: connect, receive a large retained message, publish and get it back */

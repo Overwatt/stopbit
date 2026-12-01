@@ -15,6 +15,7 @@ typedef struct tls tls_t;
 
 void tls_init(void);                     /* after the flash and network are up */
 void tls_poll(void);
+bool tls_crypto(void);                   /* starts the TLS heap and crypto library once; true when ready */
 
 /* ---- for http.c ---- */
 uint32_t tls_room(const tls_t *t);       /* plaintext it takes right now */
