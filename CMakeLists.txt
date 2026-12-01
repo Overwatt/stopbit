@@ -195,6 +195,28 @@ if(BOARD STREQUAL "n580")
         ${CMAKE_SOURCE_DIR}/src/installer/install.c ${CMAKE_SOURCE_DIR}/src/installer/plan.c)
     target_compile_definitions(installer_ram.elf PRIVATE INSTALLER)
     target_include_directories(installer_ram.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer)
+
+    # The stub the stock boot code starts in place from QSPI: no HAL, no startup file, no libraries.
+    add_executable(installer_stub.elf ${CMAKE_SOURCE_DIR}/src/installer/stub.c)
+    target_include_directories(installer_stub.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer ${CMAKE_SOURCE_DIR}/src/common)
+    target_include_directories(installer_stub.elf SYSTEM PRIVATE ${CMSIS_CORE_INC} ${CMSIS_DEV_INC})
+    target_compile_definitions(installer_stub.elf PRIVATE STM32H750xx)
+    target_compile_options(installer_stub.elf PRIVATE -Wall -Wextra -Os -g3 -ffreestanding -fno-builtin
+        -fno-tree-loop-distribute-patterns -fno-pic -mno-unaligned-access)
+    target_link_options(installer_stub.elf PRIVATE -nostartfiles -nostdlib -T${CMAKE_SOURCE_DIR}/linker/installer_xip.ld
+        -Wl,-Map=installer_stub.map -Wl,--print-memory-usage -Wl,--no-warn-rwx-segments)
+    set_target_properties(installer_stub.elf PROPERTIES LINK_DEPENDS ${CMAKE_SOURCE_DIR}/linker/installer_xip.ld)
+    add_custom_command(TARGET installer_stub.elf POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:installer_stub.elf> installer_stub.bin)
+
+    # The whole installer file, as the stock web page takes it: the stub, then the three programs.
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/stopbit-n580-install.bin
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/mkinstaller.py
+                installer_stub.bin installer_ram.bin app.bin loader_flash.bin stopbit-n580-install.bin
+        DEPENDS installer_stub.elf installer_ram.elf app.elf loader_flash.elf
+                ${CMAKE_SOURCE_DIR}/tools/mkinstaller.py ${CMAKE_SOURCE_DIR}/tools/mkstock.py
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+    add_custom_target(installer ALL DEPENDS ${CMAKE_BINARY_DIR}/stopbit-n580-install.bin)
 endif()
 
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
