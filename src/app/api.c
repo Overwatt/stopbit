@@ -252,7 +252,7 @@ static int get_one(const char *path, char *out, size_t max)
     if (n + 2 > max) return 0;
     memcpy(out + n, "],", 2);
     n += 2;
-    size_t ad = addrs_json(out + n, max - n);           /* under 220 bytes (4 ports), 320 (8) */
+    size_t ad = addrs_json(out + n, max - n);           /* at most 145 bytes (4 ports), 321 (8): bufsizes.h STATE_REST */
     if (!ad || n + ad + 3 > max) return 0;
     n += ad;
     memcpy(out + n, "}\n", 3);

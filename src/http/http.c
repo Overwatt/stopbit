@@ -50,7 +50,7 @@
 #include "tls.h"
 #include "acme.h"
 #include "events.h"
-#include "bufsizes.h"          /* RESP_MAX: the longest reply (one /api/devices part: 40 values, each at its longest), borrowed from s_replies */
+#include "bufsizes.h"          /* RESP_MAX: the longest reply (N540: one /api/devices part, 40 values each at its longest; N580: /api/state), borrowed from s_replies */
 #define MAX_CONN   8
 #define OWN_MAX    640             /* each connection's own: short replies, headers before data */
 #define REPLIES    3
@@ -123,7 +123,7 @@ static void body_put(conn_t *c)
 static CONN_MEM char s_replies[REPLIES][RESP_MAX];
 static conn_t *s_reply_of[REPLIES];
 /* Request handlers write their reply here, to be copied into one of the above. */
-static union { char js[RESP_MAX - 256]; char msg[CLI_OUT]; } s_scratch;
+static union { char js[RESP_MAX - REPLY_HEADER]; char msg[CLI_OUT]; } s_scratch;
 #endif
 
 static void resp_own(conn_t *c)

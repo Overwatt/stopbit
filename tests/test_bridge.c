@@ -19,11 +19,12 @@
 #else
 #define STATE_LIM 4344
 #endif
-/* What bridge_json's ports part may take: the reply less the rest of /api/state and the HTTP headers; at 8 ports also the spare. */
+/* What bridge_json's ports part may take: the reply less the rest of /api/state (bufsizes.h) and the HTTP headers;
+ * at 8 ports also /api/state's spare. */
 #if PORTS == 8
-#define STATE_LIM_FREE (STATE_LIM - STATE_REST - REPLY_HEADER - SPARE_MIN)
+#define STATE_LIM_FREE (STATE_LIM - STATE_REST - REPLY_HEADER - STATE_SPARE)
 #else
-#define STATE_LIM_FREE (STATE_LIM - 900)
+#define STATE_LIM_FREE (STATE_LIM - STATE_REST)
 #endif
 
 uint32_t t_now = 1000; t_regs_t t_regs; t_rtc_t t_rtc; uint32_t SystemCoreClock;
