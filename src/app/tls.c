@@ -590,23 +590,23 @@ static const uint16_t GROUPS[] = { MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1, MBEDTLS
 
 /* The heap and the PSA library, for HTTPS, MQTT over TLS and the HTTP client alike.
  * Not s_ready: that one means HTTPS is set up, and tls_poll() works on it. */
+static bool s_heap_up;                   /* mbedTLS's heap exists: the figures below are real */
 bool tls_crypto(void)
 {
-    static bool heap_up, psa_up;
+    static bool psa_up;
     if (psa_up) return true;
-    if (!heap_up) {                      /* once: it may be in use even if PSA failed */
+    if (!s_heap_up) {                    /* once: it may be in use even if PSA failed */
         mbedtls_memory_buffer_alloc_init(HEAP_AT, HEAP_SIZE);
-        heap_up = true;
+        s_heap_up = true;
     }
     psa_up = psa_crypto_init() == PSA_SUCCESS;
-    if (!psa_up) s_err = "The random number generator failed";
     return psa_up;
 }
 
 static bool setup(void)
 {
     if (s_ready) return true;
-    if (!tls_crypto()) return false;
+    if (!tls_crypto()) { s_err = "The random number generator failed"; return false; }
     mbedtls_x509_crt_init(&s_crt);
     mbedtls_pk_init(&s_key);
     mbedtls_ssl_config_init(&s_conf);
@@ -833,7 +833,7 @@ void tls_heap(size_t *now, size_t *peak)
 {
     size_t blocks;
     *now = *peak = 0;
-    if (!s_ready) return;
+    if (!s_heap_up) return;
     mbedtls_memory_buffer_alloc_cur_get(now, &blocks);
     mbedtls_memory_buffer_alloc_max_get(peak, &blocks);
 }
@@ -882,7 +882,7 @@ size_t tls_json(char *out, size_t max)
 #define OUT(...) do { int w_ = snprintf(out + n, max - n, __VA_ARGS__); \
         if (w_ < 0 || (size_t)w_ >= max - n) return 0; \
         n += (size_t)w_; } while (0)
-    if (s_ready) {
+    if (s_heap_up) {
         mbedtls_memory_buffer_alloc_cur_get(&used, &blocks);
         mbedtls_memory_buffer_alloc_max_get(&peak, &blocks);
     }
