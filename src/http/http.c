@@ -360,6 +360,7 @@ static err_t conn_close(conn_t *c)
 
 #ifdef APP_IMAGE
 #define GEN_HEAD 8               /* room before a part for its chunk-size line */
+_Static_assert(GEN_HEAD + 2 == PART_HEADER, "bufsizes.h: a part's framing, which the host tests count");
 /* The next part into resp, as a chunk; the last chunk once there are no more. A part
  * that does not fit ends the reply unfinished (no last chunk): the client sees it failed. */
 static void refill(conn_t *c)

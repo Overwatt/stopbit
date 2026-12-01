@@ -371,12 +371,19 @@ int main(void)
 #else
     assert(l && l < 4344);                          /* 4 ports: as it was */
 #endif
-    { static char ll[8192]; size_t k = cfg_lines(&c, ll, sizeof ll); printf("longest settings text %zu bytes\n", k); assert(k);
+    { static char ll[8192], e[16384]; size_t k = cfg_lines(&c, ll, sizeof ll); printf("longest settings text %zu bytes\n", k); assert(k);
 #if PORTS == 8
-      assert(k + EXPORT_HEADER + SPARE_MIN <= EXPORT_MAX); }       /* bufsizes.h: api.c's text[] */
+      assert(k + EXPORT_HEADER + SPARE_MIN <= EXPORT_MAX);         /* bufsizes.h: api.c's text[] */
 #else
-      assert(k <= 3456 - 200); }                    /* api.c: text[3456], after a header of at most ~190 bytes */
+      assert(k <= 3456 - 200);                      /* api.c: text[3456], after a header of at most ~190 bytes */
 #endif
+      /* The export's first part (api.c api_settings) is {"text":" and that text JSON-escaped, made in one reply
+       * buffer less a part's framing (http.c), with 3 bytes more while it is made (json_str's quotes and NUL).
+       * The text is api.c's header, which escapes to at most EXPORT_HEADER, the device name's 31 characters
+       * again and its two line ends, then these lines. */
+      size_t x = json_str(ll, e, sizeof e), part = 9 + EXPORT_HEADER + sizeof c.device_name - 1 + 2 + x - 2;
+      printf("longest export part %zu bytes\n", part);
+      assert(x && part + 3 + PART_HEADER + SPARE_MIN <= RESP_MAX); }   /* bufsizes.h: the reply it goes in */
 #if PORTS == 8
     cfg_defaults(&c);                           /* the worst-case fill above is not valid settings */
     { cfg_t d; cfg_defaults(&d); assert(!strcmp(d.device_name, "N580 gateway")); }

@@ -4,6 +4,8 @@
  * N580 STATE_SPARE), rounded up to 512. */
 
 #define REPLY_HEADER 256    /* http.c keeps this much of RESP_MAX for a reply's HTTP headers: bodies are js[RESP_MAX - REPLY_HEADER] */
+#define PART_HEADER 10      /* and this much around each part of a reply made in parts, its headers sent before:
+                             * the chunk's size line (GEN_HEAD) and its CRLF */
 #define EXPORT_HEADER 190   /* the most api.c writes ahead of the settings lines in the export's text[]: two comment lines,
                              * 120 + 70 bytes with the longest name, host name, version and date */
 #define SPARE_MIN 512       /* room kept beyond the worst case measured */
@@ -20,6 +22,7 @@
  * 8 ports. Worst cases, every text at its longest and doubled by the JSON's escapes, every number at its longest:
  *   /api/state, 8 Modbus ports       6502 + 1048 + 256 + 384 = 8190 -> 8192 (the largest: 386 to spare)
  *   settings JSON (GET /api/config)  6704 + 256 + 512 = 7472
+ *   the export's first part, escaped 7450 + 3 + 10 + 512 = 7975
  *   settings lines (the export)      6232 + 190 + 512 = 6934 -> 7168 */
 #define STATE_REST  1048
 #define STATE_SPARE 384
