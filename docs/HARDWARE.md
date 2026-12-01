@@ -83,6 +83,9 @@ The 8-port sibling of the N540, by the same maker. Stopbit builds for it with
 facts below come from the chip markings and from a read-only look at the stock firmware
 while it ran.
 
+Installing Stopbit from the stock web page, with no ST-Link, is described in the
+[README](../README.md#install).
+
 ### Parts
 
 | Part | N580 | Compared with the N540 |

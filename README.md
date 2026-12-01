@@ -119,8 +119,12 @@ in `selfupdate` and on the Firmware page. The update key is shared.
 
 ## Releases
 
-Tagged `YEAR.WEEK.N`, by ISO week. They carry no firmware files: every image holds the
-update key it was built with, so build your own, and its key is yours.
+Tagged `YEAR.WEEK.N`, by ISO week. They carry no firmware images: every image holds the
+update key it was built with, so build your own, and its key is yours. The one binary a
+release carries is `stopbit-n580-install-<tag>.bin`, the N580 installer for the stock web
+page (below). It is safe to publish because no one's key is in it: it carries an update key
+generated for that build and thrown away, and it is encrypted with a constant that is already
+in every stock unit's firmware.
 
 ## Install
 
@@ -151,8 +155,25 @@ tools/n540.py n540-xxxxxx.local selfupdate build/loader_flash.bin
 tools/n540.py n540-xxxxxx.local update build/app.bin
 ```
 
-**On an N580:** it is installed over SWD for now, as the N540 is (`tools/ramrun.sh HOST_WITH_STLINK build-n580`).
-Installing from the stock firmware's own web page is planned.
+**On an N580, from its stock web page** (no ST-Link needed): download
+`stopbit-n580-install-<tag>.bin` from the release, log in to the stock page, choose the firmware
+upgrade, pick the file and wait. The unit restarts into Stopbit and comes back by DHCP as
+`n580-xxxxxx`. Set a web password first thing. Later updates come from the Firmware page with
+that password.
+
+- The file carries an update key nobody holds, so `tools/n540.py update` with your own key does
+  not apply to it. Update from the Firmware page with the password, or install your own build
+  (below) to use your own key.
+- A unit stuck in its loader needs SWD to recover.
+- It is for the N580 only. On an N540 it refuses, and the stock firmware is already gone by
+  then, so SWD is needed.
+
+To build the stock-page file yourself you need the stock page's key, which is not in this
+repository: `cmake -B build-n580 -DBOARD=n580 -DUSR_UPLOAD_KEY_FILE=path/to/keyfile`
+(32 hex characters) also writes `build-n580/stopbit-n580-install-usr.bin`, using
+[`tools/usrcrypt.py`](tools/usrcrypt.py). Without the key file the plain
+`stopbit-n580-install.bin` is still built, but the stock page refuses it.
+You can also install over SWD, as on the N540 (`tools/ramrun.sh HOST_WITH_STLINK build-n580`).
 
 ## Hardware
 

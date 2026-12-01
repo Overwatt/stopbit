@@ -1,7 +1,8 @@
 # Every push: the firmware builds, the host tests pass, the simulator passes the HTTPS
 # and install suites, MQTT over TLS works against Mosquitto, and the fuzz targets replay
 # their seeds and find nothing in a short run. Nothing here can reach a gateway, and images built here are
-# signed with a throwaway key, so they are not offered for download.
+# signed with a throwaway key, so they are not offered for download (the release installer is
+# built by installer.yml).
 name: tests
 on:
   push:
