@@ -1,0 +1,56 @@
+# The N580 installer for the stock web page, built on a release and attached to it.
+#
+# The stock page only accepts a file encrypted with a key that sits in the stock firmware
+# (tools/usrcrypt.py). That key is not in this repository: it is the repository secret
+# USR_UPLOAD_KEY (32 hex characters), written to a file for the build and removed after.
+#
+# No secrets/n540.key is restored, so tools/gen_key.py makes a fresh random update key in
+# this job. Nobody holds it: units installed from this file are updated with their web
+# password, and the file is safe to publish because it carries nobody's key.
+name: installer
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  n580-installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ninja-build
+      - name: Stock page key
+        env:
+          USR_UPLOAD_KEY: ${{ secrets.USR_UPLOAD_KEY }}
+        run: |
+          if [ -z "$USR_UPLOAD_KEY" ]; then echo "::error::the repository secret USR_UPLOAD_KEY is empty or missing"; exit 1; fi
+          mkdir -p secrets
+          ( umask 077; printf '%s\n' "$USR_UPLOAD_KEY" > secrets/usr-upload.key )
+      - name: Build
+        run: |
+          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580 -DUSR_UPLOAD_KEY_FILE="$PWD/secrets/usr-upload.key"
+          cmake --build build-n580
+          test -s build-n580/stopbit-n580-install-usr.bin
+          ls -l build-n580/stopbit-n580-install-usr.bin
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cp build-n580/stopbit-n580-install-usr.bin "stopbit-n580-install-$TAG.bin"
+          gh release upload "$TAG" "stopbit-n580-install-$TAG.bin" --clobber
+      - name: Keep as a workflow artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: stopbit-n580-install
+          path: build-n580/stopbit-n580-install-usr.bin
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove the key
+        if: always()
+        run: rm -f secrets/usr-upload.key
