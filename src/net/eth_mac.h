@@ -7,6 +7,10 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#ifndef BOARD_H
+#include "board.h"
+#endif
+#include "jacks.h"
 
 #define ETH_FRAME_MAX 1536u
 
@@ -24,6 +28,10 @@ typedef struct {
     uint32_t bmsr, anlpar;
     uint32_t link_up, speed100, full_duplex;
     uint32_t rx_frames, tx_frames, rx_errors, tx_drops;
+#ifdef BOARD_ETH_SWITCH
+    uint32_t njacks;         /* the switch's jacks found on MDIO */
+    jack_t jacks[2];
+#endif
 } eth_info_t;
 
 extern eth_info_t g_eth;

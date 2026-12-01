@@ -190,6 +190,7 @@ static void rings_init(void)
 }
 
 /* ---- PHY ----------------------------------------------------------------- */
+#ifndef BOARD_ETH_SWITCH
 static void phy_find(void)
 {
     g_eth.phy_addr = 0xFF;
@@ -206,6 +207,18 @@ static void phy_find(void)
     }
 }
 
+#endif
+
+#ifdef BOARD_ETH_SWITCH
+bool eth_poll_link(void)
+{
+    /* The processor's side is the switch's RMII port: 100/full, always. Up when a jack is. */
+    bool up = jacks_poll(mdio_read, g_eth.jacks, (int)g_eth.njacks);
+    g_eth.link_up = up;
+    g_eth.speed100 = g_eth.full_duplex = 1;
+    return up;
+}
+#else
 bool eth_poll_link(void)
 {
     uint16_t bmsr, anar, lpa;
@@ -231,6 +244,8 @@ bool eth_poll_link(void)
     return up;
 }
 
+#endif
+
 /* ---- Init ---------------------------------------------------------------- */
 eth_status_t eth_init(const uint8_t mac[6])
 {
@@ -255,7 +270,12 @@ eth_status_t eth_init(const uint8_t mac[6])
 
     /* MDIO only needs HCLK, so identify the PHY even when REF_CLK is missing:
      * that distinguishes "no PHY" from "PHY but no clock". */
+#ifdef BOARD_ETH_SWITCH
+    g_eth.njacks = (uint32_t)jacks_find(mdio_read, g_eth.jacks, 2);
+    if (g_eth.njacks) { g_eth.phy_addr = g_eth.jacks[0].addr; g_eth.phy_id = g_eth.jacks[0].id; }
+#else
     phy_find();
+#endif
 
     ETH->DMAMR |= ETH_DMAMR_SWR;
     uint32_t t0 = HAL_GetTick();
@@ -288,6 +308,10 @@ eth_status_t eth_init(const uint8_t mac[6])
     ETH->DMACRCR |= ETH_DMACRCR_SR;
     ETH->MACCR |= ETH_MACCR_TE | ETH_MACCR_RE;
 
+#ifdef BOARD_ETH_SWITCH
+    /* The switch's PHYs negotiate on their own; the MAC stays at the 100/full set above. */
+    return ETH_OK;
+#endif
     if (g_eth.phy_addr > 31)
         return g_eth.status = ETH_ERR_NO_PHY, ETH_ERR_NO_PHY;
 

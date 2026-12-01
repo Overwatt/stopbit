@@ -241,10 +241,19 @@ size_t hwinfo_json(char *out, size_t max)
     bool spi = extflash_spi(&spi_why);
     OUT("],\"flash_spi\":%s,\"flash_spi_why\":\"%s\"", spi ? "true" : "false", spi_why);
     OUT(",\"eth\":{\"phy_id\":\"0x%08lx\",\"phy_addr\":%lu,\"link\":%s,\"speed\":%d,\"full_duplex\":%s,"
-        "\"rx\":%lu,\"tx\":%lu,\"rx_err\":%lu,\"tx_drop\":%lu,\"link_ms\":%lu,\"ip_ms\":%lu}",
+        "\"rx\":%lu,\"tx\":%lu,\"rx_err\":%lu,\"tx_drop\":%lu,\"link_ms\":%lu,\"ip_ms\":%lu",
         U(g_eth.phy_id), U(g_eth.phy_addr), g_eth.link_up ? "true" : "false",
         g_eth.speed100 ? 100 : 10, g_eth.full_duplex ? "true" : "false",
         U(g_eth.rx_frames), U(g_eth.tx_frames), U(g_eth.rx_errors), U(g_eth.tx_drops), U(s_link_ms), U(s_ip_ms));
+#ifdef BOARD_ETH_SWITCH
+    OUT(",\"switch\":\"KSZ8863\",\"jacks\":[");
+    for (uint32_t i = 0; i < g_eth.njacks; i++)
+        OUT("%s{\"link\":%s,\"speed\":%d,\"full_duplex\":%s}", i ? "," : "",
+            g_eth.jacks[i].link ? "true" : "false", g_eth.jacks[i].speed100 ? 100 : 10,
+            g_eth.jacks[i].full_duplex ? "true" : "false");
+    OUT("]");
+#endif
+    OUT("}");
 
     OUT(",\"ports\":[");
     for (int i = 0; i < PORTS; i++) {
