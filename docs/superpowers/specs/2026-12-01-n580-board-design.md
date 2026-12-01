@@ -133,7 +133,7 @@ per port), which has 48 KB free on the N540 build. On the N580:
 - Web: the port list, pages and navigation follow the port count; the fixed "4" texts ("to
   port4", "4 × TI SN65HVD75") use it too. The Hardware page shows the switch and each jack's
   link instead of the PHY.
-- MQTT and Home Assistant: topics `port1` to `port8`, devices on ports 1-8, HA model `USR-N580`.
+- MQTT and Home Assistant: topics `port1` to `port8`, devices on ports 1-8, HA model `N580` (as the N540's is `N540`).
   Topic structure, `n540.py` and metric prefixes stay as they are.
 
 ## Installing from the stock web page
