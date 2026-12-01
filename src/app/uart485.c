@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Powers of two. 4 KB is 44 ms at 921600 baud; the main loop comes round in a few. */
+/* Powers of two. 4 KB (2 KB on the N580) is 44 ms (22 ms) at 921600 baud; the main loop comes round in a few. */
 #ifdef BOARD_N580
 #define RX_SZ 2048u   /* 8 ports' 4 KB rings do not fit D2 beside everything else: 2 KB is 178 ms at 115200 */
 #else
