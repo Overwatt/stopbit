@@ -18,6 +18,7 @@ t button  -Isrc/app tests/test_button.c src/app/button.c src/app/cfg.c src/app/a
 t cfg     -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
 t eth     -DAPP_IMAGE '-DDMA_MEM=__attribute__((aligned(32)))' -Itests/stub_eth -Isrc/net tests/test_eth.c src/net/eth_mac.c
 t lineedit -Isrc/app tests/test_lineedit.c src/app/lineedit.c
+t lpuart  -Isrc/app tests/test_lpuart.c
 t lights  -Isrc/common -Isrc/app tests/test_lights.c src/app/linklight.c
 t jacks   -DBOARD_ETH_SWITCH -Isrc/net tests/test_jacks.c src/net/jacks.c
 t cli     -DD2_BSS= -Isrc/app tests/test_cli.c src/app/cli.c src/app/cfg.c src/app/acl.c src/app/traffic.c

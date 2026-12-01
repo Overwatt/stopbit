@@ -4,6 +4,7 @@
 #ifdef BOARD_CONSOLE_UART
 #include "cli.h"
 #include "lineedit.h"
+#include "lpuart.h"
 #include "stm32h7xx_hal.h"
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +29,7 @@ static const char *s_src;        /* what is being sent, or NULL when idle */
 static size_t s_pos, s_len;
 static char s_prev = '\n';       /* the last character sent */
 static uint32_t s_last_rx;
-static bool s_started, s_then_prompt;   /* s_then_prompt: the prompt follows what is being sent */
+static bool s_ok, s_started, s_then_prompt;   /* s_then_prompt: the prompt follows what is being sent */
 
 void BOARD_CONSOLE_IRQ_HANDLER(void)
 {
@@ -101,12 +102,12 @@ void console_init(void)
     __HAL_RCC_GPIOB_CLK_ENABLE();
     BOARD_CONSOLE_CLK_EN();
     RCC->D3CCIPR &= ~RCC_D3CCIPR_LPUART1SEL;               /* kernel clock: APB4 (D3PCLK1) */
-    uint32_t f = HAL_RCCEx_GetD3PCLK1Freq();
-    /* LPUART: BRR = 256 x f / baud, 0x300 to 0xFFFFF. f >> 2 keeps the product in 32 bits
-     * (exact while f is a multiple of 4). */
+    uint32_t f = HAL_RCCEx_GetD3PCLK1Freq(), brr = lpuart_brr(f, BAUD);
+    /* LPUART: BRR = 256 x f / baud (lpuart.h), valid from 0x300 to 0xFFFFF. */
+    if (brr < LPUART_BRR_MIN || brr > LPUART_BRR_MAX) return;     /* no console, rather than a wrong rate */
     u->CR1 = 0;
     u->PRESC = 0;
-    u->BRR = ((f >> 2) * 64u + BAUD / 2) / BAUD;
+    u->BRR = brr;
     u->CR2 = 0;
     u->CR3 = 0;
     u->ICR = 0xFFFFFFFFu;
@@ -115,12 +116,28 @@ void console_init(void)
     NVIC_SetPriority(BOARD_CONSOLE_IRQn, 6);
     NVIC_EnableIRQ(BOARD_CONSOLE_IRQn);
     s_out[0] = 0;
+    s_ok = true;
     s_last_rx = HAL_GetTick();
+}
+
+/* Output is being sent: Ctrl-C in what has come in drops the rest of it. Other bytes wait in the
+ * RX ring (256 bytes of type-ahead; the ISR drops what does not fit). */
+static void check_abort(void)
+{
+    static const char CC[] = "^C\n";
+    for (uint32_t i = s_rt; i != s_rh; i++)
+        if (s_rx[i & (RX_SZ - 1)] == 0x03) {
+            s_rt = i + 1;
+            send_text(CC, sizeof CC - 1, true);
+            return;
+        }
 }
 
 void console_poll(void)
 {
+    if (!s_ok) return;
     if (!s_started) { s_started = true; send_banner(); }
+    if (s_src) check_abort();
     pump();
     while (!s_src && s_rt != s_rh && tx_free() >= LE_ECHO) {
         uint8_t c = s_rx[s_rt & (RX_SZ - 1)];
