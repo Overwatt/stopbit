@@ -110,10 +110,21 @@ set_source_files_properties("${BN}/bignum.c" "${BN}/ecp_curves.c" "${BN}/aes.c" 
 # Update key: generated once into secrets/ (gitignored), compiled into images.
 # ---------------------------------------------------------------------------
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_key.py
-            ${CMAKE_SOURCE_DIR}/secrets/n540.key ${CMAKE_BINARY_DIR}/gen/secret_key.h
-    COMMAND_ERROR_IS_FATAL ANY)
+# -DUPDATE_KEY=none builds with no update key at all, for images that are published: a key
+# inside a public file can be read out of it. Such images accept only the web password's key.
+set(UPDATE_KEY "" CACHE STRING "none: build without an update key (public images)")
+if(UPDATE_KEY STREQUAL "none")
+    add_compile_definitions(NO_UPDATE_KEY)
+    file(REMOVE ${CMAKE_BINARY_DIR}/gen/secret_key.h)
+    message(STATUS "Update key: none")
+elseif(UPDATE_KEY STREQUAL "")
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_key.py
+                ${CMAKE_SOURCE_DIR}/secrets/n540.key ${CMAKE_BINARY_DIR}/gen/secret_key.h
+        COMMAND_ERROR_IS_FATAL ANY)
+else()
+    message(FATAL_ERROR "UPDATE_KEY must be empty or 'none'")
+endif()
 
 # Version: the release tag (YEAR.WEEK.N, annotated) when HEAD is one, else the short commit;
 # "-dirty" marks uncommitted changes. It must fit fw_id_t.version: 23 characters.
@@ -228,6 +239,7 @@ if(BOARD STREQUAL "n580")
             DEPENDS ${CMAKE_BINARY_DIR}/stopbit-n580-install.bin ${CMAKE_SOURCE_DIR}/tools/usrcrypt.py ${USR_UPLOAD_KEY_FILE}
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
         add_custom_target(installer_usr ALL DEPENDS ${CMAKE_BINARY_DIR}/stopbit-n580-install-usr.bin)
+        add_dependencies(installer_usr installer)
     endif()
 endif()
 

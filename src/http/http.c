@@ -35,7 +35,9 @@
 #include "system.h"
 #include "fw_id.h"
 #include "slots.h"
+#ifndef NO_UPDATE_KEY
 #include "secret_key.h"
+#endif
 #include "lwip/tcp.h"
 #include "stm32h7xx_hal.h"
 #include <stdio.h>
@@ -245,9 +247,15 @@ static bool authorised(conn_t *c, const char *method, const char *path)
     hexify(c->body_sha, 32, shahex);
     int n = snprintf(msg, sizeof msg, "%s\n%s %s\n%s", s_nonce, method, path, shahex);
     if (n <= 0 || n >= (int)sizeof msg) return false;
+#ifdef NO_UPDATE_KEY        /* a public build: no update key exists, only the web password's key can authorise */
+    const uint8_t *key = NULL;
+    bool ok = false;
+    (void)want; (void)key;
+#else
     const uint8_t *key = SECRET_KEY;
     hmac_sha256(key, msg, (size_t)n, NULL, 0, want);
     bool ok = ct_equal(got, want, 32);
+#endif
 #ifdef APP_IMAGE
     if (HAL_GetTick() - s_fail_at > 5000) s_fails = 0;
     if (!ok && s_fails < 8 && web_key_allowed(path) && (key = api_web_key())) {
@@ -640,7 +648,11 @@ static err_t body_done(conn_t *c)
 #ifdef APP_IMAGE
     if (c->action == ACT_API) {
         char *msg = s_scratch.msg;
+#ifdef NO_UPDATE_KEY
+        api_req_t rq = { false, c->key, c->nonce, c->body, c->body_len };
+#else
         api_req_t rq = { c->key == SECRET_KEY, c->key, c->nonce, c->body, c->body_len };
+#endif
         c->action = ACT_NONE;
         c->body[c->body_len] = 0;
         const char *st = api_post(c->path, &rq, msg, sizeof s_scratch.msg);
