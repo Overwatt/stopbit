@@ -165,6 +165,34 @@ written to flash, and the board went back to stock with a reset:
   what counts. The firmware now clears them when the link goes.
 - Not checked: the status light, and a second device chained through the other jack.
 
+### Installing Stopbit on the N580
+
+Tried on 2026-12-01, in this order:
+
+1. **The stock page's own path.** The stock web page's firmware upload takes a file it
+   decrypts (a fixed-key stream cipher, after a 4-byte prefix it ignores) and then checks
+   for the stock header (`"flag":"ST-7"` and a 16-bit sum). A plain header-and-payload file
+   is refused ("Firmware download failed"). Stock's own firmware, re-wrapped by
+   `tools/mkstock.py` and encrypted the stock way, was accepted, installed by the stock boot
+   code, and read back unchanged.
+2. **The installer through the stock page.** `stopbit-n580-install.bin`, encrypted the same
+   way, was accepted; the stock boot code copied it and started the stub, which copied the
+   install program, app and loader into RAM and handed over. The install program then
+   refused at its board check, writing nothing: the switch did not answer on MDIO. Stock's
+   update and restart had left it in a state only its reset clears. That reset is PD13,
+   active low: a 20 ms low pulse brought the switch back at MDIO 1, 2 and 3. The firmware now
+   pulses it when no jack PHY answers, and only then, so a restart does not drop the link of
+   devices chained through the second jack.
+3. **The install finished over SWD.** With the stock app already replaced by the installer,
+   the same install program (with the reset fix) ran from RAM over SWD
+   (`tools/installrun.sh HOST build-n580 --real`): it wrote the app into a slot, confirmed
+   it, wrote the loader into internal flash and restarted. Stopbit came up by DHCP: board
+   `n580`, loader and app of the same build, the switch's jacks reported, 8 ports (all off),
+   no receive errors, still running after a minute.
+
+The encryption key for the stock page is a constant in the stock firmware (the same on the
+N540 and N580); it is not in this repository.
+
 ### Stopbit's memory on the N580
 
 The app for the N580, against the N540's, as built on 2026-12-01 (bytes, from the linker):
