@@ -22,7 +22,12 @@
 #include "lwip/netif.h"
 #include "lwip/prot/ethernet.h"
 
+/* Places for extra addresses: one per port beside the main address (cfg.h: EXTRA_IPS). */
+#ifdef BOARD_N580
+#define IPALIAS_MAX 7
+#else
 #define IPALIAS_MAX 3
+#endif
 
 typedef enum {
     IPALIAS_OFF,            /* no address in this place */

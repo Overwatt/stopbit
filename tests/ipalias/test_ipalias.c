@@ -255,12 +255,33 @@ int main(void)
     arp_in(1, H, HIP.addr, NULL, B.addr);
     arp_in(1, H, HIP.addr, NULL, D.addr);
     assert(arps(o, 2, B.addr, 0) == 0 && arps(o, 2, D.addr, HIP.addr) == 1 && arps(o, 1, 0, D.addr) == 0);
-    ip4_addr_t many[4] = { D, D, C, B };                     /* a repeat, and one too many */
-    ipalias_set(many, 4);
+    ip4_addr_t many[IPALIAS_MAX + 1] = { D, D, C };          /* a repeat, fillers up to the last place, and one too many */
+    for (int i = 3; i < IPALIAS_MAX; i++) IP4_ADDR(&many[i], 10, 20, 0, 100 + i);
+    many[IPALIAS_MAX] = B;
+    ipalias_set(many, IPALIAS_MAX + 1);
     assert(state_of(&D) == IPALIAS_LIVE && state_of(&C) == IPALIAS_CHECKING && state_of(&B) == IPALIAS_OFF);
     ipalias_set(NULL, 0);
     for (int i = 0; i < IPALIAS_MAX; i++) assert(ipalias_state(i, NULL) == IPALIAS_OFF);
     puts("ok   kept, removed, repeats");
+
+    /* Every place used, each probed and then in use, the next address refused. */
+    ip4_addr_t full[IPALIAS_MAX + 1];
+    for (int i = 0; i <= IPALIAS_MAX; i++) IP4_ADDR(&full[i], 10, 20, 0, 120 + i);
+    o = outn;
+    ipalias_set(full, IPALIAS_MAX + 1);
+    for (int i = 0; i < IPALIAS_MAX; i++) assert(state_of(&full[i]) == IPALIAS_CHECKING);
+    assert(state_of(&full[IPALIAS_MAX]) == IPALIAS_OFF);
+    run(15000);
+    for (int i = 0; i < IPALIAS_MAX; i++) {
+        assert(state_of(&full[i]) == IPALIAS_LIVE);
+        assert(arps(o, 1, 0, full[i].addr) == 3 && arps(o, 1, full[i].addr, full[i].addr) == 2);
+        arp_in(1, H, HIP.addr, NULL, full[i].addr);                                 /* each answers for itself */
+        assert(arps(o, 2, full[i].addr, HIP.addr) == 1);
+    }
+    arp_in(1, H, HIP.addr, NULL, full[IPALIAS_MAX].addr);
+    assert(arps(o, 2, full[IPALIAS_MAX].addr, HIP.addr) == 0);
+    ipalias_set(NULL, 0);
+    puts("ok   all places in use, one more refused");
     puts("ipalias: ok");
     return 0;
 }

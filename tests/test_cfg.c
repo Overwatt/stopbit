@@ -286,8 +286,19 @@ int main(void)
         OK("port4.enabled=0\nport4.mode=client\nport4.remote_host=10.20.0.50\nport4.remote_port=4000");   /* off: kept */
         /* No more than EXTRA_IPS besides the main one. */
         OK("net.mode=dhcp\nport1.enabled=1\nport1.mode=server\nport1.local_port=4001\nport1.ip=10.20.0.21\nport2.ip=10.20.0.22\nport3.ip=10.20.0.23\nport4.ip=");
+#if PORTS == 4
         BAD("port4.enabled=1\nport4.mode=server\nport4.local_port=4004\nport4.ip=10.20.0.24"); assert(strstr(err, "3"));
+#endif
         OK("port4.enabled=1\nport4.mode=server\nport4.local_port=4004\nport4.ip=10.20.0.23");     /* at one of them */
+#if PORTS == 8
+        /* The N580: every port may have an address of its own, 7 besides the main one. */
+        OK("net.mode=static\nnet.ip=10.20.0.10\nnet.mask=255.255.255.0\nnet.gateway=10.20.0.1");
+        OK("port1.enabled=0\nport1.ip=\nport2.enabled=1\nport2.mode=server\nport2.local_port=502\nport2.ip=10.20.0.12\n"
+           "port3.enabled=1\nport3.mode=server\nport3.local_port=502\nport3.ip=10.20.0.13\nport4.enabled=1\nport4.mode=server\nport4.local_port=502\nport4.ip=10.20.0.14\n"
+           "port5.enabled=1\nport5.mode=server\nport5.local_port=502\nport5.ip=10.20.0.15\nport6.enabled=1\nport6.mode=server\nport6.local_port=502\nport6.ip=10.20.0.16\n"
+           "port7.enabled=1\nport7.mode=server\nport7.local_port=502\nport7.ip=10.20.0.17\nport8.enabled=1\nport8.mode=server\nport8.local_port=502\nport8.ip=10.20.0.18");
+        BAD("port1.enabled=1\nport1.mode=server\nport1.local_port=502\nport1.ip=10.20.0.19"); assert(strstr(err, "No more than 7"));        /* an eighth distinct one */
+#endif
         c = keep;
     }
 

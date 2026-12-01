@@ -127,7 +127,7 @@ bool cfg_modbus_rtu(const cfg_t *c, int port);
 
 /* The port's own address (portN.ip), network byte order; 0: every address the gateway has. */
 uint32_t cfg_port_ip(const cfg_t *c, int port);
-#define EXTRA_IPS 3                /* addresses besides the main one, at most (src/ipalias: IPALIAS_MAX) */
+#define EXTRA_IPS (PORTS - 1)      /* addresses besides the main one, at most: one per port (src/ipalias: IPALIAS_MAX) */
 void cfg_defaults(cfg_t *c);
 /* Network back to DHCP, web password cleared; the rest stays. */
 void cfg_reset_access(cfg_t *c);

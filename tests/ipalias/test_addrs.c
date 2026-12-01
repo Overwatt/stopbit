@@ -122,14 +122,17 @@ int main(void)
     for (int i = 0; i < IPALIAS_MAX; i++) assert(ipalias_state(i, NULL) == IPALIAS_OFF);     /* nothing probed */
     puts("ok   network and broadcast addresses left out");
 
-    /* At its longest: 3 in the subnet, 1 outside. */
-    const uint32_t w5[PORTS] = { ip(10, 20, 0, 111), ip(10, 20, 0, 112), ip(10, 20, 0, 113), ip(10, 30, 0, 114) };
+    /* At its longest: EXTRA_IPS in the subnet, and one outside on a port to spare. */
+    uint32_t w5[PORTS] = { 0 };
+    for (int i = 0; i < PORTS; i++) w5[i] = i < EXTRA_IPS ? ip(10, 20, 0, 111 + i) : ip(10, 30, 0, 114);
     addrs_want(w5);
     run(15000);
-    static char big[400];
+    static char big[1200];
     size_t k = addrs_json(big, sizeof big);
     printf("longest list %zu bytes\n", k);
-    assert(k && k <= 220 && !addrs_json(big, k));          /* and refused when it does not fit */
+    assert(k && k <= (PORTS == 8 ? 320 : 220) && !addrs_json(big, k));     /* and refused when it does not fit */
+    for (int i = 0; i < EXTRA_IPS; i++) assert(addrs_held(w5[i]));
+    assert(!addrs_held(ip(10, 30, 0, 114)));
     puts("addrs: ok");
     return 0;
 }
