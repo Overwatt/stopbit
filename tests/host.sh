@@ -16,6 +16,7 @@ t acl     -Isrc/app tests/test_acl.c src/app/acl.c src/app/cfg.c
 t bridge  -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c src/app/bridge.c src/app/cfg.c src/app/acl.c src/app/knock.c src/app/traffic.c src/app/history.c src/app/modbus.c
 t button  -Isrc/app tests/test_button.c src/app/button.c src/app/cfg.c src/app/acl.c
 t cfg     -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
+t sizes   -Isrc/app tests/test_sizes.c src/app/cfg.c src/app/acl.c
 t eth     -DAPP_IMAGE '-DDMA_MEM=__attribute__((aligned(32)))' -Itests/stub_eth -Isrc/net tests/test_eth.c src/net/eth_mac.c
 t cli     -DD2_BSS= -Isrc/app tests/test_cli.c src/app/cli.c src/app/cfg.c src/app/acl.c src/app/traffic.c
 t fwlib   -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= tests/test_fwlib.c src/app/fwlib.c src/common/slots.c src/common/image.c src/common/sha256.c
@@ -37,10 +38,12 @@ t events  -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tes
 t store   -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/cfg_store.c src/app/cfg.c src/app/acl.c src/common/sha256.c
 t board_id  -Isrc/common tests/test_board_id.c
 t board_id8 -DBOARD_N580 -Isrc/common tests/test_board_id.c
-# The N580: the tests whose subject sizes itself by PORTS, at 8.
-t cfg8     -DBOARD_N580 -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
+# The N580: the tests whose subject sizes itself by PORTS, at 8. Its buffers: http.c RESP_MAX, api.c text[].
+N8='-DRESP_MAX=7680 -DEXPORT_MAX=7168'
+t cfg8     -DBOARD_N580 $N8 -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
+t sizes8   -DBOARD_N580 $N8 -Isrc/app tests/test_sizes.c src/app/cfg.c src/app/acl.c
 t store8   -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/cfg_store.c src/app/cfg.c src/app/acl.c src/common/sha256.c
-t bridge8  -DBOARD_N580 -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c src/app/bridge.c src/app/cfg.c src/app/acl.c src/app/knock.c src/app/traffic.c src/app/history.c src/app/modbus.c
+t bridge8  -DBOARD_N580 $N8 -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c src/app/bridge.c src/app/cfg.c src/app/acl.c src/app/knock.c src/app/traffic.c src/app/history.c src/app/modbus.c
 t cli8     -DBOARD_N580 -DD2_BSS= -Isrc/app tests/test_cli.c src/app/cli.c src/app/cfg.c src/app/acl.c src/app/traffic.c
 t history8 -DBOARD_N580 -DD2_BSS= -Isrc/app tests/test_history.c src/app/history.c
 t device8  -DBOARD_N580 -DD2_BSS= -I"$O" -Itests/stub -Isrc/app tests/test_device.c tests/stub/events_stub.c src/app/pfwrite.c src/app/device.c src/app/modbus.c src/app/profiles.c src/app/profile.c src/app/pfdecode.c src/app/cfg.c src/app/acl.c -lm

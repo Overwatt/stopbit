@@ -5,7 +5,11 @@
 #include <string.h>
 
 /* Powers of two. 4 KB is 44 ms at 921600 baud; the main loop comes round in a few. */
+#ifdef BOARD_N580
+#define RX_SZ 2048u   /* 8 ports' 4 KB rings do not fit D2 beside everything else: 2 KB is 178 ms at 115200 */
+#else
 #define RX_SZ 4096u
+#endif
 #define TX_SZ 2048u
 #define D2 __attribute__((section(".d2_bss")))
 

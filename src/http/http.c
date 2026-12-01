@@ -51,7 +51,13 @@
 #include "acme.h"
 #include "events.h"
 #define MAX_CONN   8
+#ifdef BOARD_N580
+/* 8 ports: the settings JSON at its longest is 5764 bytes and /api/state's 8 ports 6502; a reply keeps 256 bytes for
+ * headers and the state check another 900 (tests/test_bridge.c), so 6502 + 900 + 256 = 7658 and up to 7680 */
+#define RESP_MAX   7680
+#else
 #define RESP_MAX   5632            /* the longest reply (one /api/devices part: 40 values, each at its longest): borrowed from s_replies */
+#endif
 #define OWN_MAX    640             /* each connection's own: short replies, headers before data */
 #define REPLIES    3
 #define BODY_MAX   4608            /* a certificate chain */
