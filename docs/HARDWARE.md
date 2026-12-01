@@ -142,3 +142,17 @@ Read-only, over SWD, while stock ran: the GPIO registers of every port (mode, ou
 alternate function, output data) and stock's port table in RAM at `0x240007b8`, stride
 `0xb0`, in port order. Nothing was written to the unit. The stock firmware images stay
 private (`dumps/` is not in the repository).
+
+### Stopbit's loader, run from RAM
+
+On 2026-12-01 the N580 loader ran from RAM (`tools/ramrun.sh HOST build-n580`), with nothing
+written to flash, and the board went back to stock with a reset:
+
+- The watchdog on PC10 was fed; both flash chips answered (JEDEC `C84015`); both firmware
+  slots read as empty.
+- The switch's two jack PHYs answer on MDIO at addresses 1 (LAN1) and 2 (LAN2), both with
+  the ID `0x00221430` (Micrel). Their standard registers (BMSR, ANAR, ANLPAR) give link,
+  speed and duplex.
+- With the processor's side fixed at 100 Mbit/s full duplex, the loader took an address by
+  DHCP and answered `/status` and ping through LAN1, then through LAN2 when the cable was
+  moved; each jack's link followed the cable. No receive errors.
