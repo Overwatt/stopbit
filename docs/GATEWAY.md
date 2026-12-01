@@ -147,7 +147,9 @@ it is back.
 Hold 3 to 15 seconds and release: the network goes back to DHCP, the web password is
 cleared, and the gateway restarts. Ports, names and MQTT stay. The work light blinks fast
 while releasing would act; holding past 15 seconds cancels. Set a new password with
-`tools/n540.py HOST passwd`.
+`tools/n540.py HOST passwd`. On a build without an update key (the public N580 installer
+file) there is no `passwd`: set the new password from the web page within 10 minutes of the
+restart.
 
 ## Lights
 

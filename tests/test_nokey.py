@@ -2,6 +2,7 @@
 """Builds without an update key (cmake -DUPDATE_KEY=none, the compile definition NO_UPDATE_KEY).
 
   tests/test_nokey.py HOST window    first-password window: the sim starts with no web password
+  tests/test_nokey.py HOST slow      headers in the window, the body after it (fresh sim)
   tests/test_nokey.py HOST late      the same sim, started longer ago than the window
   tests/test_nokey.py HOST default   a default sim: an unsigned password request is refused
 
@@ -42,6 +43,19 @@ if mode == "default":
     sys.exit(0)
 
 l = login()
+if mode == "slow":      # headers inside the window, the body after it
+    assert not l["password_set"] and 0 < l["pw_first_s"] <= 8, l
+    sha = hashlib.sha256(PW).hexdigest()
+    sk = socket.create_connection((d.host, d.port), timeout=30)
+    sk.sendall(f"POST /api/password HTTP/1.1\r\nX-Body-SHA256: {sha}\r\nContent-Length: {len(PW)}\r\n\r\n".encode() + PW[:5])
+    time.sleep(l["pw_first_s"] + 2)
+    sk.sendall(PW[5:])
+    r = b""
+    while (x := sk.recv(4096)): r += x
+    assert " 401 " in r.decode(errors="replace").split("\r\n")[0], r[:80]
+    assert not login()["password_set"], "a body that came after the window took effect"
+    print("ok: a body that trickles in after the window is refused")
+    sys.exit(0)
 if mode == "late":
     assert not l["password_set"] and l["update_key"] is False and l["pw_first_s"] == 0, l
     assert OPEN in post("/api/password", PW, signed=False), "window closed but unsigned password accepted"

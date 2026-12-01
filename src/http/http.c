@@ -103,7 +103,8 @@ typedef struct {
 
 static CONN_MEM conn_t s_conn[MAX_CONN];
 #ifdef APP_IMAGE
-/* Only signed requests have a body worth keeping, and they come one at a time. */
+/* Only API posts, and on a build without an update key the unsigned first-password request, have a
+ * body worth keeping (the rest are refused before it); they come one at a time. */
 #define BODIES 2
 static CONN_MEM char s_bodies[BODIES][BODY_MAX];
 static conn_t *s_body_of[BODIES];
@@ -662,6 +663,12 @@ static err_t body_done(conn_t *c)
     if (c->action == ACT_API) {
         char *msg = s_scratch.msg;
 #ifdef NO_UPDATE_KEY
+        /* The unsigned first-password request was let in when its headers came; a body that
+         * took until after the window closed does not take effect. */
+        if (!c->key && !http_first_pw_left()) {
+            c->action = ACT_NONE;
+            return fail(c, "401 Unauthorized", "the first-password window has closed");
+        }
         api_req_t rq = { false, c->key, c->nonce, c->body, c->body_len };
 #else
         api_req_t rq = { c->key == SECRET_KEY, c->key, c->nonce, c->body, c->body_len };

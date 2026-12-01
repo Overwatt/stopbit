@@ -39,7 +39,7 @@ jobs:
           arm-none-eabi-size build/app.elf
       - name: Firmware, N580
         run: |
-          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580
+          cmake -B build-n580 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DBOARD=n580 -DUPDATE_KEY=none
           cmake --build build-n580
           arm-none-eabi-size build-n580/app.elf
       - name: Simulator
@@ -61,6 +61,10 @@ jobs:
           }
           nokey
           python3 tests/test_nokey.py 127.0.0.1:8541 window
+          pkill n540sim || true
+          sleep 1
+          nokey
+          python3 tests/test_nokey.py 127.0.0.1:8541 slow
           pkill n540sim || true
           sleep 1
           nokey

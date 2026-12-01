@@ -133,7 +133,7 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-w
  <div id="offline" class="note bad" role="alert" hidden><p>The gateway is not responding. Retrying…</p></div>
  <div id="nopw" class="note warn" hidden>
   <p id="nopwkey">No web password is set, so settings cannot be saved yet. On the computer that builds the firmware, run <code id="pwcmd"></code> from the project folder. Sign in then becomes available.</p>
-  <p id="nopwshut">No web password is set, and the time to set one has passed. Restart the gateway (switch the power off and on, or hold the reload button), then set a password here within 10 minutes of it starting.</p>
+  <p id="nopwshut">No web password is set, and the time to set one has passed. Restart the gateway (switch the power off and on, or hold the reload button for 3 to 15 seconds), then set a password here within 10 minutes of it starting.</p>
   <form id="firstpw" hidden style="flex:1 1 100%"><p style="margin-bottom:10px">No web password is set. Set one now, before anyone else does: this is open for <b id="pwleft"></b> more after the gateway started. This page is not encrypted, so do it from a network you trust.</p>
    <div class="grid-f" style="margin-bottom:14px"><label>New password<input name="a" type="password" autocomplete="new-password" minlength="8"></label>
    <label>Repeat password<input name="b" type="password" autocomplete="new-password"></label></div>
@@ -419,7 +419,7 @@ $("firstpw").onsubmit=async ev=>{ev.preventDefault();const f=$("firstpw"),m=f.qu
  if(a.length<8)return say(m,"Use at least 8 characters.","bad");if(a!==f.elements.b.value)return say(m,"The passwords do not match.","bad");
  say(m,"Saving…");await new Promise(r=>setTimeout(r));const s=crypto.getRandomValues(new Uint8Array(16)),nk=pbkdf2(utf(a),s,ROUNDS);
  try{const body="salt="+hex(s)+"\nkey="+hex(nk),r=await req("/api/password",{method:"POST",body,headers:{"X-Body-SHA256":hex(sha(utf(body))),"Content-Type":"text/plain"}});
-  if(!r.ok)throw new Error(r.status===401||r.status===403?"The time to set a password has passed. Restart the gateway and try again within 10 minutes.":r.text.trim()||"Request failed ("+r.status+")");
+  if(!r.ok)throw new Error(r.status===403?"A password has been set in the meantime, by someone else. Only the reload button, held for 3 to 15 seconds, clears it.":r.status===401?"The time to set a password has passed. Restart the gateway and try again within 10 minutes.":r.text.trim()||"Request failed ("+r.status+")");
   pwset=true;salt=hex(s);f.reset();setKey(nk);say($("devmsg"),"Password set.","ok")}catch(e){say(m,e.message,"bad")}};
 $("signin").onclick=()=>{$("login").hidden=false;$("signin").hidden=true;$("pw").focus()};
 $("signout").onclick=()=>setKey(null);
