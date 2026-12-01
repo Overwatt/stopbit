@@ -237,6 +237,19 @@ static bool web_key_allowed(const char *path)
 }
 #endif
 
+#if defined(NO_UPDATE_KEY) && defined(APP_IMAGE)
+#ifndef FIRST_PW_WINDOW_S
+#define FIRST_PW_WINDOW_S 600
+#endif
+static bool s_first_pw_over;
+uint32_t http_first_pw_left(void)
+{
+    uint32_t s = HAL_GetTick() / 1000;
+    if (s >= FIRST_PW_WINDOW_S || api_web_key()) s_first_pw_over = true;     /* once over, over: the tick wraps */
+    return s_first_pw_over ? 0 : FIRST_PW_WINDOW_S - s;
+}
+#endif
+
 static bool authorised(conn_t *c, const char *method, const char *path)
 {
     const char *mac_h = header(c, "X-Auth"), *sha_h = header(c, "X-Body-SHA256");
@@ -783,6 +796,17 @@ static err_t on_request(conn_t *c)
     if (c->body_len > max) return fail(c, "413 Payload Too Large", "too big");
     if (max && s_stage_owner) return fail(c, "409 Conflict", "upload in progress");
     if (s_action != ACT_NONE) return fail(c, "409 Conflict", "busy");
+#if defined(NO_UPDATE_KEY) && defined(APP_IMAGE)
+    /* The one request that needs no signature: the first web password, in the first minutes after
+     * the unit starts, while none is set (a build without an update key has no other way to get one).
+     * The hash of the body is still checked, and api.c refuses it unless no password is set. */
+    if (act == ACT_API && !strcmp(path, "/api/password") && http_first_pw_left()) {
+        const char *sh = header(c, "X-Body-SHA256");
+        if (!sh || !unhex32(sh, c->body_sha)) return fail(c, "401 Unauthorized", "bad auth");
+        c->key = NULL;
+        c->nonce[0] = 0;
+    } else
+#endif
     if (!authorised(c, line, path)) return fail(c, "401 Unauthorized", "bad auth");
 #ifdef APP_IMAGE
     if ((act == ACT_API || act == ACT_ROLLBACK) && !(c->body = body_get(c)))
@@ -1038,6 +1062,9 @@ void http_poll(void)
 {
 #ifdef APP_IMAGE
     fw_poll();
+#ifdef NO_UPDATE_KEY
+    (void)http_first_pw_left();              /* latches the end of the window before the tick wraps */
+#endif
 #endif
     if (s_action == ACT_NONE || (int32_t)(HAL_GetTick() - s_action_at) < 0) return;
     switch (s_action) {

@@ -1,5 +1,8 @@
 #include "bufsizes.h"
 #include "api.h"
+#ifdef NO_UPDATE_KEY
+#include "http.h"
+#endif
 #include "addrs.h"
 #include "clock.h"
 #include "events.h"
@@ -201,8 +204,13 @@ static int get_one(const char *path, char *out, size_t max)
     if (!strcmp(path, "/api/login")) {
         char salt[33] = "";
         if (s_cfg.web_set) hex(s_cfg.web_salt, 16, salt);
+#ifdef NO_UPDATE_KEY
+        int n = snprintf(out, max, "{\"password_set\":%s,\"salt\":\"%s\",\"update_key\":false,\"pw_first_s\":%u}\n",
+                         s_cfg.web_set ? "true" : "false", salt, (unsigned)http_first_pw_left());
+#else
         int n = snprintf(out, max, "{\"password_set\":%s,\"salt\":\"%s\"}\n",
                          s_cfg.web_set ? "true" : "false", salt);
+#endif
         return n > 0 && (size_t)n < max ? n : 0;
     }
     if (!strncmp(path, "/api/history/", 13) && path[13] >= '1' && path[13] <= '0' + PORTS && !path[14])
@@ -341,6 +349,14 @@ static const char *post_password(api_req_t *rq, char *out, size_t max)
 {
     cfg_t *c = &s_edit;
     uint8_t pad[32], key[32], salt[16];
+#ifdef NO_UPDATE_KEY
+    /* No signing key: only http.c's first-password window lets this through, and only to set a
+     * password while none is set. The key then arrives as it is (nothing to XOR it with). */
+    if (!rq->key && (s_cfg.web_set || !strcmp(rq->body, "clear"))) {
+        snprintf(out, max, "Not allowed without a signature");
+        return "403 Forbidden";
+    }
+#endif
     if (!strcmp(rq->body, "clear")) {
         if (!rq->machine) {
             snprintf(out, max, "Only the update key can clear the password");
@@ -362,6 +378,10 @@ static const char *post_password(api_req_t *rq, char *out, size_t max)
         snprintf(out, max, "Malformed password request");
         return "400 Bad Request";
     }
+#ifdef NO_UPDATE_KEY
+    if (!rq->key) memset(pad, 0, sizeof pad);
+    else
+#endif
     hmac_sha256(rq->key, "newkey\n", 7, rq->nonce, strlen(rq->nonce), pad);
     *c = s_cfg;
     for (int i = 0; i < 32; i++) c->web_key[i] = key[i] ^ pad[i];

@@ -225,12 +225,34 @@ bool rng_fill(void *d, uint32_t n) { arc4random_buf(d, n); return true; }
 #include "metrics.h"
 const uint8_t *api_page(uint32_t *n) { *n = sizeof WEB_PAGE; return WEB_PAGE; }
 const char *api_page_tag(void) { return WEB_PAGE_TAG; }
-const uint8_t *api_web_key(void) { static uint8_t k[32]; memset(k, 0x77, 32); return k; }
+/* The web password, as api.c keeps it. The default is one (key 0x77 x32); -DSIM_NO_PW starts with none. */
+#ifdef SIM_NO_PW
+static int s_pw_set;
+#else
+static int s_pw_set = 1;
+#endif
+static uint8_t s_pw_key[32] = { [0 ... 31] = 0x77 };
+const uint8_t *api_web_key(void) { return s_pw_set ? s_pw_key : NULL; }
 const char *api_fw_need(void) { return s_need ? "listen_only" : NULL; }
-bool api_is_post(const char *p) { return !strcmp(p, "/api/need") || !strcmp(p, "/api/check") || !strcmp(p, "/api/gap") || !strcmp(p, "/api/tls") || !strcmp(p, "/api/acme"); }
+bool api_is_post(const char *p) { return !strcmp(p, "/api/need") || !strcmp(p, "/api/check") || !strcmp(p, "/api/gap") || !strcmp(p, "/api/password") || !strcmp(p, "/api/tls") || !strcmp(p, "/api/acme"); }
 const char *api_post(const char *p, api_req_t *r, char *o, size_t n)
 {
     if (!strcmp(p, "/api/need")) s_need = r->body[0] == '1';
+    if (!strcmp(p, "/api/password")) {      /* as api.c's post_password */
+        if (!strcmp(r->body, "clear")) {
+            if (!r->machine) { snprintf(o, n, "Only the update key can clear the password"); return "403 Forbidden"; }
+            s_pw_set = 0; snprintf(o, n, "{}"); return "200 OK";
+        }
+        char *sa = strstr(r->body, "salt="), *k = strstr(r->body, "key=");
+        if (!sa || !k || strlen(k) < 4 + 64) { snprintf(o, n, "Malformed password request"); return "400 Bad Request"; }
+        if (!r->key && s_pw_set) { snprintf(o, n, "refused"); return "403 Forbidden"; }
+        uint8_t pad[32] = { 0 };
+        if (r->key) hmac_sha256(r->key, "newkey\n", 7, r->nonce, strlen(r->nonce), pad);
+        for (int i = 0; i < 32; i++) { unsigned b; if (sscanf(k + 4 + 2 * i, "%2x", &b) != 1) { snprintf(o, n, "Malformed password request"); return "400 Bad Request"; } s_pw_key[i] = (uint8_t)b ^ pad[i]; }
+        s_pw_set = 1;
+        snprintf(o, n, "{}");
+        return "200 OK";
+    }
     if (!strcmp(p, "/api/gap")) { snprintf(o, n, "{\"gap\":%d}", s_max_gap); s_max_gap = 0; return "200 OK"; }
     if (!strcmp(p, "/api/acme")) {      /* as api.c, the secret in plain: "secret=..." */
         char *s = strstr(r->body, "secret="), sec[64] = { 0 };
@@ -260,7 +282,13 @@ const char *api_post(const char *p, api_req_t *r, char *o, size_t n)
     return "200 OK";
 }
 int api_get(const char *p, char *o, size_t n)
-{ if (!strcmp(p, "/api/tls")) return (int)tls_json(o, n);
+{ if (!strcmp(p, "/api/login"))              /* the fields api.c's login reply has, in a no-key build too */
+#ifdef NO_UPDATE_KEY
+      return snprintf(o, n, "{\"password_set\":%s,\"salt\":\"\",\"update_key\":false,\"pw_first_s\":%u}\n", s_pw_set ? "true" : "false", (unsigned)http_first_pw_left());
+#else
+      return snprintf(o, n, "{\"password_set\":%s,\"salt\":\"\"}\n", s_pw_set ? "true" : "false");
+#endif
+  if (!strcmp(p, "/api/tls")) return (int)tls_json(o, n);
   if (!strcmp(p, "/api/acme")) return (int)acme_json(o, n);
   if (!strcmp(p, "/api/tls/csr")) return (int)tls_csr(o, n);
   if (!strcmp(p, "/api/pbufs")) return snprintf(o, n, "%d", s_pbufs);
@@ -334,7 +362,17 @@ uint32_t sim_tick(void)          /* moves on while the code runs, as a real one 
     static uint32_t calls;
     return t_now + ++calls / 64;
 }
-static uint32_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000); }
+static uint32_t ms(void)
+{
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    uint32_t now = (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+#ifdef SIM_NO_PW                        /* the first-password window counts from the start, as on the board */
+    static uint32_t base; if (!base) base = now;
+    return now - base;
+#else
+    return now;
+#endif
+}
 
 #ifdef __APPLE__
 #include <mach-o/getsect.h>

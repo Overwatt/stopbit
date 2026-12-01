@@ -1,30 +1,67 @@
 #!/usr/bin/env python3
-"""A build with no update key (cmake -DUPDATE_KEY=none): requests signed with the update key
-are refused, the web password's key still works.
+"""Builds without an update key (cmake -DUPDATE_KEY=none, the compile definition NO_UPDATE_KEY).
 
-  SIM_FLAGS=-DNO_UPDATE_KEY tests/sim/run.sh &      (then)
-  tests/test_nokey.py 127.0.0.1:8541
+  tests/test_nokey.py HOST window    first-password window: the sim starts with no web password
+  tests/test_nokey.py HOST late      the same sim, started longer ago than the window
+  tests/test_nokey.py HOST default   a default sim: an unsigned password request is refused
 
-The simulator's web password key is 32 bytes of 0x77 (tests/sim/sim.c)."""
-import hashlib, hmac, os, socket, sys
+  SIM_FLAGS="-DNO_UPDATE_KEY -DSIM_NO_PW -DFIRST_PW_WINDOW_S=8" tests/sim/run.sh &
+  tests/test_nokey.py 127.0.0.1:8541 window            (restart it, wait 8 seconds, then `late`)
+
+The simulator stands in for api.c's password handling (tests/sim/sim.c) but uses http.c as it is."""
+import hashlib, hmac, json, os, socket, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import n540
 d = n540.Device(sys.argv[1])
+mode = sys.argv[2]
 d.load_key()
 
-def post(key, path, body):
+def post(path, body, key=None, signed=True):
     nonce = d.get("/nonce").decode().strip()
     sha = hashlib.sha256(body).hexdigest()
-    mac = hmac.new(key, f"{nonce}\nPOST {path}\n{sha}".encode(), hashlib.sha256).hexdigest()
+    h = f"X-Body-SHA256: {sha}\r\n"
+    if signed:
+        h += "X-Auth: " + hmac.new(key, f"{nonce}\nPOST {path}\n{sha}".encode(), hashlib.sha256).hexdigest() + "\r\n"
     s = socket.create_connection((d.host, d.port), timeout=20)
-    s.sendall(f"POST {path} HTTP/1.1\r\nX-Auth: {mac}\r\nX-Body-SHA256: {sha}\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    s.sendall(f"POST {path} HTTP/1.1\r\n{h}Content-Length: {len(body)}\r\n\r\n".encode() + body)
     r = b""
     while (x := s.recv(4096)): r += x
     return r.decode(errors="replace").split("\r\n")[0]
 
-for path, body in (("/rollback", b"sha=" + b"0" * 64), ("/install", b"x"), ("/confirm", b"")):
-    r = post(d.key, path, body)
-    assert " 401 " in r, (path, "update key accepted", r)
-    r = post(bytes([0x77]) * 32, path, body)
-    assert " 401 " not in r, (path, "web key refused", r)
-print("ok: update key refused, web key accepted")
+def login():
+    return json.loads(d.get("/api/login"))
+
+SALT, NEWKEY = bytes(range(16)), bytes(range(100, 132))
+PW = f"salt={SALT.hex()}\nkey={NEWKEY.hex()}".encode()
+OPEN = " 401 "                       # what a refusal looks like
+
+if mode == "default":
+    assert OPEN in post("/api/password", PW, signed=False), "unsigned password accepted"
+    assert OPEN in post("/api/password", b"clear", signed=False)
+    print("ok: default build refuses an unsigned password request")
+    sys.exit(0)
+
+l = login()
+if mode == "late":
+    assert not l["password_set"] and l["update_key"] is False and l["pw_first_s"] == 0, l
+    assert OPEN in post("/api/password", PW, signed=False), "window closed but unsigned password accepted"
+    assert OPEN in post("/api/password", PW, key=d.key), "update key accepted"
+    print("ok: after the window an unsigned password request is refused")
+    sys.exit(0)
+
+assert mode == "window"
+assert not l["password_set"] and l["update_key"] is False and 0 < l["pw_first_s"] <= 8, l
+assert " 200 " not in post("/api/password", b"clear", signed=False), "unsigned clear accepted"
+r = post("/api/password", b"salt=zz\nkey=zz", signed=False)
+assert " 200 " not in r, r                                  # malformed: not accepted
+assert OPEN in post("/rollback", b"sha=" + b"0" * 64, key=d.key), "update key accepted"
+assert OPEN in post("/rollback", b"sha=" + b"0" * 64, signed=False), "unsigned rollback accepted"
+r = post("/api/password", PW, signed=False)
+assert " 200 " in r, ("first password refused in the window", r)
+l = login()
+assert l["password_set"] and l["pw_first_s"] == 0, l
+assert " 200 " not in post("/api/password", PW, signed=False), "second unsigned password accepted"
+assert " 200 " not in post("/api/password", b"clear", signed=False)
+assert OPEN not in post("/rollback", b"sha=" + b"0" * 64, key=NEWKEY), "the new password's key does not work"
+assert OPEN in post("/rollback", b"sha=" + b"0" * 64, key=d.key)
+print("ok: first password only in the window, once, never a clear; update key refused")
