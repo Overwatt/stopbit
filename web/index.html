@@ -478,7 +478,7 @@ async function hardware(){const now=performance.now();if(hwAt&&now-hwAt<(page===
    [...(e.jacks?e.jacks.map((j,i)=>el("div",{},"Jack "+(i+1)+": ",j.link?j.speed+" Mb/s "+(j.full_duplex?"full":"half")+" duplex":el("span",{class:e.jacks.some(x=>x.link)?"":"bad"},"No link"))):[e.link?e.speed+" Mb/s "+(e.full_duplex?"full":"half")+" duplex":el("span",{class:"bad"},"No link")]),sub(num(e.rx)+" frames in, "+num(e.tx)+" out"),e.rx_err||e.tx_drop?el("span",{class:"sub warn"},num(e.rx_err)+" receive errors, "+num(e.tx_drop)+" not sent"):null]],
   [nm("RS485 drivers"),h.ports.length+" × TI SN65HVD75",[]],
   [nm("Reload button"),[],[h.button.pressed?"Pressed":"Released",h.button.presses?sub(num(h.button.presses)+(h.button.presses===1?" press":" presses")+(h.button.held_ms?", last held "+(h.button.held_ms/1000).toFixed(1)+" s":"")):null]],
-  [nm("Watchdog"),"UM706SS","1.6 s timeout"],
+  [nm("Watchdog"),h.board==="n580"?"SP706RE":"UM706SS","1.6 s timeout"],
   [nm("Main loop"),[],h.loop?[(h.loop.avg_us?"A pass takes "+nb(h.loop.avg_us<1000?h.loop.avg_us+" µs":(h.loop.avg_us/1000).toFixed(1)+" ms")+"; longest pause ":"Longest pause ")+ms(h.loop.recent_us),h.loop.max_us>h.loop.recent_us?sub(ms(h.loop.max_us)+" since the start"):null]:[]]]);
  fillRows($("wiring"),["Port","UART","Transmit","Receive","Direction"],h.ports.map((p,i)=>[nm(cfg?cfg.ports[i].name||"Port "+(i+1):"Port "+(i+1)),p.uart,p.tx,p.rx,p.de]));
  const fails=Math.max(0,h.crashes-(st&&st.uptime_s<30?1:0)); /* counted until 30 s of uptime */
@@ -842,13 +842,18 @@ $("tlscert").onsubmit=async ev=>{ev.preventDefault();const m=$("tlscert").queryS
 /* ---- firmware update ---- */
 let image=null;
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),fwsay=(t,c)=>say($("fw").querySelector(".msg"),t,c);
-function inspect(b){const v=new DataView(b.buffer);
- if(b.length<0x400||v.getUint32(0x2A0,true)!==0x5041354E)return {why:b.length>=0x400&&v.getUint32(0x2A0,true)===0x444C354E?"That is the loader. Choose app.bin.":"That is not gateway firmware. Choose app.bin."};
+const BOARDS={n540:["USR-N540",0x5041354E,0x444C354E],n580:["USR-N580",0x5041384E,0x444C384E]}; /* model, app's and loader's magic (fw_id.h) */
+function inspect(b,board){const v=new DataView(b.buffer),m=b.length>=0x400?v.getUint32(0x2A0,true):0,own=BOARDS[board],
+  of=Object.values(BOARDS).find(x=>x[1]===m||x[2]===m); /* the board the file is for; own unknown: the gateway checks */
+ if(!of)return {why:"That is not gateway firmware. Choose app.bin."};
+ if(own&&of!==own)return {why:"That is firmware for the "+of[0]+". This gateway is a "+own[0]+"."};
+ if(m===of[2])return {why:"That is the loader. Choose app.bin."};
  if(v.getUint32(0x2A4,true)!==0x24000000)return {why:"That firmware is built for a different address."};
  const n=b.subarray(0x2A8,0x2C0),z=n.indexOf(0);return {version:new TextDecoder().decode(z<0?n:n.subarray(0,z))}}
 $("fw").elements.file.onchange=async ev=>{image=null;$("fwfile").hidden=true;fwsay("");const f=ev.target.files[0];if(!f)return;
  if(f.size>393216)return fwsay("That file is too large to be gateway firmware.","bad");
- const b=new Uint8Array(await f.arrayBuffer()),i=inspect(b);if(i.why)return fwsay(i.why,"bad");
+ if(!hw){hwAt=0;await hardware()} /* which board this is */
+ const b=new Uint8Array(await f.arrayBuffer()),i=inspect(b,hw&&hw.board);if(i.why)return fwsay(i.why,"bad");
  image={b,version:i.version};fillDl($("fwfile"),[["Version",i.version+(st&&i.version===st.version?" (already running)":"")],["Size",kb(b.length)]]);$("fwfile").hidden=false;if(!key)fwsay(lock(),"warn lock")};
 async function install(version,m,send){updating=true;authUI();let sent=false,poll=0;
  try{await post("/api/check","");const before=(await getj("/status")).boots;say(m,"Uploading…");
