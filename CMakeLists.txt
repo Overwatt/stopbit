@@ -136,10 +136,18 @@ message(STATUS "Firmware version: ${FW_VERSION}")
 # ---------------------------------------------------------------------------
 # n540_image(<name> <linker script> <sources...>) -> <name>.elf / <name>.bin
 # ---------------------------------------------------------------------------
+# Board: n540 (the default) or n580. Build each in its own directory (build/, build-n580/).
+set(BOARD n540 CACHE STRING "Board: n540 or n580")
+set_property(CACHE BOARD PROPERTY STRINGS n540 n580)
+if(NOT BOARD MATCHES "^(n540|n580)$")
+    message(FATAL_ERROR "BOARD must be n540 or n580, not '${BOARD}'")
+endif()
+message(STATUS "Board: ${BOARD}")
+
 function(n540_image name ldscript)
     add_executable(${name}.elf ${ARGN} ${HAL_SRC} ${SYSTEM_C} ${STARTUP_S})
     target_include_directories(${name}.elf PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/board
+        ${CMAKE_SOURCE_DIR}/src/board/${BOARD}
         ${CMAKE_SOURCE_DIR}/src/core
         ${CMAKE_SOURCE_DIR}/src/common
         ${CMAKE_SOURCE_DIR}/src/app
@@ -151,6 +159,9 @@ function(n540_image name ldscript)
         ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${HAL_INC} ${HAL_INC}/Legacy)
     target_compile_definitions(${name}.elf PRIVATE
         STM32H750xx USE_HAL_DRIVER FW_VERSION="${FW_VERSION}")
+    if(BOARD STREQUAL "n580")
+        target_compile_definitions(${name}.elf PRIVATE BOARD_N580)
+    endif()
     target_compile_options(${name}.elf PRIVATE -Wall -Wextra -Os -g3)
     target_link_options(${name}.elf PRIVATE
         -L${CMAKE_SOURCE_DIR}/linker -T${ldscript}

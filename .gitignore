@@ -3,6 +3,7 @@
 
 # Build output
 /build/
+/build-n580/
 *.o
 *.d
 *.elf

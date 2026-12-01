@@ -2,7 +2,7 @@
 
 What we know about the board, how to access the stock unit, and the pin map we
 still have to recover. The authoritative, machine-readable pin map is
-[`src/board/board.h`](../src/board/board.h); this doc is the human context.
+[`src/board/n540/board.h`](../src/board/n540/board.h); this doc is the human context.
 
 ## Identity
 
@@ -48,7 +48,7 @@ loaded by a small internal bootloader. See ROADMAP M0.
 
 ## Pin map
 
-`src/board/board.h` holds the values; this is how sure we are of them.
+`src/board/n540/board.h` holds the values; this is how sure we are of them.
 
 | Function | Pins | Confidence |
 |---|---|---|
