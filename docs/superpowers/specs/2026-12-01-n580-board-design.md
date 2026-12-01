@@ -36,6 +36,12 @@ Serial ports, from stock's GPIO setup and its own port table in RAM:
 Ports 1-4 match the N540. The order is stock's table order; on the N540 that matched the
 physical ports, and on the N580 it is checked at bring-up.
 
+As executed (2026-12-01): measured with an adapter on each terminal, terminal 6 is UART8 and
+terminal 8 is USART6 (terminals 1-5 and 7 are as in the table). The board file therefore
+orders ports by terminal: port 6 = UART8 (PE1 / PE0, PD15 hardware DE), port 8 = USART6
+(PC6 / PC7, PE12 software DE); port 7 is unchanged. Software DE is on ports 7 and 8, not 6 and
+7 as written in this design.
+
 Stock's other outputs and their idle levels: PA3 low (the N540's work light), PA4 and PA5 high,
 PA6 low, PB10 low, PD13 high, PE15 low; their functions are not known. One of them is likely
 the switch's reset. Stock drives MDIO/MDC (PA2/PC1) as plain GPIO and runs the processor's

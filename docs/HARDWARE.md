@@ -111,13 +111,15 @@ From stock's GPIO setup and its own port table in RAM.
 | 3 | USART3 | PD8 / PD9 | PD12 (hardware) |
 | 4 | UART4 | PD1 / PD0 | PA15 (hardware) |
 | 5 | UART5 | PC12 / PD2 | PC8 (hardware) |
-| 6 | USART6 | PC6 / PC7 | PE12 (GPIO only: USART6_DE is on PG8/PG12, not in this package) |
+| 6 | UART8 | PE1 / PE0 | PD15 (hardware) |
 | 7 | UART7 | PB4 / PB3 | PE14 (GPIO only: UART7_DE is on PE9, taken by QSPI, or PF8) |
-| 8 | UART8 | PE1 / PE0 | PD15 (hardware) |
+| 8 | USART6 | PC6 / PC7 | PE12 (GPIO only: USART6_DE is on PG8/PG12, not in this package) |
 
-Ports 1-4 match the N540. The order is stock's table order. On the N540 it matched the
-physical ports; on the N580 that is still to be checked at bring-up. Firmware drives ports 6
-and 7's transmit enable as a plain pin (see the firmware's serial code); the other six use
+Ports 1-4 match the N540. Port N is terminal N, measured on 2026-12-01 with a USB-RS485
+adapter on each terminal in turn (two-way tests). Stock's own port table lists 6 and 8 the
+other way round (USART6 sixth, UART8 eighth), but terminal 6 is UART8 and terminal 8 is
+USART6, so Stopbit's table differs from stock's there. Firmware drives ports 7 and 8's
+transmit enable as a plain pin (see the firmware's serial code); the other six use
 the UART's own driver enable.
 
 ### Other outputs

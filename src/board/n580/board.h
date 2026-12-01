@@ -25,7 +25,10 @@
 /* ---- RS485 ports ---------------------------------------------------------
  * Eight half-duplex ports. DE is each UART's RTS/DE pin on the same AF as
  * TX/RX, except where DE_SOFT is 1: the pin is a plain GPIO, driven by software.
- * APB2 is 1 for the UARTs clocked from APB2 (USART1, USART6). */
+ * APB2 is 1 for the UARTs clocked from APB2 (USART1, USART6).
+ * Port N is terminal N. Stock's own port table lists UART8 and USART6 the other way round;
+ * measured 2026-12-01 with an adapter on each terminal: terminal 6 is UART8, terminal 8 is
+ * USART6. */
 #define BOARD_RS485_PORT_COUNT  8
 
 /* --- Port 1 = USART1. --- */
@@ -108,21 +111,21 @@
 #define RS485_5_DE_SOFT         0
 #define RS485_5_APB2            0
 
-/* --- Port 6 = USART6. Its DE pins (PG8/PG12) are not in this package: PE12 as a GPIO. --- */
-#define RS485_6_NAME            "USART6"
-#define RS485_6_UART            USART6
-#define RS485_6_IRQn            USART6_IRQn
-#define RS485_6_IRQ_HANDLER     USART6_IRQHandler
-#define RS485_6_UART_CLK_EN()   __HAL_RCC_USART6_CLK_ENABLE()
-#define RS485_6_TX_PORT         GPIOC
-#define RS485_6_TX_PIN          GPIO_PIN_6
-#define RS485_6_RX_PORT         GPIOC
-#define RS485_6_RX_PIN          GPIO_PIN_7
-#define RS485_6_AF              GPIO_AF7_USART6
-#define RS485_6_DE_PORT         GPIOE
-#define RS485_6_DE_PIN          GPIO_PIN_12
-#define RS485_6_DE_SOFT         1
-#define RS485_6_APB2            1
+/* --- Port 6 = UART8 (terminal 6). --- */
+#define RS485_6_NAME            "UART8"
+#define RS485_6_UART            UART8
+#define RS485_6_IRQn            UART8_IRQn
+#define RS485_6_IRQ_HANDLER     UART8_IRQHandler
+#define RS485_6_UART_CLK_EN()   __HAL_RCC_UART8_CLK_ENABLE()
+#define RS485_6_TX_PORT         GPIOE
+#define RS485_6_TX_PIN          GPIO_PIN_1
+#define RS485_6_RX_PORT         GPIOE
+#define RS485_6_RX_PIN          GPIO_PIN_0
+#define RS485_6_AF              GPIO_AF8_UART8
+#define RS485_6_DE_PORT         GPIOD
+#define RS485_6_DE_PIN          GPIO_PIN_15
+#define RS485_6_DE_SOFT         0
+#define RS485_6_APB2            0
 
 /* --- Port 7 = UART7. Its DE pins are not in this package: PE14 as a GPIO. --- */
 #define RS485_7_NAME            "UART7"
@@ -140,21 +143,21 @@
 #define RS485_7_DE_SOFT         1
 #define RS485_7_APB2            0
 
-/* --- Port 8 = UART8. --- */
-#define RS485_8_NAME            "UART8"
-#define RS485_8_UART            UART8
-#define RS485_8_IRQn            UART8_IRQn
-#define RS485_8_IRQ_HANDLER     UART8_IRQHandler
-#define RS485_8_UART_CLK_EN()   __HAL_RCC_UART8_CLK_ENABLE()
-#define RS485_8_TX_PORT         GPIOE
-#define RS485_8_TX_PIN          GPIO_PIN_1
-#define RS485_8_RX_PORT         GPIOE
-#define RS485_8_RX_PIN          GPIO_PIN_0
-#define RS485_8_AF              GPIO_AF8_UART8
-#define RS485_8_DE_PORT         GPIOD
-#define RS485_8_DE_PIN          GPIO_PIN_15
-#define RS485_8_DE_SOFT         0
-#define RS485_8_APB2            0
+/* --- Port 8 = USART6 (terminal 8). Its DE pins (PG8/PG12) are not in this package: PE12 as a GPIO. --- */
+#define RS485_8_NAME            "USART6"
+#define RS485_8_UART            USART6
+#define RS485_8_IRQn            USART6_IRQn
+#define RS485_8_IRQ_HANDLER     USART6_IRQHandler
+#define RS485_8_UART_CLK_EN()   __HAL_RCC_USART6_CLK_ENABLE()
+#define RS485_8_TX_PORT         GPIOC
+#define RS485_8_TX_PIN          GPIO_PIN_6
+#define RS485_8_RX_PORT         GPIOC
+#define RS485_8_RX_PIN          GPIO_PIN_7
+#define RS485_8_AF              GPIO_AF7_USART6
+#define RS485_8_DE_PORT         GPIOE
+#define RS485_8_DE_PIN          GPIO_PIN_12
+#define RS485_8_DE_SOFT         1
+#define RS485_8_APB2            1
 
 /* Default serial parameters for each RS485 port (changeable at runtime). */
 #define RS485_DEFAULT_BAUD      9600U

@@ -1,7 +1,7 @@
 /*
  * uart485.h — Interrupt-driven UARTs for the RS485 ports (4 or 8).
  * Direction control: the UART drives each transceiver's DE pin (high = transmit)
- * with its hardware driver-enable feature; see HARDWARE.md. Ports 6 and 7 of the
+ * with its hardware driver-enable feature; see HARDWARE.md. Ports 7 and 8 of the
  * N580 drive DE from software (RS485_n_DE_SOFT in its board file).
  */
 #ifndef UART485_H
