@@ -120,13 +120,18 @@ the UART's own driver enable.
 ### Other outputs
 
 Stock's other outputs and their idle levels: PA3 low (the N540's work light), PA4 and PA5
-high, PA6 low, PB10 low, PD13 high, PE15 low. Their functions are not known; one of them is
-likely the switch's reset. Stopbit sets all of them to stock's idle levels at start, which
-keeps the switch out of reset whichever pin it is. Stock drives MDIO and MDC (PA2, PC1) as
-plain GPIO and runs the processor's Ethernet at 100 Mbit/s full duplex. It does not enable
-the USB controllers.
+high, PA6 low, PB10 low, PD13 high, PE15 low. Stopbit sets all of them to stock's idle levels
+at start. Stock drives MDIO and MDC (PA2, PC1) as plain GPIO and runs the processor's Ethernet
+at 100 Mbit/s full duplex. It does not enable the USB controllers.
 
-Still unknown: PA4, PA5, PA6, PD13, PE15 and PB10.
+PD13 is the switch's reset, active low (idle high). Found on 2026-12-01: after the stock
+firmware's update-and-reboot the KSZ8863 answered no MDIO address (every read 0xFFFF) with
+all pins at their normal levels, and a 20 ms low pulse on PD13 made it answer at addresses 1,
+2 and 3 again. Stopbit pulses it (10 ms low, then 100 ms to settle) only when no PHY answers
+at start, so a normal restart does not drop the link of devices chained through the second
+jack.
+
+Still unknown: PA4, PA5, PA6, PE15 and PB10.
 
 ### SWD header
 

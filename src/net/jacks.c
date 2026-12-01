@@ -18,6 +18,16 @@ int jacks_find(jacks_read_t rd, jack_t *j, int max)
     return n;
 }
 
+int jacks_find_or_reset(jacks_read_t rd, jack_t *j, int max, void (*reset)(void))
+{
+    int n = jacks_find(rd, j, max);
+    if (n == 0 && reset) {
+        reset();
+        n = jacks_find(rd, j, max);
+    }
+    return n;
+}
+
 bool jacks_poll(jacks_read_t rd, jack_t *j, int n)
 {
     bool any = n == 0;

@@ -16,6 +16,13 @@ static void phy(int a, bool up, uint16_t lpa)
     R[a][4] = 0x01E1; R[a][5] = lpa;
 }
 
+static int resets, reset_answers;      /* reset(): counts, and (if reset_answers) wakes the bus */
+static void do_reset(void)
+{
+    resets++;
+    if (reset_answers) { memset(R, 0xFF, sizeof R); R[1][2] = R[2][2] = 0x0022; R[1][3] = R[2][3] = 0x1430; }
+}
+
 int main(void)
 {
     jack_t j[2];
@@ -38,6 +45,16 @@ int main(void)
 
     phy(2, true, 0); R[2][0] = 0x2100;         /* autonegotiation off, forced 100 full */
     assert(jacks_poll(rd, j, 2) && j[1].speed100 && j[1].full_duplex);
+
+    /* jacks_find_or_reset: reset only when nothing answers, then look again. */
+    memset(R, 0xFF, sizeof R); resets = 0; reset_answers = 1;
+    assert(jacks_find_or_reset(rd, j, 2, do_reset) == 2 && resets == 1 && j[0].addr == 1 && j[1].addr == 2);
+    resets = 0;
+    assert(jacks_find_or_reset(rd, j, 2, do_reset) == 2 && resets == 0);   /* answering now: no reset */
+    memset(R, 0xFF, sizeof R);
+    assert(jacks_find_or_reset(rd, j, 2, NULL) == 0);
+    reset_answers = 0; resets = 0;
+    assert(jacks_find_or_reset(rd, j, 2, do_reset) == 0 && resets == 1);   /* still silent: once */
     puts("ok");
     return 0;
 }

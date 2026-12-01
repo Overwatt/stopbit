@@ -3,8 +3,22 @@
 # go into RAM where the stub would put them, with a mailbox that says "dry run". The install
 # program then checks the board, both images and both flash chips, reports in the mailbox
 # and blinks, and writes nothing. Writes no flash. Reset the board afterwards to get stock back.
-# usage: tools/installrun.sh [host-with-stlink] [build-dir]      (build-dir: build-n580)
+# usage: tools/installrun.sh [host-with-stlink] [build-dir] [--hold-switch] [--real]
+#   build-dir: build-n580
+#   --hold-switch: before starting, drive PD13 (the switch's reset) low, so the switch is held
+#     in reset and the program's reset path can be exercised in a dry run.
+#   --real (last): not a dry run: the install program writes the app slot and internal flash.
 set -e
+REAL=0 HOLD=0 ARGS=
+for a in "$@"; do
+    case "$a" in
+    --real) REAL=1;;
+    --hold-switch) HOLD=1;;
+    *) ARGS="$ARGS $a";;
+    esac
+done
+set -- $ARGS
+[ $REAL = 1 ] && echo "--real: this writes the app slot and internal flash"
 H=${1:-swd-host}
 D=$(cd "$(dirname "$0")/.." && pwd)
 B=${2:-build-n580}; case "$B" in /*) ;; *) B=$D/$B;; esac
@@ -29,12 +43,13 @@ reset halt
 mmw 0x580244E0 4 0
 mmw 0x58020800 0x100000 0x200000
 feed
+$([ $HOLD = 1 ] && printf 'mmw 0x580244E0 8 0\nmmw 0x58020C00 0x04000000 0x0C000000\nmww 0x58020C18 0x20000000')
 mmw 0x580244DC 0xE0000000 0
 load app.bin 0x24000000 $(size "$A")
 load loader_flash.bin 0x30020000 $(size "$L")
 load installer_ram.bin 0x24060000 $(size "$I")
 feed
-mww 0x3001FF04 1
+mww 0x3001FF04 $([ $REAL = 1 ] && echo 0 || echo 1)
 mww 0x3001FF08 0x24000000
 mww 0x3001FF0C $(size "$A")
 mww 0x3001FF10 0x30020000

@@ -210,6 +210,16 @@ static void phy_find(void)
 #endif
 
 #ifdef BOARD_ETH_SWITCH
+/* Pulse the switch's reset (the pin is already an output, high). Only called when no PHY
+ * answers; the switch needs a moment before it answers MDIO again. */
+static void switch_reset(void)
+{
+    BOARD_ETH_RESET_PORT->BSRR = (uint32_t)BOARD_ETH_RESET_PIN << 16;
+    HAL_Delay(10);
+    BOARD_ETH_RESET_PORT->BSRR = BOARD_ETH_RESET_PIN;
+    HAL_Delay(100);
+}
+
 bool eth_poll_link(void)
 {
     /* The processor's side is the switch's RMII port: 100/full, always. Up when a jack is. */
@@ -271,7 +281,7 @@ eth_status_t eth_init(const uint8_t mac[6])
     /* MDIO only needs HCLK, so identify the PHY even when REF_CLK is missing:
      * that distinguishes "no PHY" from "PHY but no clock". */
 #ifdef BOARD_ETH_SWITCH
-    g_eth.njacks = (uint32_t)jacks_find(mdio_read, g_eth.jacks, 2);
+    g_eth.njacks = (uint32_t)jacks_find_or_reset(mdio_read, g_eth.jacks, 2, switch_reset);
     if (g_eth.njacks) { g_eth.phy_addr = g_eth.jacks[0].addr; g_eth.phy_id = g_eth.jacks[0].id; }
 #else
     phy_find();

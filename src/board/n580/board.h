@@ -170,6 +170,12 @@
 #define BOARD_ETH_PINS_B  (GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13)  /* TX_EN TXD0 TXD1 */
 #define BOARD_ETH_PINS_C  (GPIO_PIN_1 | GPIO_PIN_4 | GPIO_PIN_5)     /* MDC RXD0 RXD1 */
 
+/* The switch's reset, active low, idle high (as stock drives it). Found on 2026-12-01: after
+ * the stock firmware's update-and-reboot the switch answered no MDIO address, and a 20 ms low
+ * pulse on this pin brought it back. */
+#define BOARD_ETH_RESET_PORT    GPIOD
+#define BOARD_ETH_RESET_PIN     GPIO_PIN_13
+
 /* Outputs at start, at the stock firmware's idle levels: { port, high, low }.
  * PC10 is the watchdog (wdt.h). */
 #define BOARD_IDLE_OUTPUTS \
