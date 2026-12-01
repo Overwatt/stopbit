@@ -24,6 +24,7 @@
 #include "device.h"
 #include "api.h"
 #include "addrs.h"
+#include "console.h"
 
 #define HEALTHY_MS  30000u     /* uptime that clears the crash counter */
 #define TRIAL_MS   180000u     /* unconfirmed images give up after this */
@@ -109,6 +110,7 @@ int main(void)
     device_init();                   /* before any configure: api_init applies the settings */
     devmqtt_init();
     CRUMB(4); api_init();
+    console_init();                  /* after api_init: its banner names the host */
     extflash_meanwhile(meanwhile);
     CRUMB(5); http_init();
     CRUMB(9); gcm_hw_init();         /* before anything can make a TLS record */
@@ -125,6 +127,7 @@ int main(void)
         STEP(15, "bridge"); bridge_poll();
         STEP(19, "devices"); device_poll();
         STEP(16, "api"); api_poll();
+        console_poll();
         STEP(17, "supervise"); supervise(); clock_poll();
         STEP(18, "events"); events_poll();
         hwinfo_step("led"); led_poll();

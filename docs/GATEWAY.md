@@ -28,6 +28,14 @@ tools/n540.py $H ports               # or one command at a time
 Set `N540_HOST` to leave the host out. `help` lists the commands. The console runs on
 the gateway and is reached through signed requests, so there is no telnet port.
 
+On the N580 the micro-USB socket ("USB TO TTL", a CH340 serial chip; older systems need its
+driver) is a console as well: 115200 baud, 8N1, no flow control, any terminal program. It
+prompts `stopbit> `, takes the same commands (the table below), and needs no password:
+whoever holds the cable has the unit, as with the reload button. Backspace edits, Ctrl-C
+drops the line, lines are at most 200 characters, and pressing Enter after 30 seconds of
+quiet shows the version, host name and address again. `watch`, `connect`, `save` and `load`
+are `tools/n540.py` features, not commands of the gateway, so they are not there.
+
 | Command | |
 |---|---|
 | `status`, `ports`, `port 1`, `resets` | look |

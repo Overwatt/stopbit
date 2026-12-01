@@ -22,6 +22,17 @@
 #define BOARD_BUTTON_PORT       GPIOA
 #define BOARD_BUTTON_PIN        GPIO_PIN_8
 
+/* ---- Console: the micro-USB ("USB TO TTL") is a WCH CH340C wired to LPUART1 (stock
+ * configures it so). The kernel clock is APB4 (the reset default of D3CCIPR). */
+#define BOARD_CONSOLE_UART          LPUART1
+#define BOARD_CONSOLE_IRQn          LPUART1_IRQn
+#define BOARD_CONSOLE_IRQ_HANDLER   LPUART1_IRQHandler
+#define BOARD_CONSOLE_CLK_EN()      __HAL_RCC_LPUART1_CLK_ENABLE()
+#define BOARD_CONSOLE_PORT          GPIOB
+#define BOARD_CONSOLE_TX_PIN        GPIO_PIN_6
+#define BOARD_CONSOLE_RX_PIN        GPIO_PIN_7
+#define BOARD_CONSOLE_AF            GPIO_AF8_LPUART
+
 /* ---- RS485 ports ---------------------------------------------------------
  * Eight half-duplex ports. DE is each UART's RTS/DE pin on the same AF as
  * TX/RX, except where DE_SOFT is 1: the pin is a plain GPIO, driven by software.

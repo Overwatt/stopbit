@@ -17,6 +17,7 @@ t bridge  -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bri
 t button  -Isrc/app tests/test_button.c src/app/button.c src/app/cfg.c src/app/acl.c
 t cfg     -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
 t eth     -DAPP_IMAGE '-DDMA_MEM=__attribute__((aligned(32)))' -Itests/stub_eth -Isrc/net tests/test_eth.c src/net/eth_mac.c
+t lineedit -Isrc/app tests/test_lineedit.c src/app/lineedit.c
 t jacks   -DBOARD_ETH_SWITCH -Isrc/net tests/test_jacks.c src/net/jacks.c
 t cli     -DD2_BSS= -Isrc/app tests/test_cli.c src/app/cli.c src/app/cfg.c src/app/acl.c src/app/traffic.c
 t fwlib   -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= tests/test_fwlib.c src/app/fwlib.c src/common/slots.c src/common/image.c src/common/sha256.c

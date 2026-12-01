@@ -61,6 +61,7 @@ loaded by a small internal bootloader. See ROADMAP M0.
 | Reload button | PA8, pull-up, low when pressed | ✅ pressed on the bench; same 3 to 15 s hold as stock |
 | Work light | PA3 | ✅ seen blinking |
 | `T R G` console | LPUART1 PB6/PB7 | likely: stock sets it up beside the four ports; not tested |
+| N580 micro-USB console | CH340C on LPUART1, TX PB6, RX PB7 (AF8) | Stopbit's console runs on it at 115200 8N1 (see `docs/GATEWAY.md`) |
 | Other stock outputs | PA4 PA5 PC8 PD13 PD15 PE12 PE14 | unknown (PA4 and PA5 likely status lights) |
 
 ### How the direction pins were found
