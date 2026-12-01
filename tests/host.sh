@@ -48,6 +48,7 @@ t history8 -DBOARD_N580 -DD2_BSS= -Isrc/app tests/test_history.c src/app/history
 t device8  -DBOARD_N580 -DD2_BSS= -I"$O" -Itests/stub -Isrc/app tests/test_device.c tests/stub/events_stub.c src/app/pfwrite.c src/app/device.c src/app/modbus.c src/app/profiles.c src/app/profile.c src/app/pfdecode.c src/app/cfg.c src/app/acl.c -lm
 t pools8   -DBOARD_N580 -DAPP_IMAGE -Isrc/net -Isrc/app tests/test_pools.c
 t events8  -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_events.c src/app/events.c src/app/cfg.c src/app/acl.c src/common/slots.c src/common/image.c src/common/sha256.c
+if out=$(python3 -I tests/test_mkstock.py 2>&1); then echo "mkstock: $out"; else echo "mkstock: FAILED"; echo "$out"; fail=1; fi
 # The gateway's printf (newlib nano) has no 64-bit numbers: %ll prints "lu".
 if grep -rn '%[-0-9.]*ll[dux]' src --include='*.c' --include='*.h'; then echo "printf: no %ll on the gateway"; fail=1; fi
 exit $fail
