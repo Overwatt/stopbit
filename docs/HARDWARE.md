@@ -146,8 +146,15 @@ jack.
 | STATUS | PA4 | the pin is low (active low) | heartbeat blink (slow; fast while the reload button would act); steady on in the loader |
 | LINK | PA5 | the pin is low (active low) | on with a link on either jack; dark for about 30 ms on traffic (at most four times a second); off in the loader |
 
-Both idle high (off) at start, as stock leaves them. From the stock firmware's code, not yet
-checked on the bench with these lights.
+Both idle high (off) at start, as stock leaves them. Pins and polarity from the stock
+firmware's code; checked on the bench on 2026-12-01: the heartbeat blinks on STATUS, LINK is on
+with a link and flickers with traffic. (The loader's steady STATUS needs a loader update, not
+yet installed on the bench unit.)
+
+The micro-USB console was checked the same day: the CH340C enumerates (USB 1a86:7523) and
+Stopbit's console answers at 115200 8N1 with its banner and prompt; `status`, editing with
+Backspace and Ctrl-C work. Some micro-USB cables carry power only; with one of those the
+computer sees no device at all.
 
 Still unknown: the straps' meaning (PA6, PE15, PB10), which stock only holds low.
 
