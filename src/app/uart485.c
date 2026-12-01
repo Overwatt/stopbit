@@ -260,6 +260,8 @@ size_t uart485_write(int p, const uint8_t *buf, size_t n)
          * character (TE off and on) so the driver is on before the first start bit. */
         H[p].dep->BSRR = H[p].den;
         H[p].u->CR1 &= ~USART_CR1_TE;
+        /* TE crosses into the UART's own clock: wait until it has seen it off, or the idle character is lost. */
+        for (int n = 0; n < 1000 && (H[p].u->ISR & USART_ISR_TEACK); n++) { }
         H[p].u->CR1 |= USART_CR1_TE;
     }
     S[p].th += n;
