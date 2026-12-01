@@ -90,6 +90,7 @@ static void isr(int p)
         }
     } else if ((u->CR1 & USART_CR1_TCIE) && (u->ISR & USART_ISR_TC)) {
         u->CR1 &= ~USART_CR1_TCIE;
+        if (H[p].de_soft) H[p].dep->BSRR = (uint32_t)H[p].den << 16;
         S[p].tx_active = false;
     }
 }
@@ -167,8 +168,9 @@ void uart485_open(int p, const port_cfg_t *c)
 
     /* Word length counts the parity bit. */
     int bits = c->data_bits + (c->parity != PARITY_NONE);
-    /* The UART raises DE one bit time (16/16) before a burst and drops it 4/16
-     * after the last stop bit, so replies can follow straight away. */
+    /* Ports with a hardware DE pin: the UART raises DE one bit time (16/16) before a
+     * burst and drops it 4/16 after the last stop bit, so replies can follow straight
+     * away. Others: see uart485_write. */
     uint32_t cr1 = USART_CR1_FIFOEN | (16u << USART_CR1_DEAT_Pos) | (4u << USART_CR1_DEDT_Pos);
     if (bits == 9) cr1 |= USART_CR1_M0;
     if (bits == 7) cr1 |= USART_CR1_M1;
@@ -253,6 +255,13 @@ size_t uart485_write(int p, const uint8_t *buf, size_t n)
     for (size_t i = 0; i < n; i++) s_tx[p][(S[p].th + i) & (TX_SZ - 1)] = buf[i];
     __DMB();
     __disable_irq();
+    if (H[p].de_soft && !S[p].tx_active) {
+        /* No hardware DE on this port: drive it, then let the UART send one idle
+         * character (TE off and on) so the driver is on before the first start bit. */
+        H[p].dep->BSRR = H[p].den;
+        H[p].u->CR1 &= ~USART_CR1_TE;
+        H[p].u->CR1 |= USART_CR1_TE;
+    }
     S[p].th += n;
     S[p].tx_active = true;
     H[p].u->CR1 = (H[p].u->CR1 & ~USART_CR1_TCIE) | USART_CR1_TXEIE_TXFNFIE;
