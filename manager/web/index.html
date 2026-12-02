@@ -1,3 +1,213 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Stopbit Manager</title></head>
-<body><p>loading</p></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stopbit Manager</title>
+<style>
+:root{color-scheme:light dark;
+--shell:#0d4a68;--shell-soft:#bfe0ee;--ground:#dcebf1;--sheet:#fff;--ink:#0b2230;--soft:#2d5468;--rule:#c3d7e1;
+--well:#eaf3f7;--key:#c9dde7;--key-h:#b9d1dd;--key-p:#a9c5d3;--field:#fff;--field-rule:#8fb0be;
+--accent:#0d4a68;--accent-ink:#fff;--accent-h:#0a3b53;--sea:#1683b8;
+--ok:#17703d;--warn:#7d4b00;--warn-bg:#fdf0d6;--bad:#a3211a;--bad-bg:#ffe1dc;--new:#e3f4e8;--old:#fbe9e7}
+@media(prefers-color-scheme:dark){:root{
+--shell:#132d3a;--shell-soft:#a9cfdf;--ground:#05121a;--sheet:#173443;--ink:#e6f2f7;--soft:#a9c7d4;--rule:#2c5061;
+--well:#102733;--key:#254a5c;--key-h:#305a6e;--key-p:#1d3d4c;--field:#0f2633;--field-rule:#3d6577;
+--accent:#5bb8e2;--accent-ink:#06212d;--accent-h:#7cc8eb;--sea:#3f9fd0;
+--ok:#62c98b;--warn:#e7b45e;--warn-bg:#352a10;--bad:#ff9a8f;--bad-bg:#451c18;--new:#16372a;--old:#3d211d}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+header{background:var(--shell);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding:10px 32px}
+header b{font-size:1.125rem}
+header nav{display:flex;gap:2px;overflow-x:auto;flex:1 1 auto;min-width:0}
+header nav button,header>button{background:transparent;color:var(--shell-soft);font-weight:550;min-height:40px;padding:8px 14px;white-space:nowrap}
+header nav button:hover,header>button:hover{background:rgb(255 255 255/.1);color:#fff}
+header nav button[aria-current=page]{background:rgb(255 255 255/.16);color:#fff}
+header :focus-visible{outline-color:#fff}
+main{padding:24px 32px 48px;max-width:1500px}
+h2{font-size:1.75rem;letter-spacing:-.02em;margin:0 0 6px}
+h3{font-size:1.1875rem;margin:28px 0 10px}
+h4{font-size:1rem;margin:18px 0 6px}
+p{margin:0 0 10px;max-width:72ch}
+.hint,.sub{color:var(--soft);font-size:.875rem}
+.sub{display:block}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.875rem}
+button{font:inherit;font-weight:600;border:0;border-radius:6px;min-height:38px;padding:7px 14px;background:var(--key);color:var(--ink);cursor:pointer}
+button:hover{background:var(--key-h)}button:active{background:var(--key-p)}
+button.primary{background:var(--accent);color:var(--accent-ink)}button.primary:hover{background:var(--accent-h)}
+button.danger{background:var(--bad-bg);color:var(--bad)}
+button:disabled,button.primary:disabled,button.danger:disabled{background:transparent;color:var(--soft);box-shadow:inset 0 0 0 1px var(--field-rule);cursor:default}
+button.small{min-height:30px;padding:3px 10px;font-size:.875rem}
+input,select{font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--field-rule);border-radius:6px;padding:7px 9px;max-width:100%}
+input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:var(--accent);vertical-align:middle}
+input:disabled,select:disabled{opacity:.6}
+label{display:inline-flex;flex-direction:column;gap:4px;font-size:.875rem;color:var(--soft)}
+label>input,label>select{color:var(--ink);font-size:.9375rem}
+label.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:.9375rem}
+fieldset.bare{border:0;margin:0;padding:0;min-width:0}
+h2,h3,h4{overflow-wrap:anywhere}
+.grow{flex:1 1 auto;margin:0}
+.sub.inline{display:inline;margin-left:8px}
+.panel{border-top:1px solid var(--rule);margin-top:14px;padding-top:4px}
+.checks{display:grid;gap:8px;margin:10px 0}
+.card{background:var(--sheet);border-radius:10px;padding:18px 20px;margin:16px 0}
+.card>h3:first-child,.card>h4:first-child{margin-top:0}
+.row{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end;margin:10px 0}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}
+.msg{margin:0;font-size:.9375rem}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+.note{border-radius:8px;padding:10px 14px;margin:10px 0;max-width:80ch}
+.note.warn{background:var(--warn-bg);color:var(--warn)}.note.bad{background:var(--bad-bg);color:var(--bad)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.scroll{overflow-x:auto;max-width:100%}
+table{border-collapse:collapse;width:100%}
+th{font-weight:550;color:var(--soft);font-size:.875rem;text-align:left;padding:6px 12px 6px 0;white-space:nowrap}
+td{padding:8px 12px 8px 0;border-top:1px solid var(--rule);vertical-align:top}
+td.acts{display:table-cell;white-space:nowrap}td.acts button{margin:0 6px 4px 0}
+tr.group th{color:var(--ink);font-size:1rem;font-weight:700;padding-top:18px;white-space:normal}
+tr.group th .sub{display:inline;font-weight:400;margin-left:8px}
+tr.more td{border-top:0;padding-top:0}
+#ports-table td{padding:5px 8px 5px 0;vertical-align:middle}
+#ports-table input[type=text]{padding:4px 6px}
+#ports-table select{padding:4px 4px}
+.changed{background:var(--warn-bg)!important;border-color:var(--warn)!important;outline:2px solid var(--warn);outline-offset:0}
+.live{font-size:.8125rem;color:var(--soft);white-space:nowrap}
+table.diff td.old{background:var(--old)}table.diff td.new{background:var(--new)}
+table.diff td{padding-left:6px}
+table.vals{width:auto}table.vals td{padding:3px 16px 3px 0;font-size:.875rem}
+pre{background:var(--well);border-radius:8px;padding:12px 14px;max-height:60vh;overflow:auto;font-size:.8125rem;margin:8px 0}
+ol.steps{margin:6px 0;padding-left:22px}ol.steps li{margin:2px 0}
+.job{margin-top:10px}
+#signin{max-width:440px;margin:40px auto}
+#signin form{display:flex;flex-direction:column;gap:12px}
+#signin input{width:100%}
+#signin label{display:flex}
+@media(max-width:700px){header{padding:8px 16px}main{padding:16px 16px 40px}h2{font-size:1.5rem}.card{padding:14px}}
+</style>
+</head>
+<body>
+<header>
+ <b>Stopbit Manager</b>
+ <nav id="tabs" aria-label="Pages" hidden>
+  <button type="button" data-tab="units">Units</button>
+  <button type="button" data-tab="ports">Ports</button>
+  <button type="button" data-tab="devices">Devices</button>
+  <button type="button" data-tab="backups">Backups</button>
+  <button type="button" data-tab="firmware">Firmware</button>
+  <button type="button" data-tab="app">App</button>
+ </nav>
+ <button type="button" id="signout" hidden>Sign out</button>
+</header>
+<main>
+ <section id="signin" hidden>
+  <noscript><p>This page needs JavaScript.</p></noscript>
+  <form id="firstpw" hidden>
+   <h2>Set the app's password</h2>
+   <p>No password is set yet. Set one now, before anyone else does. It signs every request to this app, which holds the keys of your gateways. The password never leaves this browser; this page is not encrypted, so do it from a network you trust.</p>
+   <label>New password (at least 8 characters)<input name="a" type="password" autocomplete="new-password" minlength="8" required></label>
+   <label>Repeat password<input name="b" type="password" autocomplete="new-password" required></label>
+   <div class="acts"><button class="primary">Set password</button></div>
+   <p class="msg" role="status"></p>
+  </form>
+  <form id="pwform" hidden>
+   <h2>Sign in</h2>
+   <label>The app's password<input name="pw" type="password" autocomplete="current-password" required></label>
+   <div class="acts"><button class="primary">Sign in</button></div>
+   <p class="msg" role="status"></p>
+   <p class="hint">Forgot it? Delete app.json in the app's data volume and restart the app, then set a new one here. The units' keys stay.</p>
+  </form>
+  <p class="msg" id="signin-msg" role="status"></p>
+ </section>
+
+ <section id="t-units" class="tab" hidden>
+  <h2>Units</h2>
+  <p class="hint">The gateways this app knows. It finds them by scanning the address ranges it was started with, and checks each one every 30 seconds.</p>
+  <div class="row">
+   <button type="button" id="u-scan">Scan now</button>
+   <label>Name or address, with :port if not 80<input id="u-addr" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.20"></label>
+   <button type="button" id="u-add">Add by address</button>
+  </div>
+  <p class="msg" id="u-msg" role="status"></p>
+  <div id="u-list"></div>
+ </section>
+
+ <section id="t-ports" class="tab" hidden>
+  <h2>Ports</h2>
+  <p class="hint">Every port of every unit. Edit cells, then review the changes before they are sent. Read again every 10 seconds while this page is open; a cell you are editing is left alone.</p>
+  <div class="acts">
+   <button type="button" class="primary" id="p-review" disabled>Review changes</button>
+   <button type="button" id="p-discard" disabled>Discard</button>
+   <p class="msg" id="p-msg" role="status"></p>
+  </div>
+  <div id="p-review-box" class="card" hidden></div>
+  <fieldset class="bare" id="p-fs">
+   <div class="scroll">
+    <table id="ports-table">
+     <thead><tr><th>Port</th><th>Name</th><th>On</th><th>Mode</th><th>Baud</th><th>Format</th><th>TCP port</th><th>Extra address</th><th>Listen only</th><th>Quiet (min)</th><th>Access</th><th>Live</th></tr></thead>
+     <tbody id="p-body"><tr><td colspan="12">Reading…</td></tr></tbody>
+    </table>
+   </div>
+  </fieldset>
+ </section>
+
+ <section id="t-devices" class="tab" hidden>
+  <h2>Devices</h2>
+  <p class="hint">The devices each unit polls, with their latest readings. Read again every 10 seconds while this page is open.</p>
+  <p class="msg" id="d-msg" role="status"></p>
+  <div id="d-list"></div>
+ </section>
+
+ <section id="t-backups" class="tab" hidden>
+  <h2>Backups</h2>
+  <p class="hint">Each unit's settings file, taken daily and when you ask. A backup identical to the one before is not stored again. Passwords and keys are never in it.</p>
+  <div class="acts"><button type="button" id="b-all">Back up all units now</button><p class="msg" id="b-msg" role="status"></p></div>
+  <div id="b-list"></div>
+  <div class="card" id="b-copy">
+   <h3>Copy a port</h3>
+   <p class="hint">Make one port like another, on the same unit or another one. The port's extra address is never copied, and its TCP port only if no other port on the target uses it. Devices are renumbered into free places on the target.</p>
+   <div class="row">
+    <label>From unit<select id="c-fh"></select></label><label>Port<select id="c-fp"></select></label>
+    <label>To unit<select id="c-th"></select></label><label>Port<select id="c-tp"></select></label>
+    <label class="check"><input type="checkbox" id="c-dev">With its devices</label>
+    <button type="button" id="c-go">Show the changes</button>
+   </div>
+   <div id="c-box"></div>
+  </div>
+ </section>
+
+ <section id="t-firmware" class="tab" hidden>
+  <h2>Firmware</h2>
+  <p class="hint">App images kept by this app, and what each unit runs. A file for one board is never offered to the other. Loader updates stay with tools/n540.py.</p>
+  <div class="card">
+   <h3>Add a file</h3>
+   <div class="row"><input type="file" id="f-file" accept=".bin,application/octet-stream"><button type="button" id="f-up">Add to the library</button></div>
+   <p class="msg" id="f-msg" role="status"></p>
+  </div>
+  <div class="card" id="f-panel" hidden></div>
+  <div id="f-lib"></div>
+  <h3>Units</h3>
+  <div id="f-units"></div>
+ </section>
+
+ <section id="t-app" class="tab" hidden>
+  <h2>App</h2>
+  <form id="chpw" class="card">
+   <h3>Change the app's password</h3>
+   <p class="hint">Every other browser signed in with the old password is signed out. The units' keys stay.</p>
+   <div class="row">
+    <label>New password (at least 8 characters)<input name="a" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label>Repeat password<input name="b" type="password" autocomplete="new-password" required></label>
+   </div>
+   <div class="acts"><button class="primary">Change password</button><p class="msg" role="status"></p></div>
+  </form>
+  <div class="card">
+   <h3>This browser</h3>
+   <p>Signed in. The key made from your password stays in this tab until you sign out or close it; the password itself is not kept.</p>
+  </div>
+ </section>
+</main>
+<script src="crypto.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
