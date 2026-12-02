@@ -57,6 +57,7 @@ if out=$(python3 -I tests/test_mkstock.py 2>&1); then echo "mkstock: $out"; else
 if out=$(python3 -I tests/test_mkinstaller.py 2>&1); then echo "mkinstaller: $out"; else echo "mkinstaller: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_usrcrypt.py 2>&1); then echo "usrcrypt: $out"; else echo "usrcrypt: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_stopbitlib.py 2>&1); then echo "stopbitlib: $(echo "$out" | tail -1)"; else echo "stopbitlib: FAILED"; echo "$out"; fail=1; fi
+if out=$(cd manager/tests && python3 -m unittest -q 2>&1); then echo "manager: ok"; else echo "manager: FAILED"; echo "$out"; fail=1; fi
 # The gateway's printf (newlib nano) has no 64-bit numbers: %ll prints "lu".
 if grep -rn '%[-0-9.]*ll[dux]' src --include='*.c' --include='*.h'; then echo "printf: no %ll on the gateway"; fail=1; fi
 exit $fail
