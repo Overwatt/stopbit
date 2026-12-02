@@ -33,6 +33,22 @@ class Pure(unittest.TestCase):
             wait_until(at, c.now, c.sleep)
             self.assertLess(abs((c.now() - want).total_seconds()), 61, (at, jump))
             self.assertEqual(next_run(c.now(), at).date(), datetime.date(2027, 3, 29))   # once that night
+
+    def test_a_time_in_the_repeated_hour_runs_once(self):
+        # autumn: the clock goes from 03:00 back to 02:00, so 02:30 comes twice; one backup only
+        c = Clock(datetime.datetime(2027, 10, 31, 0, 0), 3 * 3600, -datetime.timedelta(hours=1))
+        wait_until("02:30", c.now, c.sleep)
+        self.assertLess(abs(c.passed - 2.5 * 3600), 61)
+        wait_until("02:30", c.now, c.sleep)
+        self.assertEqual(c.now().date(), datetime.date(2027, 11, 1))
+        self.assertLess(abs(c.passed - 27.5 * 3600), 61)           # the next night (3 h + 24.5 h), not 3.5 h in
+
+    def test_a_clock_set_far_back_is_followed(self):
+        # started with a clock a month fast, then corrected: the next 03:30 on the right clock
+        c = Clock(datetime.datetime(2027, 1, 5, 12, 0), 3600, -datetime.timedelta(days=34))
+        wait_until("03:30", c.now, c.sleep)
+        self.assertEqual(c.now().replace(second=0, microsecond=0), datetime.datetime(2026, 12, 3, 3, 30))
+        self.assertLess(c.passed, 86400)
     def test_restore_lines(self):
         cur = S.parse("port1.baud=9600\nport1.ip=\n")
         lines, unknown = restore_lines(cur, "# note\nport1.baud=19200\nport1.ip=\nport1.newthing=1\n")

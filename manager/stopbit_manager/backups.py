@@ -41,17 +41,22 @@ def next_run(now, at):
 
 
 CHECK_S = 60.0
+REAIM_S = 86400 + 2 * 3600     # further off than a day and any daylight-saving shift: the clock went back
 
 
 def wait_until(at, now=datetime.datetime.now, sleep=time.sleep):
     """Sleep until the clock next reads `at`, reading it again at least once a minute, so a clock
     change while waiting (daylight saving, a correction) still ends on `at`: one sleep of the whole
-    span would end an hour off. A time the clock skips runs when the clock passes it."""
+    span would end an hour off. A time the clock skips runs when the clock passes it; a time the
+    clock repeats runs once. A clock set back by more than a day aims again, at its next `at`."""
     target = next_run(now(), at)
     while True:
         left = (target - now()).total_seconds()
         if left <= 0:
             return target
+        if left > REAIM_S:
+            target = next_run(now(), at)
+            continue
         sleep(min(CHECK_S, left))
 
 
