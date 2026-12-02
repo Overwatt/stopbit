@@ -9,7 +9,7 @@ import stopbitlib as sb
 from .store import StoreError
 
 NONCE_LIFE = 120.0
-MAX_NONCES = 64
+NONCE = re.compile(r"[0-9a-f]{32}")
 MISSING = object()   # Store.read default: tells an absent file from one holding `null`
 RECOVERY = "delete app.json in the data volume to set a new app password"
 
@@ -26,7 +26,10 @@ class Auth:
     def __init__(self, store):
         self.store = store
         self.lock = threading.Lock()      # one check at a time
-        self.nonces = {}                  # nonce -> monotonic birth, oldest first
+        self.clock = time.monotonic
+        self._t0 = self.clock()
+        self._nsecret = os.urandom(32)     # nonces are checked against it, not stored
+        self.used = {}                    # nonce bytes -> when used, kept while it could still be fresh
         self.nlock = threading.Lock()
         self.sleep = time.sleep
         self.on_fail = None               # fn(method, path, who), called for each counted failure
@@ -97,19 +100,36 @@ class Auth:
             self._save(new_salt_hex, new)
             self.key, self.salt = new, new_salt_hex
             self.generation += 1
-        with self.nlock:
-            self.nonces.clear()
+        with self.nlock:                  # the nonces given out before the change are void
+            self._nsecret = os.urandom(32)
+            self.used.clear()
 
     def new_nonce(self):
-        n = os.urandom(16).hex()
-        now = time.monotonic()
+        """32 hex digits: when it was made (4 bytes, seconds since start), 4 random bytes, and 8
+        bytes of HMAC over those under a secret made at start. It is checked by computing that again,
+        so nothing is kept per nonce, and asking for any number cannot void one given out earlier."""
+        made = int(self.clock() - self._t0).to_bytes(4, "big") + os.urandom(4)
         with self.nlock:
-            for k in [k for k, b in self.nonces.items() if now - b >= NONCE_LIFE]:
-                del self.nonces[k]
-            while len(self.nonces) >= MAX_NONCES:
-                del self.nonces[next(iter(self.nonces))]
-            self.nonces[n] = now
-        return n
+            mac = hmac.new(self._nsecret, made, "sha256").digest()[:8]
+        return (made + mac).hex()
+
+    def _take_nonce(self, nonce):
+        """True, once, for a nonce this app gave out under its present secret less than NONCE_LIFE
+        ago; it is then used up. Used nonces are remembered until they would have expired anyway."""
+        if not (isinstance(nonce, str) and NONCE.fullmatch(nonce)):
+            return False
+        raw, now = bytes.fromhex(nonce), self.clock()
+        with self.nlock:
+            if not hmac.compare_digest(hmac.new(self._nsecret, raw[:8], "sha256").digest()[:8], raw[8:]):
+                return False
+            if not 0 <= now - self._t0 - int.from_bytes(raw[:4], "big") < NONCE_LIFE:
+                return False
+            for k in [k for k, t in self.used.items() if now - t > NONCE_LIFE + 2]:
+                del self.used[k]
+            if raw in self.used:
+                return False
+            self.used[raw] = now
+            return True
 
     def verify(self, method, path, body, x_auth, x_sha, nonce, who=""):
         """(nonce, key generation, key) if signed with the current key, else None. The key is the
@@ -123,10 +143,7 @@ class Auth:
             if self.key is None:
                 return None
             ok = False
-            with self.nlock:
-                born = self.nonces.pop(nonce, None)
-            if (born is not None and time.monotonic() - born < NONCE_LIFE
-                    and isinstance(x_auth, str) and isinstance(x_sha, str)):
+            if self._take_nonce(nonce) and isinstance(x_auth, str) and isinstance(x_sha, str):
                 want = sb.sign_headers(self.key, nonce, method, path, body)
                 a = hmac.compare_digest(want["X-Auth"].encode(), x_auth.encode())
                 b = hmac.compare_digest(want["X-Body-SHA256"].encode(), x_sha.encode())

@@ -135,19 +135,48 @@ class T(unittest.TestCase):
         self.assertEqual(Config.from_env({}).hosts, ())
 
     # extras beyond the brief
-    def test_nonce_expiry_and_cap(self):
-        a = self.ctx.auth
-        first = a.new_nonce()
-        for _ in range(64):
-            a.new_nonce()
-        self.assertEqual(len(a.nonces), 64)
-        self.assertNotIn(first, a.nonces)           # oldest dropped
-        n = a.new_nonce()
-        a.nonces[n] -= 121                          # expired
-        a.key = b"k" * 32
+    def _verify(self, n, key=b"k" * 32):
         import stopbitlib as sb
-        h = sb.sign_headers(a.key, n, "POST", "/api/x", b"")
-        self.assertIsNone(a.verify("POST", "/api/x", b"", h["X-Auth"], h["X-Body-SHA256"], n))
+        a = self.ctx.auth
+        a.key = key
+        h = sb.sign_headers(key, n, "POST", "/api/x", b"")
+        return a.verify("POST", "/api/x", b"", h["X-Auth"], h["X-Body-SHA256"], n)
+
+    def test_asking_for_nonces_cannot_spoil_one_given_out(self):
+        # anyone may ask for nonces; asking for many must not void the one a signed-in page holds
+        a = self.ctx.auth
+        held = a.new_nonce()
+        for _ in range(5000):
+            a.new_nonce()
+        self.assertIsNotNone(self._verify(held))
+
+    def test_nonce_expiry_reuse_and_forgery(self):
+        a = self.ctx.auth
+        import time
+        now = time.monotonic()
+        n = a.new_nonce()
+        a.clock = lambda: now + 121                 # two minutes on: expired
+        self.assertIsNone(self._verify(n))
+        a.clock = time.monotonic
+        n = a.new_nonce()
+        self.assertIsNotNone(self._verify(n))
+        self.assertIsNone(self._verify(n))          # used once only
+        self.assertIsNone(self._verify(n.upper()))  # nor in another spelling
+        n = a.new_nonce()
+        later = format(int(n[:8], 16) + 100, "08x") + n[8:]   # its age changed: no longer ours
+        self.assertIsNone(self._verify(later))
+        self.assertIsNone(self._verify("0" * 32))
+        self.assertIsNone(self._verify("not hex at all"))
+        self.assertEqual(len({a.new_nonce() for _ in range(1000)}), 1000)
+
+    def test_a_password_change_voids_nonces_given_out(self):
+        c = AppClient(self.url); c.set_password("app-password-1"); c.sign_in("app-password-1")
+        held = c.nonce()
+        self.assertEqual(c.change_password("app-password-2")[0], 200)
+        c.sign_in("app-password-2")
+        import stopbitlib as sb
+        h = sb.sign_headers(c.key, held, "POST", "/api/units", b"{}"); h["X-Nonce"] = held
+        self.assertEqual(c._req("POST", "/api/units", b"{}", h)[0], 401)
 
     def test_body_hash_must_match_and_size_limit(self):
         c = AppClient(self.url); c.set_password("app-password-1"); c.sign_in("app-password-1")
