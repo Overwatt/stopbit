@@ -26,6 +26,7 @@ class FakeUnit:
         self.mac = "02:00:00:" + ":".join(f"{b:02x}" for b in os.urandom(3))
         self.version, self.boots, self.running_slot, self.confirmed = version, 1, 0, True
         self.mode = "app"                 # "loader": as a unit started in its loader reports itself
+        self.password_set = True          # False: a unit with no web password yet
         self.listen_only = set()          # port numbers the find-devices command refuses
         self.posts, self.find_started = [], []
         self.fail_next_config = None
@@ -202,7 +203,7 @@ class FakeUnit:
             self.nonce = self.nonce or os.urandom(16).hex()
             return 200, self.nonce + "\n"
         if path == "/api/login":
-            r = {"password_set": True, "salt": self.salt.hex()}
+            r = {"password_set": self.password_set, "salt": self.salt.hex() if self.password_set else ""}
             return 200, r if self.update_key else {**r, "update_key": False, "pw_first_s": 0}
         if path == "/api/settings":
             return 200, {"text": "# fake\n" + self.settings_text()}

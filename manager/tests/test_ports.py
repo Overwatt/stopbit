@@ -124,6 +124,28 @@ class T(Base):
                      ("profile", "eg4\x00"), ("profile", "eg4\x7f")):
             self.assertEqual(self.c.call("/api/devices/find", dict(base, **{k: v}))[0], 400, (k, v))
         self.assertEqual(self.a.find_started, [])
+    def test_find_then_devices_shows_the_new_search(self):
+        self.a.settings["port2.enabled"] = "1"; self.a.settings["port2.mode"] = "modbus"
+        self.assertIsNone(self.c.call("/api/devices", {"host": self.a.host})[1]["find"])     # cached for 5 s
+        self.assertEqual(self.c.call("/api/devices/find", {"host": self.a.host, "port": 2, "confirm": 2, "profile": "eg4-bms"})[0], 200)
+        f = self.c.call("/api/devices", {"host": self.a.host})[1]["find"]
+        self.assertEqual((f["port"], f["done"]), (2, True), f)
+    def test_a_search_in_progress_is_read_fresh(self):
+        seen, orig = [], self.a.get
+        self.a.get = lambda path: (seen.append(path), orig(path))[1]
+        self.a.find = {"port": 2, "profile": "eg4-bms", "from": 1, "to": 16, "at": 3, "done": False,
+                       "found": [], "known": [], "error": ""}
+        self.assertEqual(self.c.call("/api/devices", {"host": self.a.host})[1]["find"]["at"], 3)
+        self.a.find = dict(self.a.find, at=5)
+        time.sleep(1.1)                                      # the page asks every 1.5 s
+        self.assertEqual(self.c.call("/api/devices", {"host": self.a.host})[1]["find"]["at"], 5)
+        self.a.find = dict(self.a.find, at=16, done=True, found=[4])
+        time.sleep(1.1)
+        self.assertEqual(self.c.call("/api/devices", {"host": self.a.host})[1]["find"]["found"], [4])
+        n = seen.count("/api/devices")
+        time.sleep(1.1)
+        self.assertTrue(self.c.call("/api/devices", {"host": self.a.host})[1]["find"]["done"])
+        self.assertEqual(seen.count("/api/devices"), n)       # finished: the 5 s cache again
     def test_values_with_control_characters_are_refused(self):
         for v in ("a\tb", "a\x00", "a\x7f", "a\x1b[31m", "a\rb", "a\nb", "\x01", "a\x85b", "a\u2028b", "a\u2029b"):
             for route in ("/api/ports/preview", "/api/ports/apply"):

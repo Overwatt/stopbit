@@ -254,6 +254,28 @@ class Reads(Base):
         u.scan([self.b.addr])
         self.assertIs(self.rows()[self.b.host]["update_key"], True)
 
+    def test_login_followed_while_no_password_and_by_the_salt_read(self):
+        u, seen = self.ctx.units, self.spy(self.a)
+        self.a.password_set = False
+        u.scan([self.a.addr])
+        self.assertIs(self.rows()[self.a.host]["password_set"], False)
+        del seen[:]
+        u.poll_once(); u.poll_once()
+        self.assertEqual(seen, ["/status", "/api/login"] * 2)          # while it has no password
+        self.a.password_set = True
+        u.poll_once()
+        self.assertIs(self.rows()[self.a.host]["password_set"], True)
+        del seen[:]
+        u.poll_once()
+        self.assertEqual(seen, ["/status"])                            # once it has one, hourly again
+        self.a.password_set = False                                     # the salt read updates the record
+        st, r = self.c.call("/api/units/salt", {"host": self.a.host})
+        self.assertEqual(st, 409)
+        self.assertIs(self.rows()[self.a.host]["password_set"], False)
+        self.a.password_set = True
+        self.assertEqual(self.c.call("/api/units/salt", {"host": self.a.host})[0], 200)
+        self.assertIs(self.rows()[self.a.host]["password_set"], True)
+
     def test_hardware_only_while_the_board_is_unknown(self):
         u = self.ctx.units
         self.a.host = "pump-room"                                      # no board in the name

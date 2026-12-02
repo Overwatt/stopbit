@@ -75,6 +75,13 @@ class UnitDevice(sb.Device):
         return super().auth(method, path, body, None, timeout)
 
 
+def login_fields(lg):
+    """What the units list keeps from a unit's /api/login reply (ValueError if it is not one)."""
+    if not isinstance(lg, dict):
+        raise ValueError("not a login reply")
+    return {"update_key": lg.get("update_key") is not False, "password_set": bool(lg.get("password_set"))}
+
+
 def board_of(host):
     h = str(host).lower()
     for b in BOARDS:
@@ -145,9 +152,7 @@ class Units:
                    "uptime_ms": st.get("uptime_ms"), "seen": time.time()}
             if login:
                 try:
-                    lg = d.get_json("/api/login", timeout=timeout, limit=PROBE_MAX)
-                    rec["update_key"] = lg.get("update_key") is not False
-                    rec["password_set"] = bool(lg.get("password_set"))
+                    rec.update(login_fields(d.get_json("/api/login", timeout=timeout, limit=PROBE_MAX)))
                     with self.reg:
                         self._login_at[st["host"]] = time.monotonic()
                 except NETWORK_ERRORS:
@@ -259,10 +264,12 @@ class Units:
             self._save()
 
     def poll_once(self):
-        """/status of every known unit; /api/login too when it is due (see LOGIN_S)."""
+        """/status of every known unit; /api/login too when it is due: hourly (LOGIN_S), and on every
+        poll while the unit has no web password yet (so setting one shows within a poll)."""
         now = time.monotonic()
         with self.reg:
-            todo = [(h, u["addr"], h not in self._login_at or now - self._login_at[h] >= LOGIN_S)
+            todo = [(h, u["addr"], h not in self._login_at or now - self._login_at[h] >= LOGIN_S
+                     or u.get("password_set") is False)
                     for h, u in self.units.items()]
         for host, addr, login in todo:
             rec = self._probe(addr, 3.0, login)     # Device() resolves the name again on every probe
@@ -311,9 +318,21 @@ class Units:
         return u["addr"]
 
     def salt(self, host):
+        """The unit's salt from a fresh /api/login, which also updates its record."""
         lg = self.get_json(host, "/api/login", timeout=5)
-        if not lg.get("password_set"):
+        try:
+            fields = login_fields(lg)
+        except ValueError:
+            raise ApiError(502, f"{host} sent a login reply the manager cannot read") from None
+        with self.reg:
+            if host in self.units:
+                self.units[host].update(fields)
+                self._login_at[host] = time.monotonic()
+                self._save()
+        if not fields["password_set"]:
             raise ApiError(409, NO_PASSWORD)
+        if not isinstance(lg.get("salt"), str):
+            raise ApiError(502, f"{host} sent a login reply the manager cannot read")
         return lg["salt"]
 
     def set_key(self, host, enc_hex, nonce, app_key):

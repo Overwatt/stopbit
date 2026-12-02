@@ -10,6 +10,7 @@ from . import settings as S
 from .server import ApiError, route
 
 CACHE_S = 5
+FIND_CACHE_S = 1        # while a unit runs a device search, /api/devices is read at most 1 s old
 KEY_OK = re.compile(r"(port|dev)\d+\.\w+")
 # Never in a settings value: control characters, and the ones str.splitlines() also ends a line at
 # (settings.parse reads the unit's text with it), so a value cannot add a line.
@@ -129,10 +130,17 @@ def r_ports_apply(ctx, req):
     return _apply(ctx, req, S.PORT_ONLY, "Change ports")
 
 
+def _searching(obj):
+    f = obj.get("find") if isinstance(obj, dict) else None
+    return isinstance(f, dict) and not f.get("done")
+
+
 @route("/api/devices")
 def r_devices(ctx, req):
     host = _host(req)
-    obj = ctx.units.get_json(host, "/api/devices", cache_s=CACHE_S)     # an apply forgets both
+    obj = ctx.units.get_json(host, "/api/devices", cache_s=CACHE_S)     # an apply or a find forgets it
+    if _searching(obj):                     # the page follows a search: keep its progress moving
+        obj = ctx.units.get_json(host, "/api/devices", cache_s=FIND_CACHE_S)
     cfg = _cfg(ctx, host)
     if not isinstance(obj, dict):
         raise ApiError(502, f"{host} sent devices the manager cannot read")
@@ -176,7 +184,10 @@ def r_find(ctx, req):
         body += f"\nfrom={lo}"
     if hi is not None:
         body += f"\nto={hi}"
-    ctx.units.call(host, "POST", "/api/devices/find", body.encode())
+    try:
+        ctx.units.call(host, "POST", "/api/devices/find", body.encode())
+    finally:
+        ctx.units.forget(host)              # the next /api/devices shows this search, not a cached one
     return 200, {"started": True}
 
 
