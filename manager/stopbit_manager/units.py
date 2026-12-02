@@ -1,4 +1,5 @@
 """The gateways the manager knows: finding them, polling them, and holding their keys."""
+import contextlib
 import ipaddress
 import json
 import re
@@ -284,13 +285,16 @@ class Units:
         except OSError:
             raise ApiError(504, f"{host} did not answer") from None
 
-    def call(self, host, method, path, body=b"", timeout=60):
+    @contextlib.contextmanager
+    def session(self, host, wait=0):
+        """Hold the unit's lock and yield its signed Device. Errors raised inside map as call() maps
+        them: a refused key marks the unit, other gateway errors are 502, a silent unit 504."""
         d = self.device(host)
         lk = self.lock(host)
-        if not lk.acquire(timeout=0 if method == "POST" else timeout):
+        if not lk.acquire(timeout=wait):
             raise ApiError(409, f"{host} is busy with another change")
         try:
-            return d.auth(method, path, body, timeout=timeout)
+            yield d
         except sb.GatewayError as e:
             if e.status == 401:
                 with self.reg:
@@ -303,6 +307,15 @@ class Units:
             raise ApiError(504, f"{host} did not answer") from None
         finally:
             lk.release()
+
+    def call(self, host, method, path, body=b"", timeout=60):
+        with self.session(host, 0 if method == "POST" else timeout) as d:
+            return d.auth(method, path, body, timeout=timeout)
+
+    def forget(self, host):
+        """Drop the cached readings of one unit (after a change)."""
+        with self.reg:
+            self._cache = {k: v for k, v in self._cache.items() if k[0] != host}
 
     # -- background threads (started by __main__ only)
     def start_poller(self, interval=30):
