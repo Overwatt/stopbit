@@ -48,5 +48,24 @@ class T(unittest.TestCase):
         with FakeUnit(update_key=False) as u:
             self.assertIs(sb.Device(u.addr).get_json("/api/login")["update_key"], False)
 
+    def test_config_keeps_device_name(self):
+        with FakeUnit() as u:
+            d = sb.Device(u.addr, u.key)
+            d.auth("POST", "/api/config", b"port1.baud=300")
+            self.assertIn("device.name=fake\n", d.get_json("/api/settings")["text"])
+    def test_devices_shape_and_find(self):
+        with FakeUnit(ports=8) as u:
+            d = sb.Device(u.addr, u.key)
+            sb.load_lines(d, ["port2.enabled=1", "port2.mode=modbus", "dev1.profile=eg4-bms"])
+            j = d.get_json("/api/devices")
+            self.assertEqual((j["profiles"], j["line_use"], j["find"]), (["eg4-bms"], [0, 0, 0, 0], None))
+            self.assertEqual((j["devices"][0]["n"], j["devices"][0]["port"]), (1, 1))
+            self.assertEqual(d.auth("POST", "/api/devices/find", b"port=2\nprofile=eg4-bms"), b"{}")
+            self.assertEqual(d.get_json("/api/devices")["find"]["port"], 2)
+            self.assertEqual(len(u.find_started), 1)
+            with self.assertRaises(sb.GatewayError) as e:
+                d.auth("POST", "/api/devices/find", b"port=3\nprofile=eg4-bms")
+            self.assertEqual((e.exception.status, str(e.exception).endswith("Port 3 is off, or not a Modbus gateway")), (400, True))
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,8 @@ class FakeUnit:
         self.listen_only = set()          # port numbers the find-devices command refuses
         self.posts, self.find_started = [], []
         self.fail_next_config = None
+        self.find = None
+        self.profiles = {"eg4-bms": [1, 16]}      # id -> scan range (a plausible one)
         self.net_pending = False
         self.nonces, self.seq, self.lock = set(), 1, threading.RLock()
         self.slots = [{"valid": True, "seq": 1, "version": version, "confirmed": True, "tries": 3},
@@ -54,10 +56,37 @@ class FakeUnit:
         for n in range(1, 17):
             if self.settings[f"dev{n}.profile"]:
                 g = lambda f: self.settings[f"dev{n}.{f}"]
-                out.append({"id": n, "profile": g("profile"), "name": g("name"), "label": g("label"),
+                out.append({"n": n, "profile": g("profile"), "name": g("name"), "label": g("label"),
                             "port": int(g("port")), "address": int(g("address")), "enabled": g("enabled") == "1",
-                            "controls": g("controls") == "1", "ids": g("ids"), "prefix": g("prefix")})
+                            "controls": g("controls") == "1", "ids": g("ids"), "prefix": g("prefix"),
+                            "error": "", "online": False, "polls": 0, "misses": 0, "why": "", "ago_ms": -1,
+                            "values": []})
         return out
+
+    def start_find(self, text):
+        """Like api.c post_find and device_find: (status, body)."""
+        q = {}
+        for line in text.split("\n"):
+            k, eq, v = line.partition("=")
+            if eq:
+                q[k] = v
+        num = lambda v, d: int(m[0]) if (m := re.match(r"\s*[+-]?\d+", v or "")) else d
+        port, lo_f, hi_f = num(q.get("port"), 0), num(q.get("from"), -1), num(q.get("to"), -1)
+        if not 1 <= port <= self.ports:
+            return 400, f"Choose a port, 1 to {self.ports}"
+        profile = q.get("profile", "")
+        if profile not in self.profiles:
+            return 400, f"No profile '{profile[:24]}'"
+        lo, hi = self.profiles[profile]
+        lo, hi = min(lo_f, 999) if lo_f >= 0 else lo, min(hi_f, 999) if hi_f >= 0 else hi
+        if lo < 1 or hi > 247 or lo > hi:
+            return 400, "Addresses are 1 to 247, the first no higher than the last"
+        if self.settings[f"port{port}.enabled"] != "1" or self.settings[f"port{port}.mode"] != "modbus":
+            return 400, f"Port {port} is off, or not a Modbus gateway"
+        self.find_started.append(text)       # finds complete at once, so none is ever "already running"
+        self.find = {"port": port, "profile": profile, "from": lo, "to": hi, "at": lo, "done": True,
+                     "found": [], "known": [], "error": ""}
+        return 200, "{}"
 
     def apply_config(self, text):
         """All or nothing. Returns (ok, message, net_pending)."""
@@ -74,7 +103,7 @@ class FakeUnit:
         new.update(pairs)
         # devices exist iff they have a profile; their other lines appear in the gateway's order
         self.settings = {}
-        for k in [k for k in new if not k.startswith("dev")]:
+        for k in [k for k in new if not re.match(r"dev\d+\.", k)]:
             self.settings[k] = new[k]
         for n in range(1, 17):
             self.settings[f"dev{n}.profile"] = new[f"dev{n}.profile"]
@@ -177,7 +206,8 @@ class FakeUnit:
                      for _ in range(self.ports)]
             return 200, {"version": self.version, "ports": ports, "net_pending": self.net_pending}
         if path == "/api/devices":
-            return 200, {"profiles": [{"id": "eg4-bms", "name": "EG4 battery"}], "line_use": [0] * self.ports,
+            return 200, {"profiles": list(self.profiles), "scan": self.profiles, "find": self.find,
+                         "line_use": [0, 0, 0, 0],       # the firmware always prints four, even on 8 ports
                          "devices": self.devices()}
         if path == "/api/library":
             keys = ("version", "size", "sha", "seq", "running", "kept", "tried")
@@ -187,7 +217,7 @@ class FakeUnit:
     def post(self, path, body):
         text = body.decode(errors="replace")
         if path == "/api/check":
-            return 200, "ok"
+            return 200, "{}"
         if path == "/api/config":
             if self.fail_next_config:
                 msg, self.fail_next_config = self.fail_next_config, None
@@ -196,13 +226,9 @@ class FakeUnit:
             return (200, {"net_pending": pending}) if ok else (400, msg)
         if path == "/api/keep":
             self.net_pending = False
-            return 200, "ok"
+            return 200, "{}"
         if path == "/api/devices/find":
-            m = re.search(r"\d+", text)
-            if m and int(m[0]) in self.listen_only:
-                return 409, f"port {m[0]} is listen-only"
-            self.find_started.append(text)
-            return 200, "ok"
+            return self.start_find(text)
         if path == "/install":
             ident = sb.image_identity(body)
             if ident["kind"] != "app":
@@ -213,7 +239,7 @@ class FakeUnit:
                                 "confirmed": False, "tries": 3}
             self.images = [i for i in self.images if i["slot"] != slot] + [self._image(slot, ident["version"], body)]
             self.restart(slot, ident["version"])
-            return 200, f"ok slot={slot}"
+            return 200, f"ok slot={slot}\n"
         if path == "/confirm":
             self.confirmed = self.slots[self.running_slot]["confirmed"] = True
             return 200, "ok"
@@ -222,7 +248,7 @@ class FakeUnit:
             for im in self.images:
                 if im["sha"] == sha:
                     self.restart(im["slot"], im["version"])
-                    return 200, f"ok slot={im['slot']}"
+                    return 200, f"ok slot={im['slot']}\n"
             return 404, "no such image"
         if path == "/reboot":
             self.restart()
