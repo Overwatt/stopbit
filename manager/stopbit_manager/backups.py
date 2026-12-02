@@ -10,6 +10,7 @@ import time
 import stopbitlib as sb
 
 from . import settings as S
+from .jobs import Failed
 from .ports import _cfg, _host, _int
 from .server import ApiError, route
 
@@ -201,23 +202,23 @@ def _wait_and_keep(ctx, host, d, job, cfg):
         except (sb.GatewayError, OSError, ValueError):
             k += 1
             if time.monotonic() >= end:
-                raise RuntimeError(GONE) from None
+                raise Failed(GONE) from None
             continue
         try:
             d.auth("POST", "/api/keep", b"", timeout=10)
         except sb.GatewayError as e:
             if e.status == 401:                     # refused twice: d is the session's UnitDevice
                 ctx.units.mark_key_bad(host)
-                raise RuntimeError(f"{host} refused the key while keeping the network settings: "
-                                   "they go back by themselves in 2 minutes") from None
+                raise Failed(f"{host} refused the key while keeping the network settings: "
+                             "they go back by themselves in 2 minutes") from None
             k += 1
             if time.monotonic() >= end:
-                raise RuntimeError(GONE) from None
+                raise Failed(GONE) from None
             continue
         except (OSError, ValueError):
             k += 1
             if time.monotonic() >= end:
-                raise RuntimeError(GONE) from None
+                raise Failed(GONE) from None
             continue
         job.step("kept the network settings")
         ctx.units.moved(host, addr)

@@ -81,14 +81,18 @@ class Request:
 
     @property
     def json(self):
+        """The body as a JSON object (an empty body is {}); anything else is a 400."""
         if self._json is None:
             if not self.body.strip():
                 self._json = {}
             else:
                 try:
-                    self._json = json.loads(self.body.decode())
+                    obj = json.loads(self.body.decode())
                 except ValueError:
                     raise ApiError(400, "body is not JSON") from None
+                if not isinstance(obj, dict):
+                    raise ApiError(400, "the request body must be a JSON object")
+                self._json = obj
         return self._json
 
 

@@ -169,5 +169,19 @@ class T(Base):
         self.assertEqual(j["state"], "done", j)
         self.assertEqual((self.rec(self.a.host)["version"], self.rec(self.a.host)["slot"]), ("fake-1", 0))
 
+    def test_an_unexpected_error_in_an_install_is_logged(self):
+        import contextlib, io
+        up(self.c, b"N5AP", "v2")
+        orig = self.a.post
+        self.a.post = lambda path, body: (200, "ok\n") if path == "/install" else orig(path, body)   # no slot=
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n540", "version": "v2"})[1]["job"], 200)
+        self.assertEqual(j["state"], "failed"); self.assertTrue(j["error"].startswith(self.a.host + ": "), j)
+        self.assertIn("IndexError", err.getvalue()); self.assertIn("install_app", err.getvalue())
+        self.a.post, self.a.refuse_install = orig, True                 # a refusal is expected: no traceback
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n540", "version": "v2"})[1]["job"], 200)
+        self.assertEqual((j["state"], err.getvalue()), ("failed", ""))
+
 if __name__ == "__main__":
     unittest.main()

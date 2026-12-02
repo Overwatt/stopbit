@@ -1,9 +1,17 @@
 """Background jobs the page polls: a title, steps as they happen, and a result or an error."""
 import os
+import sys
 import threading
 import time
+import traceback
+
+from .server import ApiError
 
 KEEP_S = 3600
+
+
+class Failed(Exception):
+    """A job's expected end: its message says it all (no traceback is logged). ApiError is too."""
 
 
 class Job:
@@ -43,6 +51,8 @@ class Jobs:
                 if job.state == "running":
                     job.done(None)
             except Exception as e:
+                if not isinstance(e, (ApiError, Failed)):          # a bug, or a reply nobody expected
+                    traceback.print_exc(file=sys.stderr)
                 job.fail(str(getattr(e, "message", None) or e) or type(e).__name__)
         threading.Thread(target=run, daemon=True, name="job").start()
         return job.id

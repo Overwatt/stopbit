@@ -120,9 +120,55 @@ class T(Base):
     def test_find_refuses_line_breaks_and_equals(self):
         self.a.settings["port2.enabled"] = "1"; self.a.settings["port2.mode"] = "modbus"
         base = {"host": self.a.host, "port": 2, "confirm": 2, "profile": "eg4-bms"}
-        for k, v in (("profile", "x\r\nport=1"), ("profile", "a=b"), ("profile", "x\ny")):
+        for k, v in (("profile", "x\r\nport=1"), ("profile", "a=b"), ("profile", "x\ny"), ("profile", "eg4-bms\t"),
+                     ("profile", "eg4\x00"), ("profile", "eg4\x7f")):
             self.assertEqual(self.c.call("/api/devices/find", dict(base, **{k: v}))[0], 400, (k, v))
         self.assertEqual(self.a.find_started, [])
+    def test_values_with_control_characters_are_refused(self):
+        for v in ("a\tb", "a\x00", "a\x7f", "a\x1b[31m", "a\rb", "a\nb", "\x01", "a\x85b", "a\u2028b", "a\u2029b"):
+            for route in ("/api/ports/preview", "/api/ports/apply"):
+                st, r = self.c.call(route, {"host": self.a.host, "set": {"port1.name": v}})
+                self.assertEqual((st, r["error"]), (400, "bad value for port1.name"), (route, v))
+        self.assertEqual(self.c.call("/api/ports/preview", {"host": self.a.host, "set": {"port1.name": "pump \u00e9 #2"}})[0], 200)
+    def test_json_bodies_must_be_objects(self):
+        routes = ("/api/units/add", "/api/units/remove", "/api/units/salt", "/api/units/key", "/api/ports/preview",
+                  "/api/ports/apply", "/api/devices", "/api/devices/preview", "/api/devices/apply", "/api/devices/find",
+                  "/api/jobs/get", "/api/backups", "/api/backups/now", "/api/backups/get", "/api/backups/diff",
+                  "/api/backups/restore", "/api/copy/preview", "/api/copy/apply", "/api/firmware/delete",
+                  "/api/firmware/install", "/api/firmware/rollback")
+        for path in routes:
+            for body in (b"[1]", b'"x"', b"null", b"5", b"true"):
+                st, r = self.c.call(path, body=body)
+                self.assertEqual((st, r), (400, {"error": "the request body must be a JSON object"}), (path, body))
+        self.assertEqual(self.c.call("/api/units", body=b"")[0], 200)                 # an empty body is {}
+
+class Jobs(unittest.TestCase):
+    def run_job(self, fn):
+        import contextlib, io
+        from stopbit_manager.jobs import Jobs
+        js = Jobs()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            jid = js.start("t", fn)
+            for _ in range(200):
+                j = js.get(jid)
+                if j["state"] != "running":
+                    break
+                time.sleep(0.01)
+        return j, err.getvalue()
+    def test_unexpected_errors_log_their_traceback(self):
+        def boom(job):
+            return {}["missing"]
+        j, err = self.run_job(boom)
+        self.assertEqual((j["state"], j["error"]), ("failed", "'missing'"))
+        self.assertIn("Traceback", err); self.assertIn("KeyError: 'missing'", err)
+    def test_expected_failures_log_nothing(self):
+        from stopbit_manager.jobs import Failed
+        from stopbit_manager.server import ApiError
+        for e in (ApiError(502, "the unit said no"), Failed("gone for now")):
+            def fail(job, e=e):
+                raise e
+            j, err = self.run_job(fail)
+            self.assertEqual((j["state"], j["error"], err), ("failed", str(e), ""))
 
 if __name__ == "__main__":
     unittest.main()

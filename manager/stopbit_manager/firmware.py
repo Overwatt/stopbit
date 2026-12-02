@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import stopbitlib as sb
 
+from .jobs import Failed
 from .server import ApiError, route
 from .units import BOARDS
 
@@ -27,6 +28,15 @@ def _board(b):
     if not isinstance(b, str) or b not in BOARDS:
         raise ApiError(400, "board must be n540 or n580")
     return b
+
+
+def _failed(host, e):
+    """End a firmware job with the unit's name first. An unexpected error keeps its cause, so the
+    job's log shows where it came from."""
+    msg = str(getattr(e, "message", None) or e) or type(e).__name__
+    if isinstance(e, (ApiError, Failed)):
+        raise Failed(f"{host}: {msg}") from None
+    raise RuntimeError(f"{host}: {msg}") from e
 
 
 class Firmware:
@@ -149,8 +159,7 @@ class Firmware:
                         job.step(f"waiting for {host} to restart")
                         sb.confirm_started(d, want, slot, st["boots"])
                 except Exception as e:
-                    msg = str(getattr(e, "message", None) or e) or type(e).__name__
-                    raise RuntimeError(f"{host}: {msg}") from None
+                    _failed(host, e)
                 finally:
                     self.units.forget(host)
                 self.units.refresh(host)                  # version and slot right at once, not at the next poll
@@ -181,8 +190,7 @@ class Firmware:
                     job.step(f"waiting for {host} to restart")
                     sb.confirm_started(d, want, slot, before)
             except Exception as e:
-                msg = str(getattr(e, "message", None) or e) or type(e).__name__
-                raise RuntimeError(f"{host}: {msg}") from None
+                _failed(host, e)
             finally:
                 self.units.forget(host)
             self.units.refresh(host)
@@ -192,13 +200,7 @@ class Firmware:
 
 
 def _req(req, *names):
-    if not isinstance(req.json, dict):
-        raise ApiError(400, "the request body must be a JSON object")
-    out = []
-    for n in names:
-        v = req.json.get(n)
-        out.append(v)
-    return out
+    return [req.json.get(n) for n in names]
 
 
 @route("/api/firmware")

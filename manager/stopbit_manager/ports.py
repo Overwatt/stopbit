@@ -11,6 +11,9 @@ from .server import ApiError, route
 
 CACHE_S = 5
 KEY_OK = re.compile(r"(port|dev)\d+\.\w+")
+# Never in a settings value: control characters, and the ones str.splitlines() also ends a line at
+# (settings.parse reads the unit's text with it), so a value cannot add a line.
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def _host(req):
@@ -39,7 +42,7 @@ def _want(req, only):
     for k, v in want.items():
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             v = str(v)
-        if not isinstance(v, str) or "\n" in v or "\r" in v:
+        if not isinstance(v, str) or CONTROL.search(v):
             raise ApiError(400, f"bad value for {k}")
         if not only.match(k) or not KEY_OK.fullmatch(k):
             raise ApiError(400, f"{k} is not a setting this page changes")
@@ -162,7 +165,7 @@ def r_find(ctx, req):
     if _int(j.get("confirm"), "confirm") != port:
         raise ApiError(400, "confirm the port")
     profile = j.get("profile")
-    if not isinstance(profile, str) or not profile or any(c in profile for c in "\r\n="):
+    if not isinstance(profile, str) or not profile or "=" in profile or CONTROL.search(profile):
         raise ApiError(400, "profile missing")
     lo, hi = _int(j.get("from"), "from", False), _int(j.get("to"), "to", False)
     cfg = _cfg(ctx, host, 0)
