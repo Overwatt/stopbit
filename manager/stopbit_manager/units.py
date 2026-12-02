@@ -1,7 +1,7 @@
 """The gateways the manager knows: finding them, polling them, and holding their keys."""
 import ipaddress
 import json
-import os
+import re
 import sys
 import threading
 import time
@@ -18,25 +18,41 @@ NO_PASSWORD = ("this unit has no web password yet: set one on its own page or wi
 NETWORK_ERRORS = (OSError, sb.GatewayError, ValueError)
 
 
+NAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+
+
 def expand(scan, limit=4096):
-    out = []
+    out, budget = [], 0
     for item in scan:
         item = item.strip()
+        if not item:
+            continue
         if "/" in item:
             try:
                 net = ipaddress.ip_network(item, strict=False)
             except ValueError:
                 raise ValueError(f"scan range {item!r} is not an address range") from None
+            budget += net.num_addresses          # an upper bound, checked before any host is built
+            if budget > limit:
+                raise ValueError(f"scan ranges cover more than {limit} addresses")
             out += [str(h) for h in net.hosts()] if net.num_addresses > 1 else [str(net.network_address)]
         else:
+            name, _, port = item.partition(":")
+            if not NAME.fullmatch(name):
+                raise ValueError(f"scan entry {item!r} is not an address or a host name")
+            if port and not (port.isdigit() and 1 <= int(port) <= 65535):
+                raise ValueError(f"scan entry {item!r} has a bad port (1 to 65535)")
+            budget += 1
+            if budget > limit:
+                raise ValueError(f"scan ranges cover more than {limit} addresses")
             out.append(item)
-        if len(out) > limit:
-            raise ValueError(f"scan ranges cover more than {limit} addresses")
     return out
 
 
 def identify(status):
-    return isinstance(status, dict) and all(k in status for k in ("mode", "version", "host", "mac", "running_slot"))
+    return (isinstance(status, dict)
+            and all(isinstance(status.get(k), str) and status[k] for k in ("mode", "version", "host", "mac"))
+            and isinstance(status.get("running_slot"), int) and not isinstance(status["running_slot"], bool))
 
 
 def board_of(host):
@@ -101,17 +117,41 @@ class Units:
                 except NETWORK_ERRORS:
                     pass
             return rec
-        except NETWORK_ERRORS:
+        except Exception:        # one odd device must not abort a scan
             return None
 
-    def _merge(self, rec, added):
+    def _merge(self, rec, added, allow_add=False):
+        """Fold a probe result in. Hosts are tracked by name and MAC; returns the record, or None
+        when the unit is unknown and allow_add is false (it was removed, or poll never adds)."""
         with self.reg:
-            old = self.units.get(rec["host"], {})
+            host, mac = rec["host"], rec["mac"]
+            old = self.units.get(host)
+            if old is not None and old.get("mac") not in (None, mac):
+                old["conflict"] = f"another device (MAC {mac}) answers as {host} at {rec['addr']}"
+                self._save()
+                return dict(old)
+            if old is None:
+                other = next((h for h, u in self.units.items() if u.get("mac") == mac), None)
+                if other is not None:                       # a rename: the record and key follow
+                    old = self.units[other]
+                    keys = None
+                    if other in self.keys:
+                        keys = {k: v for k, v in self.keys.items() if k != other}
+                        keys[host] = self.keys[other]
+                        self.store.write("keys.json", keys, secret=True)
+                        self.keys = keys
+                    del self.units[other]
+                    self._locks.pop(other, None)
+                elif not allow_add:
+                    return None
+                else:
+                    old = {}
             new = {**old, **{k: v for k, v in rec.items() if v is not None or k not in old}}
+            new.pop("conflict", None)
             if rec.get("board") is None and old.get("board"):
                 new["board"] = old["board"]
             new["added"] = old.get("added", added)
-            self.units[rec["host"]] = new
+            self.units[host] = new
             self._save()
             return dict(new)
 
@@ -119,8 +159,7 @@ class Units:
         found = 0
         with ThreadPoolExecutor(max_workers=workers) as ex:
             for rec in ex.map(lambda a: self._probe(a, timeout), addresses):
-                if rec:
-                    self._merge(rec, "scan")
+                if rec and self._merge(rec, "scan", allow_add=True):
                     found += 1
         return found
 
@@ -129,13 +168,15 @@ class Units:
         rec = self._probe(addr, 3.0) if addr else None
         if rec is None:
             raise ApiError(400, f"no Stopbit gateway answers at {addr}")
-        return self._merge(rec, "hand")
+        return self._merge(rec, "hand", allow_add=True)
 
     def remove(self, host):
         with self.reg:
+            if host in self.keys:
+                keys = {k: v for k, v in self.keys.items() if k != host}
+                self.store.write("keys.json", keys, secret=True)
+                self.keys = keys
             self.units.pop(host, None)
-            if self.keys.pop(host, None) is not None:
-                self.store.write("keys.json", self.keys, secret=True)
             self._save()
 
     def poll_once(self):
@@ -143,7 +184,7 @@ class Units:
             todo = [(h, u["addr"]) for h, u in self.units.items()]
         for host, addr in todo:
             rec = self._probe(addr, 3.0)     # Device() resolves the name again on every probe
-            if rec and rec["host"] == host:
+            if rec:
                 self._merge(rec, "scan")
 
     def list(self):
@@ -203,24 +244,38 @@ class Units:
         key = sb.xor_pad(app_key, b"unitkey\n", nonce, enc)
         with self.reg:
             addr = self._addr(host)
+            self._no_conflict(host)
         try:
             sb.Device(addr, key).auth("POST", "/api/check", b"", timeout=10)
         except sb.GatewayError as e:
             if e.status == 401:
                 raise ApiError(400, "that password is not this unit's") from None
             raise ApiError(502, str(e)) from None
+        except ValueError as e:
+            raise ApiError(502, f"{host} sent something unreadable: {e}") from None
         except OSError:
             raise ApiError(504, f"{host} did not answer") from None
         with self.reg:
-            self.keys[host] = key.hex()
-            self.store.write("keys.json", self.keys, secret=True)
+            if host not in self.units:
+                raise ApiError(404, f"unknown unit {host}")
+            keys = {**self.keys, host: key.hex()}
+            self.store.write("keys.json", keys, secret=True)
+            self.keys = keys
             if host in self.units:
                 self.units[host].pop("key_bad", None)
                 self._save()
 
+    def _no_conflict(self, host):
+        if self.units[host].get("conflict"):
+            raise ApiError(409, f"{host}: a different device answers at its address; "
+                                "check it, then remove and add it again")
+
     def device(self, host):
         with self.reg:
             addr = self._addr(host)
+            self._no_conflict(host)
+            if self.units[host].get("key_bad"):
+                raise ApiError(409, f"{host} refused the key: add its password again")
             k = self.keys.get(host)
         if not k:
             raise ApiError(409, f"no key for {host}: add its password")

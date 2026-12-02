@@ -17,6 +17,21 @@ class Pure(unittest.TestCase):
         self.assertTrue(U.identify({"mode": "app", "version": "v", "host": "h", "mac": "m", "running_slot": 0}))
         self.assertFalse(U.identify({"mode": "app"}))
         self.assertEqual((U.board_of("n580-abc123"), U.board_of("pump")), ("n580", None))
+    def test_expand_limits_and_names(self):
+        import time
+        t = time.time()
+        with self.assertRaises(ValueError):
+            U.expand(["10.0.0.0/8"])
+        self.assertLess(time.time() - t, 0.5)
+        self.assertEqual(U.expand(["", " ", "gw-a.local:80"]), ["gw-a.local:80"])
+        for bad in ("bad name", "gw:0", "gw:70000", "gw:x", "a/b"):
+            with self.assertRaises(ValueError, msg=bad):
+                U.expand([bad])
+    def test_identify_types(self):
+        ok = {"mode": "app", "version": "v", "host": "h", "mac": "m", "running_slot": 0}
+        self.assertTrue(U.identify(ok))
+        for k, v in (("host", 5), ("mac", None), ("version", 1), ("mode", []), ("running_slot", "0"), ("running_slot", True)):
+            self.assertFalse(U.identify({**ok, k: v}), k)
     def test_damaged_files_refused(self):
         for name in ("keys.json", "units.json"):
             d = tempfile.mkdtemp(); open(d + "/" + name, "w").write("{not json")
@@ -24,7 +39,7 @@ class Pure(unittest.TestCase):
                 U.Units(Store(d))
             self.assertEqual(open(d + "/" + name).read(), "{not json")
 
-class WithUnits(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.a = FakeUnit(ports=4, board="n540").__enter__()
         self.b = FakeUnit(ports=8, board="n580", update_key=False).__enter__()
@@ -40,6 +55,7 @@ class WithUnits(unittest.TestCase):
         n = self.c.nonce()
         return self.c.call("/api/units/key", {"host": u.host, "enc": sb.xor_pad(self.c.key, b"unitkey\n", n, k).hex()}, nonce=n)
 
+class WithUnits(Base):
     def test_scan_list_keys(self):
         self.assertEqual(self.c.call("/api/units/scan")[1], {"found": 2})
         us = {u["host"]: u for u in self.c.call("/api/units")[1]["units"]}
@@ -86,6 +102,74 @@ class WithUnits(unittest.TestCase):
         self.c.call("/api/units/remove", {"host": self.a.host})
         self.assertEqual(self.ctx.units.list(), [])
         self.assertEqual(open(self.tmp + "/keys.json").read().count(self.a.host), 0)
+
+
+class Tracking(Base):
+    def keyed(self):
+        self.ctx.units.scan([self.a.addr]); self.add_key(self.a, "pw-unit")
+    def rows(self):
+        return {u["host"]: u for u in self.ctx.units.list()}
+
+    def test_rename_migrates_record_and_key(self):
+        self.keyed()
+        old = self.a.host
+        self.a.host = "renamed-unit"
+        self.ctx.units.poll_once()
+        r = self.rows()
+        self.assertEqual(list(r), ["renamed-unit"])
+        self.assertEqual((r["renamed-unit"]["key_state"], r["renamed-unit"]["added"]), ("ok", "scan"))
+        self.assertNotIn(old, open(self.tmp + "/keys.json").read())
+        self.assertIn("renamed-unit", open(self.tmp + "/keys.json").read())
+        self.assertEqual(self.ctx.units.call("renamed-unit", "POST", "/api/check"), b"{}")
+
+    def test_mac_conflict_blocks_and_clears(self):
+        self.keyed()
+        with FakeUnit(host=self.a.host) as other:
+            self.ctx.units.scan([other.addr])
+            r = self.rows()[self.a.host]
+            self.assertEqual(r["addr"], self.a.addr)
+            self.assertIn("another device", r["conflict"]); self.assertEqual(r["key_state"], "ok")
+            with self.assertRaises(Exception) as cm:
+                self.ctx.units.call(self.a.host, "POST", "/api/check")
+            self.assertEqual(cm.exception.status, 409)
+            self.assertIn("different device", str(cm.exception))
+        self.ctx.units.poll_once()
+        self.assertNotIn("conflict", self.rows()[self.a.host])
+        self.assertEqual(self.ctx.units.call(self.a.host, "POST", "/api/check"), b"{}")
+
+    def test_refused_key_sends_nothing_until_new_key(self):
+        self.keyed()
+        self.a.key = b"\1" * 32
+        with self.assertRaises(Exception):
+            self.ctx.units.call(self.a.host, "POST", "/api/check")
+        seen = []
+        orig = self.a.get
+        self.a.get = lambda path: (seen.append(path), orig(path))[1]
+        for _ in range(2):
+            with self.assertRaises(Exception) as cm:
+                self.ctx.units.call(self.a.host, "POST", "/api/check")
+            self.assertEqual(cm.exception.status, 409)
+            self.assertIn("refused the key", str(cm.exception))
+        self.assertEqual(seen, [])
+        self.a.key = sb.derive("pw-unit", self.a.salt)
+        self.assertEqual(self.add_key(self.a, "pw-unit")[0], 200)
+        self.assertEqual(self.ctx.units.call(self.a.host, "POST", "/api/check"), b"{}")
+
+    def test_removed_unit_stays_removed(self):
+        self.keyed()
+        u = self.ctx.units
+        real = u._probe
+        def probe(addr, timeout):
+            rec = real(addr, timeout); u.remove(self.a.host); return rec
+        u._probe = probe
+        u.poll_once()
+        self.assertEqual(u.list(), [])
+        u._probe = real
+        rec = real(self.a.addr, 1.0)
+        self.assertIsNone(u._merge(rec, "scan"))
+        self.assertEqual(u.list(), [])
+        u.scan([self.a.addr])
+        self.assertEqual(len(u.list()), 1)
 
 if __name__ == "__main__":
     unittest.main()
