@@ -24,7 +24,7 @@ for t in ${*:-cfg http hclient modbus profile command}; do
   profile) build profile -Isrc/app tests/fuzz/profile.c src/app/profile.c src/app/pfdecode.c ;;
   command) python3 tools/embed_profiles.py "$OUT/profiles_gen.h" profiles/*.txt > /dev/null && build command -I"$OUT" -Isrc/app tests/fuzz/command.c src/app/pfwrite.c src/app/profiles.c src/app/profile.c -lm ;;
   http) build http -DAPP_IMAGE -DFLASH_REAL -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= -DCONN_MEM= \
-          -Itests/fuzz -Itests/sim -Itests/stub -Isrc/app -Isrc/common -Isrc/http -Isrc/net \
+          -Itests/fuzz -Itests/sim -Itests/stub -Isrc/board/n540 -Isrc/app -Isrc/common -Isrc/http -Isrc/net \
           tests/fuzz/http.c src/http/http.c src/app/fwlib.c src/app/cfg.c src/app/acl.c src/app/events.c src/app/metrics.c \
           src/common/slots.c src/common/image.c src/common/sha256.c tests/sim/id.c ;;
   hclient) build hclient -Itests/fuzz -Itests/sim -Itests/stub -Isrc/app -Isrc/common \

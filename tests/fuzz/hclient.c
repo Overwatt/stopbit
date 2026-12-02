@@ -49,6 +49,7 @@ err_t dns_gethostbyname(const char *n, ip_addr_t *ip, void (*f)(const char *, co
 static const uint8_t *s_in;
 static size_t s_n, s_at;
 static bool s_closes;
+bool tls_crypto(void) { return true; }   /* the real one starts the TLS heap and PSA: nothing to start here */
 void mbedtls_ssl_init(mbedtls_ssl_context *s) { (void)s; }
 void mbedtls_ssl_config_init(mbedtls_ssl_config *c) { (void)c; }
 void mbedtls_x509_crt_init(mbedtls_x509_crt *c) { (void)c; }
