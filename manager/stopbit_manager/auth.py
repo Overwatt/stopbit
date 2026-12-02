@@ -10,6 +10,7 @@ from .store import StoreError
 
 NONCE_LIFE = 120.0
 MAX_NONCES = 64
+MISSING = object()   # Store.read default: tells an absent file from one holding `null`
 RECOVERY = "delete app.json in the data volume to set a new app password"
 
 
@@ -37,10 +38,10 @@ class Auth:
 
     def _load(self):
         try:
-            app = self.store.read("app.json", None)
+            app = self.store.read("app.json", MISSING)
         except StoreError as e:
             raise AuthError(f"{e}; {RECOVERY}") from None
-        if app is None:
+        if app is MISSING:
             return
         s = app.get("salt") if isinstance(app, dict) else None
         k = app.get("key") if isinstance(app, dict) else None
@@ -111,7 +112,9 @@ class Auth:
         return n
 
     def verify(self, method, path, body, x_auth, x_sha, nonce, who=""):
-        """(nonce, key generation) if signed with the current key, else None.
+        """(nonce, key generation, key) if signed with the current key, else None. The key is the
+        one the signature was checked against, taken under the lock: handlers must use it (via
+        Request.key), never a later read of Auth.key, which a concurrent change may have replaced.
         A wrong signature costs a 1 s delay and is counted; a request without a nonce, MAC
         or body hash (no guess was made) or with no password set is refused at once."""
         if not (nonce and x_auth and x_sha):
@@ -130,8 +133,11 @@ class Auth:
                 ok = a and b
             if not ok:
                 self.failures += 1
+                self.sleep(1)                 # the delay first: a logging error must not skip it
                 if self.on_fail:
-                    self.on_fail(method, path, who)
-                self.sleep(1)
+                    try:
+                        self.on_fail(method, path, who)
+                    except Exception:
+                        pass
                 return None
-            return nonce, self.generation
+            return nonce, self.generation, self.key

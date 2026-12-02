@@ -65,8 +65,11 @@ def build_context(cfg):
 
 
 class Request:
-    def __init__(self, body, nonce):
-        self.body, self.nonce, self._json = body, nonce, None
+    """What a handler gets. `key` is the app key this request was verified with (not a later
+    read of ctx.auth.key): use it to unwrap data the browser XORed under the app key."""
+
+    def __init__(self, body, nonce, key=None):
+        self.body, self.nonce, self.key, self._json = body, nonce, key, None
 
     @property
     def json(self):
@@ -92,6 +95,7 @@ def _kv(body):
 class Handler(BaseHTTPRequestHandler):
     server_version = "StopbitManager"
     timeout = 30
+    body_deadline = 30.0                  # seconds for the whole body, not per read
 
     def log_message(self, fmt, *args):
         pass
@@ -119,8 +123,10 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, status, message):
         self._json_out(status, {"error": message})
 
-    def _guarded(self, fn):
-        if not self.server.slots.acquire(blocking=False):
+    def _guarded(self, fn, limited=True):
+        # Only POSTs take a slot (they read bodies and queue on the sign-in lock); the page,
+        # scripts, /nonce and /api/app stay answerable when every slot is stalled.
+        if limited and not self.server.slots.acquire(blocking=False):
             self.close_connection = True
             return self._err(503, "busy")
         try:
@@ -134,10 +140,11 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
         finally:
-            self.server.slots.release()
+            if limited:
+                self.server.slots.release()
 
     def do_GET(self):
-        self._guarded(self._get)
+        self._guarded(self._get, limited=False)
 
     def do_POST(self):
         self._guarded(self._post_all)
@@ -165,6 +172,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(405, "use a signed POST")
         self._err(404, "not found")
 
+    def _read(self, n, keep=True):
+        """n bytes of body within one overall deadline (a trickling sender gets 408 and is dropped)."""
+        end = time.monotonic() + self.body_deadline
+        out, left = [], n
+        try:
+            while left > 0:
+                rest = end - time.monotonic()
+                if rest <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(rest)
+                got = self.rfile.read1(min(65536, left)) if hasattr(self.rfile, "read1") else self.rfile.read(min(65536, left))
+                if not got:
+                    break
+                left -= len(got)
+                if keep:
+                    out.append(got)
+        except (TimeoutError, OSError):
+            self.close_connection = True
+            raise ApiError(408, "request body too slow") from None
+        return b"".join(out)
+
     def _post_all(self):
         self._cross_site()
         if self.headers.get("Transfer-Encoding"):
@@ -179,14 +207,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if n > (MAX_UPLOAD if path == UPLOAD_PATH else MAX_BODY):
             self.close_connection = True
-            left = min(n, 4 * MAX_UPLOAD)        # drain a little so the sender sees the answer
-            while left > 0:
-                got = self.rfile.read(min(65536, left))
-                if not got:
-                    break
-                left -= len(got)
+            self._read(min(n, 4 * MAX_UPLOAD), keep=False)
             return self._err(413, "body too large")
-        body = self.rfile.read(n) if n else b""
+        body = self._read(n) if n else b""
         if not path.startswith("/api/"):
             return self._err(404, "not found")
         self._post(path, body)
@@ -217,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
             ok = self._signed(path, body)
             if ok is None:
                 raise ApiError(401, "sign in")
-            nonce, gen = ok
+            nonce, gen = ok[0], ok[1]
             kv = _kv(body)
             try:
                 auth.change(kv.get("salt"), kv.get("key"), nonce, gen)
@@ -233,8 +256,14 @@ class Handler(BaseHTTPRequestHandler):
         fn = ROUTES.get(path)
         if fn is None:
             raise ApiError(404, "not found")
-        status, obj = fn(self.ctx, Request(body, nonce))
+        status, obj = fn(self.ctx, Request(body, nonce, ok[2]))
         self._json_out(status, obj)
+
+
+def log_failure(method, path, who):
+    """One stderr line per counted failed sign-in; ascii() escapes control and non-ASCII characters."""
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "sign-in failed from", ascii(who)[1:-1], method, ascii(path)[1:-1],
+          file=sys.stderr, flush=True)
 
 
 def make_server(cfg, ctx):
@@ -242,6 +271,5 @@ def make_server(cfg, ctx):
     srv.daemon_threads = True
     srv.ctx = ctx
     srv.slots = threading.BoundedSemaphore(MAX_BUSY)
-    ctx.auth.on_fail = lambda method, path, who: print(
-        time.strftime("%Y-%m-%d %H:%M:%S"), "sign-in failed from", who, method, path, file=sys.stderr, flush=True)
+    ctx.auth.on_fail = log_failure
     return srv

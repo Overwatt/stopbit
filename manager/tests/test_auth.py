@@ -192,14 +192,64 @@ class T(unittest.TestCase):
         self.assertEqual(st, 500)
         self.assertEqual(json.loads(b), {"error": "internal error"})
 
-    def test_busy_is_503(self):
+    def test_busy_is_503_for_posts_only(self):
         for _ in range(32):
             self.assertTrue(self.srv.slots.acquire(blocking=False))
         try:
-            self.assertEqual(AppClient(self.url)._req("GET", "/nonce")[0], 503)
+            self.assertEqual(AppClient(self.url)._req("POST", "/api/units", b"{}", {})[0], 503)
+            for p in ("/", "/nonce", "/api/app"):
+                self.assertEqual(AppClient(self.url)._req("GET", p)[0], 200, p)
         finally:
             for _ in range(32):
                 self.srv.slots.release()
+
+    def test_slow_body_is_408(self):
+        import socket, time
+        server.Handler.body_deadline = 0.5
+        self.addCleanup(setattr, server.Handler, "body_deadline", 30.0)
+        s = socket.create_connection(("127.0.0.1", self.srv.server_address[1]))
+        s.sendall(b"POST /api/units HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc")
+        t = time.monotonic()
+        data = s.recv(4096)
+        self.assertIn(b" 408 ", data.split(b"\r\n")[0])
+        self.assertLess(time.monotonic() - t, 5)
+        s.close()
+        self.assertEqual(self.srv.slots._value, 32)   # the slot came back
+
+    def test_null_app_json_is_damage(self):
+        from stopbit_manager.auth import Auth, AuthError
+        from stopbit_manager.store import Store
+        d = tempfile.mkdtemp()
+        for bad in ("null", "[]", "5"):
+            open(os.path.join(d, "app.json"), "w").write(bad)
+            with self.assertRaises(AuthError):
+                Auth(Store(d))
+
+    def test_on_fail_error_does_not_skip_delay(self):
+        c = AppClient(self.url); c.set_password("app-password-1")
+        def boom(*a): raise RuntimeError("log broke")
+        self.ctx.auth.on_fail = boom
+        bad = AppClient(self.url); bad.sign_in("nope")
+        self.assertEqual(bad.call("/api/units")[0], 401)
+        self.assertEqual(self.ctx.auth.slept, [1])
+
+    def test_log_line_escapes_control_characters(self):
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            server.log_failure("POST", "/api/x\n\x1b[31mFAKE\u00e9", "1.2.3.4")
+        out = buf.getvalue()
+        self.assertEqual(out.count("\n"), 1)
+        self.assertNotIn("\x1b", out)
+        self.assertIn("\\n", out)
+
+    def test_request_carries_the_verified_key(self):
+        seen = []
+        server.ROUTES["/api/_probe"] = lambda ctx, req: (seen.append(req.key) or (200, {}))
+        self.addCleanup(server.ROUTES.pop, "/api/_probe")
+        c = AppClient(self.url); c.set_password("app-password-1"); c.sign_in("app-password-1")
+        self.assertEqual(c.call("/api/_probe")[0], 200)
+        self.assertEqual(seen, [c.key])
 
     def test_failure_is_logged_once_per_failure(self):
         import io, contextlib
