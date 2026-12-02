@@ -156,6 +156,26 @@ class Units:
             self._save()
             return dict(new)
 
+    def stored_addr(self, host):
+        with self.reg:
+            return self._addr(host)
+
+    def mark_key_bad(self, host):
+        with self.reg:
+            if host in self.units:
+                self.units[host]["key_bad"] = True
+                self._save()
+
+    def moved(self, host, addr):
+        """The unit answers at a new address: record it. Only a known unit with the same name and
+        MAC is updated; nothing is ever added."""
+        rec = self._probe(addr, 3.0)
+        with self.reg:
+            old = self.units.get(host)
+            if not rec or old is None or rec["host"] != host or old.get("mac") != rec["mac"]:
+                return False
+        return self._merge(rec, "scan") is not None
+
     def scan(self, addresses, workers=32, timeout=1.0):
         found = 0
         with ThreadPoolExecutor(max_workers=workers) as ex:

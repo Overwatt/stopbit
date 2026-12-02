@@ -15,6 +15,15 @@ class Pure(unittest.TestCase):
         lines, unknown = restore_lines(cur, "# note\nport1.baud=19200\nport1.ip=\nport1.newthing=1\n")
         self.assertEqual((lines, unknown), (["port1.baud=19200"], ["port1.newthing"]))
 
+class Candidates(unittest.TestCase):
+    def test_order_and_port(self):
+        from stopbit_manager.backups import trial_candidates as tc
+        static = ["port1.baud=1", "net.mode=static", "net.ip=10.20.0.9"]
+        self.assertEqual(tc(static, "10.20.0.5", "gw-a"), ["10.20.0.9", "10.20.0.5", "gw-a"])
+        self.assertEqual(tc(static, "10.20.0.5:8080", "gw-a"), ["10.20.0.9:8080", "10.20.0.5:8080", "gw-a:8080"])
+        self.assertEqual(tc(["net.mode=dhcp", "net.ip="], "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"])
+        self.assertEqual(tc(["net.mode=static", "net.ip=10.20.0.5"], "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"])
+
 class Api(Base):
     def setUp(self):
         super().setUp(); self.c.call("/api/units/scan")
@@ -57,6 +66,48 @@ class Api(Base):
             B.sb.wait_back, B.TRIAL_WAIT_S = orig, 100
         self.assertEqual(j["state"], "failed")
         self.assertIn("will go back by themselves in 2 minutes", j["error"])
+    def test_unit_found_at_the_address_the_lines_set_and_key_refusal(self):
+        from stopbit_manager import backups as B
+        h = self.a.host
+        port = self.a.addr.partition(":")[2]
+        self.a.settings["net.mode"] = "static"; self.a.settings["net.ip"] = "127.0.0.1"
+        self.c.call("/api/backups/now", {"host": h})
+        name = self.c.call("/api/backups", {"host": h})[1]["backups"][0]["name"]
+        self.a.settings["net.mode"] = "dhcp"; self.a.settings["net.ip"] = ""
+        orig = B.sb.load_lines
+        def lost(d, lines):                      # the unit moves: the job's own Device is now wrong
+            r = orig(d, lines); d.port = 1; d.name = "127.0.0.2"; return r
+        B.sb.load_lines = lost
+        try:
+            j = wait_job(self.c, self.c.call("/api/backups/restore", {"host": h, "name": name})[1]["job"], 200)
+        finally:
+            B.sb.load_lines = orig
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(self.a.posts[-1][0], "/api/keep")
+        self.assertEqual(self.ctx.units.stored_addr(h), "127.0.0.1:" + port)
+    def test_keep_refused_stops_with_the_key_message(self):
+        h = self.a.host
+        self.c.call("/api/backups/now", {"host": h})
+        self.a.settings["net.mode"] = "static"
+        name = self.c.call("/api/backups", {"host": h})[1]["backups"][0]["name"]
+        # the unit rejects the signature of /api/keep: change its key between wait and keep
+        from stopbit_manager import backups as B
+        wb = B.sb.wait_back
+        def swap(d, secs=40, boots=None):
+            r = wb(d, secs, boots); self.a.key = b"\2" * 32; return r
+        B.sb.wait_back = swap
+        try:
+            j = wait_job(self.c, self.c.call("/api/backups/restore", {"host": h, "name": name})[1]["job"], 200)
+        finally:
+            B.sb.wait_back = wb
+        self.assertEqual(j["state"], "failed"); self.assertIn("refused the key while keeping", j["error"])
+        self.assertEqual({u["host"]: u for u in self.ctx.units.list()}[h]["key_state"], "needs password")
+    def test_moved_updates_only_known_matching_units(self):
+        u = self.ctx.units
+        self.assertFalse(u.moved("nobody", self.a.addr))
+        self.assertFalse(u.moved(self.b.host, self.a.addr))            # a different unit answers there
+        self.assertNotIn("nobody", {x["host"] for x in u.list()})
+        self.assertTrue(u.moved(self.a.host, self.a.addr))
     def test_copy_port_between_units(self):
         self.b.settings["port6.baud"] = "115200"; self.b.settings["port6.ip"] = "10.20.0.16"
         body = {"from_host": self.b.host, "from_port": 6, "to_host": self.a.host, "to_port": 3, "devices": False}

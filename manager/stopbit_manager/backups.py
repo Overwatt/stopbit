@@ -158,23 +158,61 @@ def r_diff(ctx, req):
     return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
 
 
-def _wait_and_keep(ctx, host, d, job):
-    """The unit's network lines are on a 2-minute trial: wait for it (by its name if its address
-    changed) and keep them; if it cannot be reached they go back by themselves."""
+def trial_candidates(lines, stored_addr, host):
+    """Where to look for a unit whose network lines are on trial, best guess first: the static
+    address the lines set (on the stored port), the stored address, the host name."""
+    port = stored_addr.partition(":")[2]
+    mode = ip = None
+    for l in lines:
+        k, _, v = l.partition("=")
+        if k == "net.mode":
+            mode = v
+        elif k == "net.ip":
+            ip = v.strip()
+    out = []
+    if mode == "static" and ip:
+        out.append(f"{ip}:{port}" if port else ip)
+    out += [stored_addr, host + (f":{port}" if port else "")]
+    return list(dict.fromkeys(out))
+
+
+def _wait_and_keep(ctx, host, d, job, lines):
+    """The unit's network lines are on a 2-minute trial: find the unit (where the lines put it, where
+    it was, by its name), keep them, and record where it answered. If it cannot be reached they go
+    back by themselves."""
     job.step("network settings changed: waiting for the unit, then keeping them")
-    names = [d.name, host] if host != d.name else [d.name]
+    cands = trial_candidates(lines, ctx.units.stored_addr(host), host)
     end, k = time.monotonic() + TRIAL_WAIT_S, 0
     while True:
-        d.name = names[k % len(names)]
+        addr = cands[k % len(cands)]
+        d.name, _, port = addr.partition(":")
+        d.port = int(port or 80)
         try:
             sb.wait_back(d, min(8, max(1, end - time.monotonic())))
-            d.auth("POST", "/api/keep", b"", timeout=10)
-            job.step("kept the network settings")
-            return
         except (sb.GatewayError, OSError, ValueError):
             k += 1
             if time.monotonic() >= end:
                 raise RuntimeError(GONE) from None
+            continue
+        try:
+            d.auth("POST", "/api/keep", b"", timeout=10)
+        except sb.GatewayError as e:
+            if e.status == 401:
+                ctx.units.mark_key_bad(host)
+                raise RuntimeError(f"{host} refused the key while keeping the network settings: "
+                                   "they go back by themselves in 2 minutes") from None
+            k += 1
+            if time.monotonic() >= end:
+                raise RuntimeError(GONE) from None
+            continue
+        except (OSError, ValueError):
+            k += 1
+            if time.monotonic() >= end:
+                raise RuntimeError(GONE) from None
+            continue
+        job.step("kept the network settings")
+        ctx.units.moved(host, addr)
+        return
 
 
 @route("/api/backups/restore")
@@ -194,7 +232,7 @@ def r_restore(ctx, req):
                 finally:
                     ctx.units.forget(host)
             if pending:
-                _wait_and_keep(ctx, host, d, job)
+                _wait_and_keep(ctx, host, d, job, lines)
         job.done({"applied": len(lines), "unknown": unknown})
     return 200, {"job": ctx.jobs.start(f"Restore {host} from {name}", run)}
 
