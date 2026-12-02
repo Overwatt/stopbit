@@ -1,0 +1,15 @@
+services:
+  stopbit-manager:
+    image: ghcr.io/OWNER/stopbit-manager:latest   # OWNER: the GitHub account the repository is under, in lower case
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      STOPBIT_SCAN: "10.20.0.0/24"     # the ranges your gateways are on, comma-separated
+      STOPBIT_BACKUP_AT: "03:30"       # daily settings backup; empty turns it off
+      STOPBIT_KEEP: "30"               # backups kept per gateway
+      TZ: "UTC"                        # your time zone, e.g. Europe/London
+    volumes:
+      - stopbit-manager-data:/data
+volumes:
+  stopbit-manager-data:

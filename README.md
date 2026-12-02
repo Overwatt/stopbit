@@ -214,6 +214,12 @@ SP706RE watchdog; see [HARDWARE.md](docs/HARDWARE.md).
 The app runs from RAM: internal flash is one 128 KB erase block, so it holds only the
 loader. Pins, and how sure we are of each, are in [HARDWARE.md](docs/HARDWARE.md).
 
+## Managing several gateways
+
+[manager/](manager/README.md) is a small web app, run as a container (Portainer stack
+included), that finds your gateways, backs their settings up every night, copies settings
+between them and updates their firmware. It changes nothing without showing you first.
+
 ## Layout
 
 ```
@@ -226,6 +232,7 @@ src/board/    the pin map
 web/          the page, one file, built into the firmware
 profiles/     device profiles, built into the firmware
 tools/        n540.py (updates, console), SWD scripts
+manager/      the multi-gateway web app (Docker image, stack, docs)
 tests/        host, simulator, fuzz and on-device tests
 docs/         GATEWAY, HARDWARE, NETWORK-UPDATE, DUMPS, HTTPS, ROADMAP
 ```

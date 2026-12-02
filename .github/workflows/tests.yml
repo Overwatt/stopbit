@@ -23,6 +23,19 @@ jobs:
           persist-credentials: false
       - name: Host tests
         run: CC=clang tests/host.sh
+  manager-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build the Stopbit Manager image
+        run: docker build -f manager/Dockerfile -t stopbit-manager:test .
+      - name: The image's layout imports
+        run: docker run --rm stopbit-manager:test python -c "import stopbit_manager, stopbitlib"
   firmware-and-simulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 40

@@ -1,0 +1,5 @@
+*
+!tools/stopbitlib.py
+!manager/stopbit_manager
+!manager/web
+**/__pycache__
