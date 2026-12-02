@@ -61,6 +61,14 @@ function options(list, value) {
 const button = (text, onclick, cls) => h("button", {type: "button", class: cls, onclick}, text);
 /* replaceChildren, but arrays flattened and null/false left out, as h() does. */
 function fill(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter(c => c != null && c !== false)); return el; }
+/* Put els in box unless it already holds exactly them, in this order: re-inserting an element
+   takes the focus from a form inside it (the Devices tab redraws every 10 s). */
+function keepChildren(box, els) {
+  const now = box.children;
+  if (now.length !== els.length || els.some((e, i) => now[i] !== e)) box.replaceChildren(...els);
+}
+/* Forget the kept sections of units no longer listed. */
+function dropGone(secs) { for (const host of Object.keys(secs)) if (!units.some(u => u.host === host)) delete secs[host]; }
 
 /* ---- signing ---- */
 const KEY_NAME = "stopbit-manager-key", MSG_NAME = "stopbit-manager-msg";
@@ -186,7 +194,7 @@ $("signout").addEventListener("click", () => signOut("Signed out."));
 const TABS = {units: loadUnits, ports: loadPorts, devices: loadDevices, backups: loadBackups, firmware: loadFirmware, app: () => {}};
 let tab = null;
 function showTab(name) {
-  if (!TABS[name]) name = "units";
+  if (!Object.hasOwn(TABS, name)) name = "units";
   tab = name;
   for (const b of $("tabs").querySelectorAll("button"))
     if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -220,17 +228,28 @@ function unitPorts(host) {
 const portName = p => p.n + (p.name ? " " + p.name : "");
 
 /* ---- jobs and reviews ---- */
-/* Follow a job: its steps as they happen, then "Done" or its error in the unit's own words. */
+/* Follow a job: its steps as they happen, then "Done" or its error in the unit's own words. A busy
+   or silent app (5xx, 408, no answer) is asked again each second for up to two minutes; any other
+   refusal (401, 404 when the job is gone) ends the following. */
+const JOB_PATIENCE_MS = 120000;
 async function follow(jid, box) {
   const title = h("b", {}, "Working…"), steps = h("ol", {class: "steps"}), end = h("p", {class: "msg", role: "status"});
   box.append(h("p", {}, title), steps, end);
-  for (let misses = 0; ;) {
+  for (let since = 0; ;) {
     let j;
-    try { j = await api("/api/jobs/get", {id: jid}); misses = 0; }
+    try { j = await api("/api/jobs/get", {id: jid}); since = 0; }
     catch (e) {
-      if (e.status || ++misses > 5) { say(end, e.message, "bad"); return {state: "failed", error: e.message}; }
-      await sleep(1000); continue;              /* the app did not answer: try again */
+      const again = !e.status || e.status === 408 || e.status >= 500;
+      if (again && !since) since = Date.now();
+      if (!again || Date.now() - since > JOB_PATIENCE_MS) {
+        const why = again ? "The app has not answered for two minutes, so the job may still be running. Look at the unit again later." : e.message;
+        say(end, why, "bad");
+        return {state: "failed", error: why};
+      }
+      say(end, "The app did not answer (" + e.message + "); asking again…");
+      await sleep(1000); continue;
     }
+    say(end, "");
     title.textContent = j.title;
     steps.replaceChildren(...j.steps.map(s => h("li", {}, s)));
     if (j.state === "done") { say(end, "Done.", "ok"); return j; }
@@ -430,7 +449,7 @@ function prune(host) {
 }
 function drawPorts() {
   const tb = $("p-body"), a = document.activeElement;
-  if (a && tb.contains(a) && a.matches("input,select")) return updateLive();     /* never redraw under an edit */
+  if (a && tb.contains(a) && a.matches("input,select")) { updateLive(); countPending(); return; }    /* never redraw under an edit */
   const rows = [];
   for (const u of P.units || []) {
     const can = u.key_state === "ok" && !!u.ports;
@@ -578,8 +597,9 @@ function devSection(u) {
   return s;
 }
 function drawDevices() {
+  dropGone(D.secs);
   if (!units.length) return $("d-list").replaceChildren(h("p", {}, "No units yet: add them on the Units page."));
-  $("d-list").replaceChildren(...units.map(u => { const s = devSection(u); drawUnitDevices(u, s); return s.el; }));
+  keepChildren($("d-list"), units.map(u => { const s = devSection(u); drawUnitDevices(u, s); return s.el; }));
 }
 function drawUnitDevices(u, s) {
   const r = D.data[u.host] || {}, can = u.key_state === "ok" && !r.error;
@@ -765,8 +785,9 @@ async function loadBackups() {
     await getUnits();
     try { await portsInfo(60000); } catch (e) { /* port names only */ }
     const lists = await Promise.all(units.map(u => api("/api/backups", {host: u.host}).then(r => r.backups, e => ({error: e.message}))));
+    dropGone(B.secs);
     if (!units.length) $("b-list").replaceChildren(h("p", {}, "No units yet: add them on the Units page."));
-    else $("b-list").replaceChildren(...units.map((u, i) => { const s = backupSection(u); drawBackupHead(u, s); drawBackupList(u, s, lists[i]); return s.el; }));
+    else keepChildren($("b-list"), units.map((u, i) => { const s = backupSection(u); drawBackupHead(u, s); drawBackupList(u, s, lists[i]); return s.el; }));
     fillCopy();
   } catch (e) { say($("b-msg"), e.message, "bad"); }
 }
