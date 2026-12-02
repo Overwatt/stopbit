@@ -109,7 +109,7 @@ def load_lines(d, lines):
     for k, b in enumerate(batches):
         try:
             r = json.loads(d.auth("POST", "/api/config", "\n".join(b).encode()))
-        except (GatewayError, OSError, ValueError) as e:
+        except (GatewayError, OSError, http.client.HTTPException, ValueError) as e:
             raise GatewayError(f"batch {k + 1} of {len(batches)} failed; batches 1 to {k} were applied: {e}" if k else
                                f"batch 1 of {len(batches)} failed; nothing was applied: {e}",
                                getattr(e, "status", None))

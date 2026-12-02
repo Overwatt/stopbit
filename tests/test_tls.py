@@ -249,7 +249,7 @@ def back(n):
         try:
             x = json.loads(d.get("/status"))
             if x["boots"] > n: return x
-        except (OSError, SystemExit, ValueError): pass
+        except (OSError, SystemExit, ValueError, n540.sb.GatewayError): pass
         time.sleep(.2)
 for v, chunk in (("tls-a", None), ("tls-b", 100), ("tls-c", 16384)):
     n = json.loads(d.get("/status"))["boots"]; s = conn(timeout=60); t0 = time.time(); st, h, b = post(s, "/install", named(v), chunk=chunk); s.close()

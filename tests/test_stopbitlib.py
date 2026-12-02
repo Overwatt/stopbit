@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """stopbitlib: known answers, batching, image identity. Prints 'ok' on success."""
-import os, sys, unittest
+import http.client, os, sys, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import stopbitlib as sb
 
@@ -44,6 +44,48 @@ class T(unittest.TestCase):
     def test_error_text(self):
         e = sb.GatewayError("POST /x: 401 bad auth", 401)
         self.assertEqual((str(e), e.status), ("POST /x: 401 bad auth", 401))
+
+class Stub(sb.Device):
+    def __init__(self, replies, key=b"k" * 32):
+        self.name, self.port, self.host, self.key = "stub", 80, "stub", key
+        self.replies, self.sent = list(replies), []
+    def resolve(self): pass
+    def raw(self, method, path, body=b"", headers=None, timeout=60):
+        self.sent.append((method, path))
+        r = self.replies.pop(0) if self.replies else (200, b"")
+        if isinstance(r, Exception): raise r
+        return r
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        self._sleep, sb.time.sleep = sb.time.sleep, lambda s: None
+    def tearDown(self):
+        sb.time.sleep = self._sleep
+    def test_get_non200(self):
+        with self.assertRaises(sb.GatewayError) as c: Stub([(503, b"busy\n")]).get("/x")
+        self.assertEqual((str(c.exception), c.exception.status), ("GET /x: 503 busy", 503))
+    def test_auth_no_key(self):
+        d = Stub([], key=None)
+        with self.assertRaises(sb.GatewayError) as c: d.auth("POST", "/x")
+        self.assertEqual(str(c.exception), "no key for stub")
+        self.assertEqual(d.sent, [])
+    def test_load_lines_failures(self):
+        lines = ["port1.name=" + "x" * 30] * 300 + ["net.mode=dhcp"]
+        n = len(sb.config_batches(lines))
+        self.assertTrue(n > 1)
+        ok = (200, b'{"net_pending": false}')
+        d = Stub([(200, b"0123"), (400, b"bad")])
+        with self.assertRaises(sb.GatewayError) as c: sb.load_lines(d, lines)
+        self.assertEqual(str(c.exception), f"batch 1 of {n} failed; nothing was applied: POST /api/config: 400 bad")
+        d = Stub([(200, b"n1"), ok, (200, b"n2"), http.client.BadStatusLine("x")])
+        with self.assertRaises(sb.GatewayError) as c: sb.load_lines(d, lines)
+        self.assertTrue(str(c.exception).startswith(f"batch 2 of {n} failed; batches 1 to 1 were applied: "))
+    def test_confirm_rolled_back(self):
+        st = b'{"mode":"app","version":"old","running_slot":0,"boots":5}'
+        d = Stub([(200, st)])
+        with self.assertRaises(sb.GatewayError) as c: sb.confirm_started(d, "new", 1, 4)
+        self.assertTrue(str(c.exception).startswith("new image did not come up (rolled back: now app old slot 0, wanted slot 1)"))
+        self.assertNotIn(("POST", "/confirm"), d.sent)
 
 if __name__ == "__main__":
     r = unittest.main(exit=False, verbosity=0).result
