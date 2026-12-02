@@ -129,8 +129,8 @@ def r_ports_apply(ctx, req):
 @route("/api/devices")
 def r_devices(ctx, req):
     host = _host(req)
-    obj = ctx.units.get_json(host, "/api/devices")
-    cfg = _cfg(ctx, host, 0)
+    obj = ctx.units.get_json(host, "/api/devices", cache_s=CACHE_S)     # an apply forgets both
+    cfg = _cfg(ctx, host)
     if not isinstance(obj, dict):
         raise ApiError(502, f"{host} sent devices the manager cannot read")
     return 200, {**obj, "listen_only": [p["n"] for p in S.ports(cfg) if p.get("listen_only") == "1"]}

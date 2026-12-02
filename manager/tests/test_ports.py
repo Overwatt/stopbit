@@ -55,6 +55,13 @@ class T(Base):
         j = wait_job(self.c, self.c.call("/api/devices/apply", {"host": self.a.host, "set": {"dev3.profile": ""}})[1]["job"])
         self.assertEqual(j["state"], "done", j)
         self.assertEqual(self.c.call("/api/devices", {"host": self.a.host})[1]["devices"], [])
+    def test_devices_reads_are_cached(self):
+        seen, orig = [], self.a.get
+        self.a.get = lambda path: (seen.append(path), orig(path))[1]
+        for _ in range(2):
+            st, r = self.c.call("/api/devices", {"host": self.a.host})
+            self.assertEqual((st, r["listen_only"]), (200, []), r)
+        self.assertEqual((seen.count("/api/devices"), seen.count("/api/settings")), (1, 1), seen)
     def test_unit_without_key_and_offline(self):
         self.ctx.units.remove(self.b.host); self.ctx.units.scan([self.b.addr])    # key gone
         r = {u["host"]: u for u in self.c.call("/api/ports")[1]["units"]}

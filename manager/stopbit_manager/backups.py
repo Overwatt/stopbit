@@ -1,5 +1,6 @@
 """Daily backups of each unit's settings, restoring one, and copying a port between units."""
 import datetime
+import ipaddress
 import os
 import re
 import sys
@@ -158,30 +159,38 @@ def r_diff(ctx, req):
     return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
 
 
-def trial_candidates(lines, stored_addr, host):
-    """Where to look for a unit whose network lines are on trial, best guess first: the static
-    address the lines set (on the stored port), the stored address, the host name."""
-    port = stored_addr.partition(":")[2]
-    mode = ip = None
+def restored(current, lines):
+    """The settings the unit has once `lines` are applied to `current`."""
+    out = dict(current)
     for l in lines:
         k, _, v = l.partition("=")
-        if k == "net.mode":
-            mode = v
-        elif k == "net.ip":
-            ip = v.strip()
+        out[k] = v
+    return out
+
+
+def trial_candidates(cfg, stored_addr, host):
+    """Where to look for a unit whose network lines are on trial, best guess first: its static
+    address (on the stored port) when `cfg`, the settings it now has, make it static at a valid
+    IPv4 address, then the stored address, then the host name."""
+    port = stored_addr.partition(":")[2]
     out = []
-    if mode == "static" and ip:
-        out.append(f"{ip}:{port}" if port else ip)
+    if cfg.get("net.mode", "").strip() == "static":
+        try:
+            ip = str(ipaddress.IPv4Address(cfg.get("net.ip", "").strip()))
+        except ValueError:
+            ip = None
+        if ip:
+            out.append(f"{ip}:{port}" if port else ip)
     out += [stored_addr, host + (f":{port}" if port else "")]
     return list(dict.fromkeys(out))
 
 
-def _wait_and_keep(ctx, host, d, job, lines):
-    """The unit's network lines are on a 2-minute trial: find the unit (where the lines put it, where
-    it was, by its name), keep them, and record where it answered. If it cannot be reached they go
-    back by themselves."""
+def _wait_and_keep(ctx, host, d, job, cfg):
+    """The unit's network lines are on a 2-minute trial: find the unit (where its settings `cfg` put
+    it, where it was, by its name), keep them, and record where it answered. If it cannot be reached
+    they go back by themselves."""
     job.step("network settings changed: waiting for the unit, then keeping them")
-    cands = trial_candidates(lines, ctx.units.stored_addr(host), host)
+    cands = trial_candidates(cfg, ctx.units.stored_addr(host), host)
     end, k = time.monotonic() + TRIAL_WAIT_S, 0
     while True:
         addr = cands[k % len(cands)]
@@ -223,7 +232,8 @@ def r_restore(ctx, req):
 
     def run(job):
         with ctx.units.session(host) as d:
-            lines, unknown = restore_lines(_cfg(ctx, host, 0), text)
+            cur = _cfg(ctx, host, 0)
+            lines, unknown = restore_lines(cur, text)
             job.step(f"sending {len(lines)} lines to {host}" + (f" ({len(unknown)} unknown, skipped)" if unknown else ""))
             pending = False
             if lines:
@@ -232,7 +242,7 @@ def r_restore(ctx, req):
                 finally:
                     ctx.units.forget(host)
             if pending:
-                _wait_and_keep(ctx, host, d, job, lines)
+                _wait_and_keep(ctx, host, d, job, restored(cur, lines))
         job.done({"applied": len(lines), "unknown": unknown})
     return 200, {"job": ctx.jobs.start(f"Restore {host} from {name}", run)}
 

@@ -18,11 +18,22 @@ class Pure(unittest.TestCase):
 class Candidates(unittest.TestCase):
     def test_order_and_port(self):
         from stopbit_manager.backups import trial_candidates as tc
-        static = ["port1.baud=1", "net.mode=static", "net.ip=10.20.0.9"]
+        static = {"port1.baud": "1", "net.mode": "static", "net.ip": "10.20.0.9"}
         self.assertEqual(tc(static, "10.20.0.5", "gw-a"), ["10.20.0.9", "10.20.0.5", "gw-a"])
         self.assertEqual(tc(static, "10.20.0.5:8080", "gw-a"), ["10.20.0.9:8080", "10.20.0.5:8080", "gw-a:8080"])
-        self.assertEqual(tc(["net.mode=dhcp", "net.ip="], "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"])
-        self.assertEqual(tc(["net.mode=static", "net.ip=10.20.0.5"], "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"])
+        self.assertEqual(tc({"net.mode": "dhcp", "net.ip": ""}, "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"])
+        self.assertEqual(tc({"net.mode": "static", "net.ip": "10.20.0.5"}, "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"])
+    def test_static_to_static_takes_the_mode_from_the_whole_backup(self):
+        from stopbit_manager.backups import trial_candidates as tc, restored
+        cur = S.parse("net.mode=static\nnet.ip=10.20.0.5\nport1.baud=9600\n")
+        lines, _ = restore_lines(cur, "net.mode=static\nnet.ip=10.20.0.9\nport1.baud=9600\n")
+        self.assertEqual(lines, ["net.ip=10.20.0.9"])                  # only the address changes
+        self.assertEqual(tc(restored(cur, lines), "10.20.0.5", "gw-a")[0], "10.20.0.9")
+    def test_a_bad_address_is_no_candidate(self):
+        from stopbit_manager.backups import trial_candidates as tc
+        for ip in ("10.20.0.999", "gw-b", "10.20.0.9:80", "::1", " "):
+            self.assertEqual(tc({"net.mode": "static", "net.ip": ip}, "10.20.0.5", "gw-a"), ["10.20.0.5", "gw-a"], ip)
+        self.assertEqual(tc({"net.mode": "static", "net.ip": " 10.20.0.9 "}, "10.20.0.5", "gw-a")[0], "10.20.0.9")
 
 class Api(Base):
     def setUp(self):
@@ -85,6 +96,19 @@ class Api(Base):
         self.assertEqual(j["state"], "done", j)
         self.assertEqual(self.a.posts[-1][0], "/api/keep")
         self.assertEqual(self.ctx.units.stored_addr(h), "127.0.0.1:" + port)
+    def test_static_to_static_restore_looks_at_the_new_address_first(self):
+        h = self.a.host
+        port = self.a.addr.partition(":")[2]
+        self.a.settings["net.mode"] = "static"; self.a.settings["net.ip"] = "127.0.0.1"
+        self.c.call("/api/backups/now", {"host": h})
+        name = self.c.call("/api/backups", {"host": h})[1]["backups"][0]["name"]
+        self.a.settings["net.ip"] = "127.0.0.3"                  # static elsewhere now: only net.ip differs
+        with self.ctx.units.reg:
+            self.ctx.units.units[h]["addr"] = "localhost:" + port     # the stored address answers too
+        j = wait_job(self.c, self.c.call("/api/backups/restore", {"host": h, "name": name})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(self.a.posts[-1][0], "/api/keep")
+        self.assertEqual(self.ctx.units.stored_addr(h), "127.0.0.1:" + port)   # found where the backup put it
     def test_keep_refused_stops_with_the_key_message(self):
         h = self.a.host
         self.c.call("/api/backups/now", {"host": h})
