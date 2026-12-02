@@ -207,6 +207,20 @@ if(BOARD STREQUAL "n580")
     target_compile_definitions(installer_ram.elf PRIVATE INSTALLER)
     target_include_directories(installer_ram.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer)
 
+    # The restore programs: write saved images (stock) back (tools/restorerun.py). restore_ram
+    # runs from RAM over SWD; restore_net is sent to a running loader (POST /run) and takes the
+    # pieces over the network. Neither is ever released.
+    set(RESTORE_SRC ${CMAKE_SOURCE_DIR}/src/installer/restore_cmd.c ${CMAKE_SOURCE_DIR}/src/installer/restore_hw.c)
+    n540_image(restore_ram loader_ram.ld
+        ${LOADER_SRC} ${CORE_SRC} ${COMMON_SRC} ${NET_SRC} ${HTTP_SRC} ${LWIP_SRC}
+        ${CMAKE_SOURCE_DIR}/src/installer/restore.c ${RESTORE_SRC})
+    target_compile_definitions(restore_ram.elf PRIVATE RESTORE)
+    target_include_directories(restore_ram.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer)
+    n540_image(restore_net restore_net.ld
+        ${LOADER_SRC} ${CORE_SRC} ${COMMON_SRC} ${NET_SRC} ${HTTP_SRC} ${LWIP_SRC} ${RESTORE_SRC})
+    target_compile_definitions(restore_net.elf PRIVATE RESTORE_NET)
+    target_include_directories(restore_net.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer)
+
     # The stub the stock boot code starts in place from QSPI: no HAL, no startup file, no libraries.
     add_executable(installer_stub.elf ${CMAKE_SOURCE_DIR}/src/installer/stub.c)
     target_include_directories(installer_stub.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/installer ${CMAKE_SOURCE_DIR}/src/common)

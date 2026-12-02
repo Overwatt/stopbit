@@ -40,6 +40,9 @@
 #endif
 #include "lwip/tcp.h"
 #include "stm32h7xx_hal.h"
+#ifdef RESTORE_NET
+#include "restore.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,7 +74,11 @@
 
 enum { ST_FREE, ST_HDR, ST_BODY, ST_WAIT, ST_SEND };   /* WAIT: for fwlib */
 enum { ACT_NONE, ACT_RUN, ACT_REBOOT, ACT_SELFUPDATE,
-       ACT_INSTALL, ACT_LOADER, ACT_CONFIRM, ACT_API, ACT_ROLLBACK };
+       ACT_INSTALL, ACT_LOADER, ACT_CONFIRM, ACT_API, ACT_ROLLBACK
+#ifdef RESTORE_NET
+       , ACT_RESTORE, ACT_RESTORE_INTERNAL
+#endif
+};
 
 typedef struct {
     struct tcp_pcb *pcb;
@@ -153,6 +160,9 @@ static char     s_nonce[33];
 #ifdef APP_IMAGE
 static conn_t  *s_fw;            /* connection waiting on fwlib */
 static const char *s_why = "web";  /* why the next restart, for the event log */
+#elif defined(RESTORE_NET)
+#define UPLOAD      ((uint8_t *)RESTORE_NET_BUF)   /* the program itself is at STAGE_ADDR */
+static uint32_t s_rs_cmd, s_rs_dev, s_rs_addr, s_rs_crc;
 #else
 #define UPLOAD      ((uint8_t *)STAGE_ADDR)
 #endif
@@ -700,6 +710,19 @@ static err_t body_done(conn_t *c)
         why = slots_confirm(RUNNING_SLOT) ? NULL : "confirm failed";
         if (!why) { fwlib_mark_kept(RUNNING_SLOT); events_add(EV_FW_KEPT, 0, 0, g_fw_id.version); }
     }
+#elif defined(RESTORE_NET)
+    s_stage_size = c->body_len;
+    if (c->action == ACT_RESTORE) {
+        uint32_t diff = 0;
+        uint32_t r = restore_cmd(&restore_hw_ops, s_rs_cmd, s_rs_dev, s_rs_addr, s_stage_size, s_rs_crc, UPLOAD, &diff);
+        /* RC_INTERNAL checked out: written once this reply has gone (http_poll), which restarts */
+        c->action = r == RS_OK && s_rs_cmd == RC_INTERNAL ? ACT_RESTORE_INTERNAL : ACT_NONE;
+        s_stage_owner = c->action == ACT_NONE ? NULL : c;
+        static char js[48];
+        snprintf(js, sizeof js, "{\"result\":%lu,\"diff\":%lu}\n", (unsigned long)r, (unsigned long)diff);
+        return reply(c, "200 OK", "application/json", js);
+    }
+    why = NULL;
 #else
     s_stage_size = c->body_len;
     if (c->action == ACT_RUN) why = image_check_ram(UPLOAD, STAGE_ADDR, s_stage_size);
@@ -763,6 +786,14 @@ static err_t on_request(conn_t *c)
 #else
         if (!strcmp(path, "/")) return do_status(c);
 #endif
+#ifdef RESTORE_NET
+        if (!strcmp(path, "/restore")) {        /* that this is the restore program, and its chips */
+            char b[80];
+            snprintf(b, sizeof b, "{\"restore\":true,\"id0\":%lu,\"id1\":%lu}\n",
+                     (unsigned long)extflash_id(0), (unsigned long)extflash_id(1));
+            return reply(c, "200 OK", "application/json", b);
+        }
+#endif
         if (!strcmp(path, "/status")) return do_status(c);
         if (!strcmp(path, "/nonce")) {
             char b[40];
@@ -784,7 +815,7 @@ static err_t on_request(conn_t *c)
         { "/confirm",    ACT_CONFIRM,    0 },
         { "/install",    ACT_INSTALL,    STAGE_SIZE },
         { "/rollback",   ACT_ROLLBACK,   80 },
-#else
+#elif !defined(RESTORE_NET)          /* the restore program writes nothing else */
         { "/run",        ACT_RUN,        STAGE_SIZE },
         { "/install",    ACT_INSTALL,    STAGE_SIZE },
         { "/selfupdate", ACT_SELFUPDATE, 128u * 1024u },
@@ -794,6 +825,15 @@ static err_t on_request(conn_t *c)
     uint32_t max = 0;
     for (unsigned i = 0; i < sizeof POSTS / sizeof POSTS[0]; i++)
         if (!strcmp(path, POSTS[i].path)) { act = POSTS[i].act; max = POSTS[i].max; }
+#ifdef RESTORE_NET
+    uint32_t rs_cmd = 0, rs_dev = 0, rs_addr = 0, rs_crc = 0;   /* kept only once signed and owning the stage */
+    if (!strncmp(path, "/restore/", 9)) {
+        if (!restore_parse(path, &rs_cmd, &rs_dev, &rs_addr, &rs_crc))
+            return fail(c, "400 Bad Request", "want /restore/<cmd>/<dev>/<addr hex>/<crc hex>");
+        act = ACT_RESTORE;
+        max = RESTORE_CHUNK;
+    }
+#endif
 #ifdef APP_IMAGE
     if (api_is_post(path)) { act = ACT_API; max = BODY_MAX - 1; }
     if (fwlib_active() && act != ACT_NONE && act != ACT_API)
@@ -835,6 +875,9 @@ static err_t on_request(conn_t *c)
     }
 #else
     if (max) s_stage_owner = c;
+#endif
+#ifdef RESTORE_NET
+    if (act == ACT_RESTORE) { s_rs_cmd = rs_cmd; s_rs_dev = rs_dev; s_rs_addr = rs_addr; s_rs_crc = rs_crc; }
 #endif
     if (c->body_len == 0) return body_done(c);
     c->state = ST_BODY;
@@ -1078,6 +1121,10 @@ void http_poll(void)
 #endif
     if (s_action == ACT_NONE || (int32_t)(HAL_GetTick() - s_action_at) < 0) return;
     switch (s_action) {
+#ifdef RESTORE_NET
+    case ACT_RESTORE_INTERNAL:
+        restore_internal(UPLOAD);               /* never returns */
+#endif
 #ifndef APP_IMAGE
     case ACT_RUN:
         bkp_set(BKP_SLOT, (uint32_t)SLOT_NONE);

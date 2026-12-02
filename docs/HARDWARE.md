@@ -161,8 +161,14 @@ Still unknown: the straps' meaning (PA6, PE15, PB10), which stock only holds low
 ### SWD header
 
 Five pads, labelled VDD_3V3 (the square pad), GND, MR, SWDIO and SWCLK. MR is the SP706's
-manual-reset input, so an ST-Link's reset wire goes there; it resets the processor through
-the supervisor. As on the N540, the watchdog on PC10 resets the chip about every 1.6 s unless
+manual-reset input, not the processor's NRST. Resetting the processor through it (an ST-Link's
+reset wire on MR) has not been tried: the supervisor would stretch the reset by about 200 ms,
+and its watchdog output probably drives MR too, so leave it unconnected; the scripts reset the
+chip over SWD. A genuine ST-LINK/V2 (20-pin CN3) takes VDD_3V3 on pin 1 (it senses the target's
+voltage there and will not connect without it; about 2.7 V reported means pin 1 is not
+connected and the probe is being fed through a signal line), GND on pin 4, SWDIO on pin 7 and
+SWCLK on pin 9; nothing on pin 19, its own 3.3 V. Jumper wires pressed onto the bare pads
+connect only now and then: solder a header. As on the N540, the watchdog on PC10 resets the chip about every 1.6 s unless
 it is toggled, even while halted, so long SWD flash writes are not safe; run the loader from
 RAM (`tools/ramrun.sh HOST build-n580`) and let it install itself.
 
@@ -217,6 +223,23 @@ Tried on 2026-12-01, in this order:
 
 The encryption key for the stock page is a constant in the stock firmware (the same on the
 N540 and N580); it is not in this repository.
+
+### Back to stock
+
+`tools/restorerun.py DUMPDIR --net UNIT [--real]` writes a unit's saved flash images (the two
+external chips and the internal flash, as dumped over SWD, checked against their SHA256SUMS)
+back over the network. Stopbit's loader runs the restore program (`restore_net.bin`) from RAM,
+signed with the update key; each 256 KB piece then goes to it as a signed POST whose path
+carries the chip, the address and the piece's CRC. The program checks the CRC, compares,
+erases, writes and reads back, in this order: the settings chip, the program chip, then the
+internal flash, which restarts the unit into what was written. Until that last step Stopbit's
+loader is still in the internal flash, so a failure leaves the unit on the network. Without
+`--real` it only compares. Without `--net` the same runs over SWD (`restore_ram.bin`), which
+needs a reliable SWD connection.
+
+Done on 2026-12-02: a dry run, then the real one (54 s); stock came back with its own
+settings. It answered on the network only after a power cycle: like its own update path, a
+soft restart into stock leaves the switch needing its reset.
 
 ### Stopbit's memory on the N580
 

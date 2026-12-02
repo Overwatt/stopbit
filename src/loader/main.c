@@ -16,6 +16,9 @@
 #ifdef INSTALLER
 #include "install.h"
 #endif
+#ifdef RESTORE
+#include "restore.h"
+#endif
 
 extern const uint32_t g_pfnVectors[];
 
@@ -25,7 +28,7 @@ const fw_id_t g_fw_id = { FW_ID_MAGIC_LOADER, (uint32_t)g_pfnVectors, FW_VERSION
 uint32_t g_reset_cause;
 bool     g_clock_hse;
 
-#ifndef INSTALLER
+#if !defined(INSTALLER) && !defined(RESTORE) && !defined(RESTORE_NET)
 /* Boots the best app slot; returns only if the loader should stay up. */
 static void try_boot_app(void)
 {
@@ -69,8 +72,12 @@ int main(void)
     extflash_init();
 #ifdef INSTALLER
     install_run();                        /* never returns */
+#elif defined(RESTORE)
+    restore_run();                        /* never returns */
 #else
+#ifndef RESTORE_NET                       /* the restore program only serves the network */
     try_boot_app();
+#endif
 
     HAL_Delay(50);                        /* let the PHY come out of reset */
     net_init();

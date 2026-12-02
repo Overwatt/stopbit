@@ -16,6 +16,7 @@ t acl     -Isrc/app tests/test_acl.c src/app/acl.c src/app/cfg.c
 t bridge  -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c src/app/bridge.c src/app/cfg.c src/app/acl.c src/app/knock.c src/app/traffic.c src/app/history.c src/app/modbus.c
 t button  -Isrc/app tests/test_button.c src/app/button.c src/app/cfg.c src/app/acl.c
 t cfg     -Isrc/app tests/test_cfg.c src/app/cfg.c src/app/acl.c
+t restore -Isrc/installer tests/test_restore.c src/installer/restore_cmd.c
 t eth     -DAPP_IMAGE '-DDMA_MEM=__attribute__((aligned(32)))' -Itests/stub_eth -Isrc/net tests/test_eth.c src/net/eth_mac.c
 t lineedit -Isrc/app tests/test_lineedit.c src/app/lineedit.c
 t lpuart  -Isrc/app tests/test_lpuart.c
@@ -55,6 +56,7 @@ t pools8   -DBOARD_N580 -DAPP_IMAGE -Isrc/net -Isrc/app tests/test_pools.c
 t events8  -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_events.c src/app/events.c src/app/cfg.c src/app/acl.c src/common/slots.c src/common/image.c src/common/sha256.c
 if out=$(python3 -I tests/test_mkstock.py 2>&1); then echo "mkstock: $out"; else echo "mkstock: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_mkinstaller.py 2>&1); then echo "mkinstaller: $out"; else echo "mkinstaller: FAILED"; echo "$out"; fail=1; fi
+if out=$(python3 -I tests/test_restorerun.py 2>&1); then echo "restorerun: $out"; else echo "restorerun: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_usrcrypt.py 2>&1); then echo "usrcrypt: $out"; else echo "usrcrypt: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_stopbitlib.py 2>&1); then echo "stopbitlib: $(echo "$out" | tail -1)"; else echo "stopbitlib: FAILED"; echo "$out"; fail=1; fi
 if out=$(cd manager/tests && python3 -m unittest -q 2>&1); then echo "manager: ok"; else echo "manager: FAILED"; echo "$out"; fail=1; fi
