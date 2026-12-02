@@ -1,0 +1,206 @@
+"""The firmware library (app images kept on this machine), installs one unit at a time, and rollback."""
+import hashlib
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+import stopbitlib as sb
+
+from .server import ApiError, route
+from .units import BOARDS
+
+MAX_IMAGE = 2 * 1024 * 1024
+VERSION = re.compile(r"[\w.+-]{1,24}", re.ASCII)
+SHA = re.compile(r"[0-9a-f]{64}")
+NOT_APP = "not a Stopbit app image (loader images are installed with tools/n540.py)"
+
+
+def _version(v):
+    """A version that is safe to use as a file name, or ApiError 400."""
+    if not isinstance(v, str) or not VERSION.fullmatch(v) or ".." in v or v.startswith("."):
+        raise ApiError(400, "the version must be 1 to 24 letters, digits and . + - _")
+    return v
+
+
+def _board(b):
+    if b not in BOARDS:
+        raise ApiError(400, "board must be n540 or n580")
+    return b
+
+
+class Firmware:
+    def __init__(self, store, units, jobs):
+        self.store, self.units, self.jobs = store, units, jobs
+
+    def _rel(self, board, version):
+        return f"firmware/{board}/{version}.bin"
+
+    # -- the library
+    def add(self, img):
+        ident = sb.image_identity(img)
+        if ident["kind"] != "app" or ident["board"] is None:
+            raise ApiError(400, NOT_APP)
+        if len(img) > MAX_IMAGE:
+            raise ApiError(400, "image is larger than 2 MiB")
+        board, version = ident["board"], _version(ident["version"])
+        self.store.write_bytes(self._rel(board, version), img)
+        return {"board": board, "version": version, "size": len(img), "sha": hashlib.sha256(img).hexdigest()}
+
+    def _read(self, board, version):
+        try:
+            with open(self.store.path(*self._rel(_board(board), _version(version)).split("/")), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            raise ApiError(404, f"no {board} image {version} in the library") from None
+
+    def library(self):
+        out = {}
+        for board in BOARDS:
+            d = self.store.path("firmware", board)
+            items = []
+            try:
+                names = os.listdir(d)
+            except FileNotFoundError:
+                names = []
+            for n in names:
+                if not n.endswith(".bin") or not VERSION.fullmatch(n[:-4]):
+                    continue
+                try:
+                    st = os.stat(os.path.join(d, n))
+                    with open(os.path.join(d, n), "rb") as f:
+                        sha = hashlib.sha256(f.read()).hexdigest()
+                except OSError:
+                    continue
+                items.append((st.st_mtime, {"board": board, "version": n[:-4], "size": st.st_size, "sha": sha}))
+            out[board] = [i for _, i in sorted(items, key=lambda t: (t[0], t[1]["version"]), reverse=True)]
+        return out
+
+    def delete(self, board, version):
+        self._read(board, version)                       # 404 if missing, 400 if the names are bad
+        os.unlink(self.store.path(*self._rel(board, version).split("/")))
+
+    # -- units
+    def _kept(self, u):
+        if u["key_state"] != "ok" or not u["online"]:
+            return None
+        try:
+            lib = self.units.get_json(u["host"], "/api/library")
+        except Exception:
+            return None
+        imgs = lib.get("images") if isinstance(lib, dict) else None
+        return imgs if isinstance(imgs, list) else None
+
+    def units_view(self):
+        us = self.units.list()
+        with ThreadPoolExecutor(max_workers=max(1, min(8, len(us)))) as ex:
+            kept = list(ex.map(self._kept, us))
+        return [{"host": u["host"], "board": u.get("board"), "version": u.get("version"), "slot": u.get("slot"),
+                 "update_key": u["update_key"], "online": u["online"], "key_state": u["key_state"], "kept": k}
+                for u, k in zip(us, kept)]
+
+    # -- install
+    def install(self, hosts, board, version):
+        _board(board), _version(version)
+        if (not isinstance(hosts, list) or not hosts or len(set(hosts)) != len(hosts)
+                or not all(isinstance(h, str) and h for h in hosts)):
+            raise ApiError(400, "choose one or more units")
+        with self.units.reg:
+            known = {h: (self.units.units.get(h) or {}).get("board") for h in hosts if h in self.units.units}
+        for h in hosts:
+            if h not in known:
+                raise ApiError(400, f"{h} is not a unit the manager knows")
+            if known[h] is None:
+                raise ApiError(400, f"{h}: board unknown")
+            if known[h] != board:
+                raise ApiError(400, f"{h} is an {known[h].upper()}; this file is for the {board.upper()}")
+        img = self._read(board, version)
+        for h in hosts:
+            self.units.device(h)                          # a missing or refused key now, not in the job
+
+        def run(job):
+            for host in hosts:
+                try:
+                    with self.units.session(host) as d:
+                        job.step(f"installing on {host}")
+                        before = d.get_json("/status")["boots"]
+                        slot = sb.install_app(d, img)
+                        job.step(f"waiting for {host} to restart")
+                        sb.confirm_started(d, version, slot, before)
+                except Exception as e:
+                    msg = str(getattr(e, "message", None) or e) or type(e).__name__
+                    raise RuntimeError(f"{host}: {msg}") from None
+                finally:
+                    self.units.forget(host)
+                job.step(f"{host} runs {version}, kept")
+            job.done({"installed": list(hosts)})
+        return self.jobs.start(f"Install {version} on {', '.join(hosts)}", run)
+
+    def rollback(self, host, sha):
+        if not isinstance(sha, str) or not SHA.fullmatch(sha):
+            raise ApiError(400, "sha must be 64 hex digits")
+        lib = self.units.get_json(host, "/api/library")
+        imgs = lib.get("images") if isinstance(lib, dict) else None
+        if not isinstance(imgs, list):
+            raise ApiError(502, f"{host} sent a library the manager cannot read")
+        want = next((i.get("version") for i in imgs if isinstance(i, dict) and i.get("sha") == sha), None)
+        if not want:
+            raise ApiError(404, f"{host} keeps no image with that checksum")
+
+        def run(job):
+            try:
+                with self.units.session(host) as d:
+                    job.step(f"rolling {host} back to {want}")
+                    before = d.get_json("/status")["boots"]
+                    out = d.auth("POST", "/rollback", f"sha={sha}".encode(), timeout=60)
+                    if b"slot=" not in out:
+                        raise sb.GatewayError(f"unexpected answer to rollback: {out[:60]!r}")
+                    slot = int(out.split(b"slot=")[1].split()[0])
+                    job.step(f"waiting for {host} to restart")
+                    sb.confirm_started(d, want, slot, before)
+            except Exception as e:
+                msg = str(getattr(e, "message", None) or e) or type(e).__name__
+                raise RuntimeError(f"{host}: {msg}") from None
+            finally:
+                self.units.forget(host)
+            job.step(f"{host} runs {want}, kept")
+            job.done({"version": want})
+        return self.jobs.start(f"Roll {host} back to {want}", run)
+
+
+def _req(req, *names):
+    out = []
+    for n in names:
+        v = req.json.get(n)
+        out.append(v)
+    return out
+
+
+@route("/api/firmware")
+def r_firmware(ctx, req):
+    return 200, {"library": ctx.firmware.library(), "units": ctx.firmware.units_view()}
+
+
+@route("/api/firmware/upload")
+def r_upload(ctx, req):
+    return 200, ctx.firmware.add(req.body)
+
+
+@route("/api/firmware/delete")
+def r_delete(ctx, req):
+    board, version = _req(req, "board", "version")
+    ctx.firmware.delete(board, version)
+    return 200, {"ok": True}
+
+
+@route("/api/firmware/install")
+def r_install(ctx, req):
+    hosts, board, version = _req(req, "hosts", "board", "version")
+    return 200, {"job": ctx.firmware.install(hosts, board, version)}
+
+
+@route("/api/firmware/rollback")
+def r_rollback(ctx, req):
+    host, sha = _req(req, "host", "sha")
+    if not isinstance(host, str) or not host:
+        raise ApiError(400, "host missing")
+    return 200, {"job": ctx.firmware.rollback(host, sha)}

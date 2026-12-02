@@ -1,0 +1,93 @@
+import os
+import unittest
+import paths  # noqa: F401
+from fakeunit import FakeUnit
+from test_ports import wait_job
+from test_units import Base
+
+
+def image(magic, version):
+    b = bytearray(0x1000); b[0x2A0:0x2A4] = magic; b[0x2A8:0x2A8 + len(version)] = version.encode()
+    return bytes(b)
+
+
+def up(c, magic, version):
+    return c.call("/api/firmware/upload", body=image(magic, version))
+
+
+class T(Base):
+    def setUp(self):
+        super().setUp(); self.c.call("/api/units/scan")
+        self.add_key(self.a, "pw-unit"); self.add_key(self.b, "pw-unit")
+
+    def test_library_checks_files(self):
+        self.assertEqual(self.c.call("/api/firmware/upload", body=b"not an image")[0], 400)
+        self.assertEqual(up(self.c, b"N5LD", "ldr-1")[0], 400)
+        for bad in ("../x", "..", "a b", ""):
+            self.assertEqual(up(self.c, b"N5AP", bad)[0], 400, bad)
+        self.assertEqual(self.c.call("/api/firmware/upload", body=image(b"N5AP", "v") + b"\0" * (2 * 1024 * 1024))[0], 400)
+        r = up(self.c, b"N8AP", "2026.49.1")[1]
+        self.assertEqual((r["board"], r["version"], r["size"]), ("n580", "2026.49.1", 0x1000))
+        self.assertTrue(os.path.isfile(self.tmp + "/firmware/n580/2026.49.1.bin"))
+        lib = self.c.call("/api/firmware")[1]["library"]
+        self.assertEqual([i["version"] for i in lib["n580"]], ["2026.49.1"]); self.assertEqual(lib["n540"], [])
+        self.assertEqual(self.c.call("/api/firmware/delete", {"board": "n580", "version": "../x"})[0], 400)
+        self.assertEqual(self.c.call("/api/firmware/delete", {"board": "n580", "version": "nope"})[0], 404)
+        self.assertEqual(self.c.call("/api/firmware/delete", {"board": "n580", "version": "2026.49.1"})[0], 200)
+        self.assertEqual(self.c.call("/api/firmware")[1]["library"]["n580"], [])
+
+    def test_install_checks_board_and_confirms(self):
+        up(self.c, b"N8AP", "2026.49.1")
+        st, r = self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n580", "version": "2026.49.1"})
+        self.assertEqual(st, 400); self.assertIn("is an N540; this file is for the N580", r["error"] if isinstance(r, dict) else str(r))
+        self.assertEqual(self.a.version, "fake-1")
+        j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.b.host], "board": "n580", "version": "2026.49.1"})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual((self.b.version, self.b.confirmed), ("2026.49.1", True))
+        self.assertIn(f"{self.b.host} runs 2026.49.1, kept", j["steps"])
+
+    def test_install_stops_at_first_failure(self):
+        up(self.c, b"N5AP", "v2")
+        with FakeUnit(ports=4, board="n540") as third:
+            self.c.call("/api/units/add", {"addr": third.addr}); self.add_key(third, "pw-unit")
+            self.a.refuse_install = True
+            j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host, third.host], "board": "n540", "version": "v2"})[1]["job"], 200)
+            self.assertEqual(j["state"], "failed"); self.assertIn(self.a.host, j["error"])
+            self.assertEqual(third.version, "fake-1")
+
+    def test_install_two_units_one_at_a_time(self):
+        up(self.c, b"N5AP", "v2")
+        with FakeUnit(ports=4, board="n540") as third:
+            self.c.call("/api/units/add", {"addr": third.addr}); self.add_key(third, "pw-unit")
+            j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host, third.host], "board": "n540", "version": "v2"})[1]["job"], 400)
+            self.assertEqual(j["state"], "done", j)
+            self.assertEqual((self.a.version, third.version), ("v2", "v2"))
+            s = j["steps"]
+            self.assertLess(s.index(f"{self.a.host} runs v2, kept"), s.index(f"installing on {third.host}"))
+
+    def test_install_rejects_bad_requests(self):
+        up(self.c, b"N5AP", "v2")
+        ok = {"hosts": [self.a.host], "board": "n540", "version": "v2"}
+        for k, v in (("hosts", []), ("hosts", "x"), ("hosts", ["nobody"]), ("board", "n999"), ("version", "../v2")):
+            self.assertEqual(self.c.call("/api/firmware/install", dict(ok, **{k: v}))[0], 400, k)
+        self.assertEqual(self.c.call("/api/firmware/install", dict(ok, version="v9"))[0], 404)
+        with self.ctx.units.reg:
+            self.ctx.units.units[self.a.host]["board"] = None
+        st, r = self.c.call("/api/firmware/install", ok)
+        self.assertEqual(st, 400); self.assertIn("board unknown", str(r))
+
+    def test_units_view_and_rollback(self):
+        up(self.c, b"N5AP", "v2")
+        wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n540", "version": "v2"})[1]["job"], 200)
+        us = {u["host"]: u for u in self.c.call("/api/firmware")[1]["units"]}
+        self.assertEqual(us[self.a.host]["board"], "n540"); self.assertIs(us[self.b.host]["update_key"], False)
+        old = next(i for i in us[self.a.host]["kept"] if i["version"] == "fake-1")
+        self.assertEqual(self.c.call("/api/firmware/rollback", {"host": self.a.host, "sha": "0" * 64})[0], 404)
+        self.assertEqual(self.c.call("/api/firmware/rollback", {"host": self.a.host, "sha": "x\ny"})[0], 400)
+        j = wait_job(self.c, self.c.call("/api/firmware/rollback", {"host": self.a.host, "sha": old["sha"]})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual((self.a.version, self.a.confirmed), ("fake-1", True))
+
+
+if __name__ == "__main__":
+    unittest.main()

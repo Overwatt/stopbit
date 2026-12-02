@@ -28,6 +28,7 @@ class FakeUnit:
         self.listen_only = set()          # port numbers the find-devices command refuses
         self.posts, self.find_started = [], []
         self.fail_next_config = None
+        self.refuse_install = False
         self.find = None
         self.profiles = {"eg4-bms": [1, 16]}      # id -> scan range (a plausible one)
         self.net_pending = False
@@ -230,6 +231,8 @@ class FakeUnit:
         if path == "/api/devices/find":
             return self.start_find(text)
         if path == "/install":
+            if self.refuse_install:
+                return 409, "refused"
             ident = sb.image_identity(body)
             if ident["kind"] != "app":
                 return 400, "not an app image"

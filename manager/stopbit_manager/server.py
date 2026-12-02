@@ -63,10 +63,13 @@ def build_context(cfg):
     from .units import Units       # imported here: units registers its routes with this module
     from .jobs import Jobs
     from .backups import Backups
+    from .firmware import Firmware
     from . import ports            # noqa: F401  (registers its routes)
     store = Store(cfg.data)
     units = Units(store)
-    return Context(cfg, store, Auth(store), units=units, jobs=Jobs(), backups=Backups(store, units, cfg.keep))
+    jobs = Jobs()
+    return Context(cfg, store, Auth(store), units=units, jobs=jobs, backups=Backups(store, units, cfg.keep),
+                   firmware=Firmware(store, units, jobs))
 
 
 class Request:
