@@ -95,7 +95,7 @@ def wait_boot(n):
         try:
             s = st()
             if s["mode"] == "app" and s["boots"] > n: return s
-        except (OSError, SystemExit, ValueError): pass
+        except (OSError, SystemExit, ValueError, n540.sb.GatewayError): pass
         time.sleep(.5)
     raise SystemExit("did not come back")
 

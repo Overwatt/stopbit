@@ -31,55 +31,21 @@ Set N540_HOST to leave HOST out. Besides the console's own commands:
   n540.py HOST reboot
 """
 import atexit, getpass, hashlib, hmac, http.client, json, os, re, select, socket, sys, termios, time, tty
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stopbitlib as sb
 
 KEYFILE = os.environ.get("N540_KEY", os.path.join(os.path.dirname(__file__), "..", "secrets", "n540.key"))
 
-PBKDF2_ROUNDS = 30000        # must match web/index.html
+PBKDF2_ROUNDS = sb.PBKDF2_ROUNDS
+DEV_LINE = sb.DEV_LINE
 
 
-class Device:
-    def __init__(self, host):
-        # Resolve once, IPv4 only: macOS stalls 5 s waiting for a .local AAAA record.
-        self.name, _, port = host.partition(":")
-        self.port = int(port or 80)
-        self.resolve()
-        self.key = None
-
-    def resolve(self):
-        self.host = socket.getaddrinfo(self.name, self.port, socket.AF_INET)[0][4][0]
-
-    def _raw(self, method, path, body=b"", headers=None, timeout=60):
-        c = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
-        try:
-            c.request(method, path, body=body or None, headers=headers or {})
-            r = c.getresponse()
-            data = r.read()
-        finally:
-            c.close()
-        return r.status, data
-
-    def get(self, path):
-        st, data = self._raw("GET", path, timeout=10)
-        if st != 200:
-            raise SystemExit(f"GET {path}: {st} {data.decode(errors='replace').strip()}")
-        return data
+class Device(sb.Device):
+    _raw = sb.Device.raw
 
     def load_key(self):
         if self.key is None:
             self.key = bytes.fromhex(open(KEYFILE).read().strip())
-
-    def auth(self, method, path, body=b"", nonce=None, timeout=60):
-        self.load_key()
-        nonce = nonce or self.get("/nonce").decode().strip()
-        sha = hashlib.sha256(body).hexdigest()
-        mac = hmac.new(self.key, f"{nonce}\n{method} {path}\n{sha}".encode(), hashlib.sha256).hexdigest()
-        hdr = {"X-Auth": mac, "X-Body-SHA256": sha}
-        if method == "POST":
-            hdr["Content-Length"] = str(len(body))
-        st, data = self._raw(method, path, body, hdr, timeout)
-        if st != 200:
-            raise SystemExit(f"{method} {path}: {st} {data.decode(errors='replace').strip()}")
-        return data
 
 
 def tls_command(d, body):
@@ -101,33 +67,12 @@ def has_library(d):
 
 def started(d, want, slot, before):
     """Wait for the image just installed, then keep it."""
-    s = wait_back(d, boots=before)
-    # The version alone can't tell a rollback apart from success; the slot can.
-    if s["mode"] != "app" or s["running_slot"] != slot or s["version"] != want:
-        raise SystemExit(f"new image did not come up (rolled back: now {s['mode']} "
-                         f"{s['version']} slot {s['running_slot']}, wanted slot {slot}); not confirmed")
-    d.auth("POST", "/confirm")
+    s = sb.confirm_started(d, want, slot, before)
     print(f"running {s['version']} from slot {s['running_slot']}, confirmed")
 
 
-def wait_back(d, secs=40, boots=None):
-    """`boots`: the count before; an answer with the same count is from before the restart."""
-    end = time.time() + secs
-    time.sleep(1.5)
-    while time.time() < end:
-        try:
-            d.resolve()      # loader and app may not share an address
-            s = json.loads(d.get("/status"))
-            if boots is None or s["mode"] != "app" or s["boots"] > boots:
-                return s
-            time.sleep(0.5)
-        except (OSError, http.client.HTTPException, ValueError):
-            time.sleep(0.5)
-    raise SystemExit("device did not come back")
-
-
-def derive(pw, salt):
-    return hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, PBKDF2_ROUNDS)
+wait_back = sb.wait_back
+derive = sb.derive
 
 
 def set_password(d, pw):
@@ -186,7 +131,6 @@ def enter_loader(d):
     return s
 
 
-DEV_LINE = re.compile(r"dev(\d+)\.")
 LOCAL = ("info", "config", "state", "save", "load", "connect", "watch", "update", "dump", "passwd", "mqtt-passwd", "reboot",
          "loader", "selfupdate", "run")
 
@@ -314,6 +258,8 @@ def shell(d):
         except SystemExit as e:
             if e.code:
                 print(e.code)
+        except sb.GatewayError as e:
+            print(e)
         except (OSError, http.client.HTTPException, ValueError, IndexError) as e:
             print(f"error: {e}")
 
@@ -439,30 +385,7 @@ def main(a):
         print(f"{len(text.splitlines())} settings saved to {a[2]}")
     elif cmd == "load":
         lines = [l for l in open(a[2]).read().splitlines() if l.strip() and not l.startswith("#")]
-        units, devs, net = [[l] for l in lines if not DEV_LINE.match(l) and not l.startswith("net.")], {}, []
-        for l in lines:                                         # a device's lines stay together
-            m = DEV_LINE.match(l)
-            if m:
-                devs.setdefault(m.group(1), []).append(l)
-            elif l.startswith("net."):
-                net.append(l)
-        units += list(devs.values()) + ([net] if net else [])   # the rest, whole devices, then net.* (it takes effect soon after)
-        batches, batch = [], []
-        for u in units:
-            if batch and len("\n".join(batch + u)) > 4000:
-                batches.append(batch)
-                batch = []
-            batch += u
-        if batch:
-            batches.append(batch)
-        pending = False
-        for k, b in enumerate(batches):
-            try:
-                r = json.loads(d.auth("POST", "/api/config", "\n".join(b).encode()))
-            except BaseException as e:
-                raise SystemExit(f"batch {k + 1} of {len(batches)} failed; batches 1 to {k} were applied: {e}" if k else
-                                 f"batch 1 of {len(batches)} failed; nothing was applied: {e}")
-            pending = pending or r["net_pending"]
+        pending = sb.load_lines(d, lines)
         print("network settings are on trial: run keep within 2 minutes or they revert" if pending else "loaded")
     elif cmd == "connect":
         connect(d, int(a[2]))
@@ -503,4 +426,7 @@ def main(a):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except sb.GatewayError as e:
+        raise SystemExit(str(e))

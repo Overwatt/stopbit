@@ -31,7 +31,7 @@ def setcfg(**kv):
 def reject(body):
     try:
         st, data = d.auth("POST", "/api/config", body.encode()), b""
-    except SystemExit as e:
+    except (SystemExit, n540.sb.GatewayError) as e:
         return str(e)
     raise AssertionError(f"accepted: {body!r}")
 
