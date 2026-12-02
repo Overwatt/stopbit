@@ -1,5 +1,7 @@
 """Routes: every port of every unit in one table, devices, and the jobs that change them."""
 import re
+import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 import stopbitlib as sb
@@ -26,13 +28,7 @@ def _cfg(ctx, host, cache_s=CACHE_S):
     return S.parse(text)
 
 
-def _with_dev_fields(cfg):
-    """A free device shows only its profile; adding one sets the other fields too."""
-    out = dict(cfg)
-    for n in range(1, 17):
-        for f in S.DEV_FIELDS:
-            out.setdefault(f"dev{n}.{f}", "")
-    return out
+_with_dev_fields = S.with_dev_fields
 
 
 def _want(req, only):
@@ -75,11 +71,11 @@ def _apply(ctx, req, only, title, devices=False):
     ctx.units.device(host)                                      # and a missing key
 
     def run(job):
-        fresh = _cfg(ctx, host, 0)
-        lines = _lines(_with_dev_fields(fresh) if devices else fresh, want)
-        job.step(f"sending {len(lines)} lines to {host}")
-        if lines:
-            with ctx.units.session(host) as d:
+        with ctx.units.session(host) as d:
+            fresh = _cfg(ctx, host, 0)             # read with the lock held, so nothing changes under it
+            lines = _lines(_with_dev_fields(fresh) if devices else fresh, want)
+            job.step(f"sending {len(lines)} lines to {host}")
+            if lines:
                 try:
                     sb.load_lines(d, lines)
                 finally:
@@ -92,24 +88,29 @@ def _apply(ctx, req, only, title, devices=False):
 def r_ports(ctx, req):
     def one(u):
         row = {"host": u["host"], "board": u.get("board"), "online": u["online"], "key_state": u["key_state"]}
+        if not u["online"]:
+            return {**row, "error": "offline"}      # no 10 s timeout on every read of the table
         try:
             cfg = _cfg(ctx, u["host"])
+            try:
+                st = ctx.units.get_json(u["host"], "/api/state", timeout=5, cache_s=CACHE_S)
+                live = st.get("ports") if isinstance(st, dict) else None
+            except ApiError:
+                live = None
+            out = []
+            for p in S.ports(cfg):
+                lv = live[p["n"] - 1] if isinstance(live, list) and 0 < p["n"] <= len(live) else None
+                if isinstance(lv, dict):
+                    lv = {k: lv.get(k) for k in ("state", "serial_rx", "serial_tx", "net_rx", "net_tx", "peers")}
+                else:
+                    lv = None
+                out.append({**p, "live": lv})
+            return {**row, "ports": out}
         except ApiError as e:
             return {**row, "error": e.message}
-        try:
-            st = ctx.units.get_json(u["host"], "/api/state", timeout=5, cache_s=CACHE_S)
-            live = st.get("ports") if isinstance(st, dict) else None
-        except ApiError:
-            live = None
-        out = []
-        for p in S.ports(cfg):
-            lv = live[p["n"] - 1] if isinstance(live, list) and 0 < p["n"] <= len(live) else None
-            if isinstance(lv, dict):
-                lv = {k: lv.get(k) for k in ("state", "serial_rx", "serial_tx", "net_rx", "net_tx", "peers")}
-            else:
-                lv = None
-            out.append({**p, "live": lv})
-        return {**row, "ports": out}
+        except Exception as e:
+            traceback.print_exc(file=sys.stderr)
+            return {**row, "error": f"could not read {u['host']}: {type(e).__name__}"}
     units = ctx.units.list()
     with ThreadPoolExecutor(max_workers=8) as ex:
         return 200, {"units": list(ex.map(one, units))}
@@ -161,7 +162,7 @@ def r_find(ctx, req):
     if _int(j.get("confirm"), "confirm") != port:
         raise ApiError(400, "confirm the port")
     profile = j.get("profile")
-    if not isinstance(profile, str) or not profile or "\n" in profile:
+    if not isinstance(profile, str) or not profile or any(c in profile for c in "\r\n="):
         raise ApiError(400, "profile missing")
     lo, hi = _int(j.get("from"), "from", False), _int(j.get("to"), "to", False)
     cfg = _cfg(ctx, host, 0)

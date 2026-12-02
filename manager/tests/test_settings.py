@@ -44,6 +44,13 @@ class T(unittest.TestCase):
         full = unit(4, {n: dict(d, port="1") for n in range(1, 17)})
         with self.assertRaises(ValueError):
             S.copy_port(src, 6, full, 3, True)
+    def test_copy_port_room_error_names_the_destination(self):
+        d = {"profile": "eg4-bms", "name": "bms", "label": "", "port": "6", "address": "4", "enabled": "1",
+             "controls": "0", "ids": "own", "prefix": ""}
+        src = unit(8, {1: d, 2: d}); dst = unit(4, {n: dict(d, port="1") for n in range(1, 16)})
+        with self.assertRaises(ValueError) as cm:
+            S.copy_port(src, 6, dst, 1, True, dst_name="unit-b")
+        self.assertEqual(str(cm.exception), "unit-b has room for 1 more devices, the port has 2")
 
 if __name__ == "__main__":
     unittest.main()

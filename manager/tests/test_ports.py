@@ -75,5 +75,47 @@ class T(Base):
         self.assertEqual(self.c.call("/api/devices/find", dict(base, port=2, confirm=2))[0], 200)
         self.assertEqual(self.a.find_started, ["port=2\nprofile=eg4-bms"])
 
+    def test_table_survives_a_row_that_breaks_and_skips_offline_units(self):
+        from stopbit_manager import ports as P
+        orig = P.S.ports
+        def boom(cfg):
+            raise KeyError("odd")
+        P.S.ports = boom
+        try:
+            import contextlib, io
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                st, r = self.c.call("/api/ports")
+        finally:
+            P.S.ports = orig
+        self.assertEqual(st, 200)
+        self.assertTrue(all(u["error"] and "Traceback" not in u["error"] for u in r["units"]))
+        self.assertIn("Traceback", err.getvalue())
+        with self.ctx.units.reg:
+            self.ctx.units.units[self.b.host]["seen"] = 0
+        self.ctx.units._cache.clear()
+        n = len(self.b.posts)
+        r = {u["host"]: u for u in self.c.call("/api/ports")[1]["units"]}
+        self.assertEqual(r[self.b.host]["error"], "offline"); self.assertNotIn("ports", r[self.b.host])
+        self.assertEqual(len(r[self.a.host]["ports"]), 4)
+    def test_apply_reads_settings_with_the_lock_held(self):
+        from stopbit_manager import ports as P
+        seen, orig = [], P._cfg
+        def spy(ctx, host, cache_s=P.CACHE_S):
+            seen.append(ctx.units.lock(host).locked())
+            return orig(ctx, host, cache_s)
+        P._cfg = spy
+        try:
+            j = wait_job(self.c, self.c.call("/api/ports/apply", {"host": self.a.host, "set": {"port1.baud": "19200"}})[1]["job"])
+        finally:
+            P._cfg = orig
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(seen, [False, True])
+    def test_find_refuses_line_breaks_and_equals(self):
+        self.a.settings["port2.enabled"] = "1"; self.a.settings["port2.mode"] = "modbus"
+        base = {"host": self.a.host, "port": 2, "confirm": 2, "profile": "eg4-bms"}
+        for k, v in (("profile", "x\r\nport=1"), ("profile", "a=b"), ("profile", "x\ny")):
+            self.assertEqual(self.c.call("/api/devices/find", dict(base, **{k: v}))[0], 400, (k, v))
+        self.assertEqual(self.a.find_started, [])
+
 if __name__ == "__main__":
     unittest.main()

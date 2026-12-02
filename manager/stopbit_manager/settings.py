@@ -56,7 +56,16 @@ def diff(cfg, lines):
     return out
 
 
-def copy_port(src, src_port, dst, dst_port, with_devices):
+def with_dev_fields(cfg):
+    """A free device shows only its profile; adding one sets the other fields too."""
+    out = dict(cfg)
+    for n in range(1, 17):
+        for f in DEV_FIELDS:
+            out.setdefault(f"dev{n}.{f}", "")
+    return out
+
+
+def copy_port(src, src_port, dst, dst_port, with_devices, dst_name="the target unit"):
     """Lines that make dst's port dst_port like src's src_port (the unit's own address is not copied)."""
     pre, out = f"port{src_port}.", {}
     taken = {g.get("local_port") for n, g in _group(dst, "port").items() if n != dst_port}
@@ -71,7 +80,7 @@ def copy_port(src, src_port, dst, dst_port, with_devices):
         mine = [d for d in _group(src, "dev").items() if d[1].get("profile") and d[1].get("port") == str(src_port)]
         free = free_devices(dst)
         if len(free) < len(mine):
-            raise ValueError(f"the target unit has room for {len(free)} more devices, the port has {len(mine)}")
+            raise ValueError(f"{dst_name} has room for {len(free)} more devices, the port has {len(mine)}")
         for (_, g), slot in zip(mine, free):
             for f, v in g.items():
                 out[f"dev{slot}.{f}"] = v
