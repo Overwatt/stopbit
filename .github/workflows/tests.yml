@@ -51,6 +51,9 @@ jobs:
           python3 tests/test_install.py 127.0.0.1:8541
           python3 tests/test_metrics_http.py 127.0.0.1:8541
           python3 tests/test_nokey.py 127.0.0.1:8541 default
+          (cd manager/tests && STOPBIT_SIM=127.0.0.1:8541 python3 -m unittest test_sim -v)
+      - name: Manager page crypto
+        run: node manager/tests/crypto_kat.mjs
       - name: Simulator without an update key
         run: |
           pkill n540sim || true
