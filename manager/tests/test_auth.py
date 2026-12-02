@@ -16,7 +16,7 @@ def start(tmp, env=None):
 
 class T(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))     # removed after tearDown
         self.srv, self.ctx, self.url = start(self.tmp)
     def tearDown(self):
         self.srv.shutdown(); self.srv.server_close()
@@ -159,13 +159,14 @@ class T(unittest.TestCase):
     def test_damaged_app_json_fails_closed(self):
         from stopbit_manager.auth import Auth, AuthError
         from stopbit_manager.store import Store, StoreError
-        d = tempfile.mkdtemp()
+        d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
         self.assertFalse(Auth(Store(d)).password_set())            # missing file: first-password state
         p = os.path.join(d, "app.json")
         for bad in (b'{"salt": "ab', b"\xff\xfe", b'{"salt": "zz", "key": null}',
                     json.dumps({"salt": "ab" * 16, "key": "xy"}).encode(),
                     json.dumps({"key": "ab" * 32}).encode(), json.dumps({"salt": "ab" * 16, "key": "ab" * 32, "x": 1}).encode()[:-3]):
-            open(p, "wb").write(bad)
+            with open(p, "wb") as f:
+                f.write(bad)
             with self.assertRaises(AuthError) as cm:
                 Auth(Store(d))
             self.assertIn("delete app.json", str(cm.exception))
@@ -233,9 +234,10 @@ class T(unittest.TestCase):
     def test_null_app_json_is_damage(self):
         from stopbit_manager.auth import Auth, AuthError
         from stopbit_manager.store import Store
-        d = tempfile.mkdtemp()
+        d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
         for bad in ("null", "[]", "5"):
-            open(os.path.join(d, "app.json"), "w").write(bad)
+            with open(os.path.join(d, "app.json"), "w") as f:
+                f.write(bad)
             with self.assertRaises(AuthError):
                 Auth(Store(d))
 

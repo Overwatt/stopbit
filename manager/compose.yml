@@ -2,6 +2,7 @@ services:
   stopbit-manager:
     image: ghcr.io/OWNER/stopbit-manager:latest   # set OWNER before deploying: the GitHub account the repository is under, in lower case. The package starts private: make it public once (package settings, visibility) or add a ghcr.io registry login in Portainer
     restart: unless-stopped
+    init: true                         # a minimal init as PID 1: signals forwarded, exited children reaped
     ports:
       - "8080:8080"
     environment:

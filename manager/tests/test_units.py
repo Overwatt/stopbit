@@ -1,4 +1,4 @@
-import json, tempfile, unittest
+import json, pathlib, tempfile, unittest
 import paths  # noqa: F401
 import stopbitlib as sb
 from fakeunit import FakeUnit
@@ -34,10 +34,11 @@ class Pure(unittest.TestCase):
             self.assertFalse(U.identify({**ok, k: v}), k)
     def test_damaged_files_refused(self):
         for name in ("keys.json", "units.json"):
-            d = tempfile.mkdtemp(); open(d + "/" + name, "w").write("{not json")
+            d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
+            pathlib.Path(d, name).write_text("{not json")
             with self.assertRaises(StoreError):
                 U.Units(Store(d))
-            self.assertEqual(open(d + "/" + name).read(), "{not json")
+            self.assertEqual(pathlib.Path(d, name).read_text(), "{not json")
     def test_invalid_tables_refused_naming_the_file(self):
         bad = {"keys.json": ([], "x", {"h": 5}, {"h": "ab"}, {"h": "zz" * 32}, {"h": "AB" * 32}, {"h": None}),
                "units.json": ([], "x", {"h": "x"}, {"h": {}}, {"h": {"host": "h"}}, {"h": {"addr": "a"}},
@@ -45,13 +46,13 @@ class Pure(unittest.TestCase):
         for name, values in bad.items():
             for v in values:
                 with tempfile.TemporaryDirectory() as d:
-                    open(d + "/" + name, "w").write(json.dumps(v))
+                    pathlib.Path(d, name).write_text(json.dumps(v))
                     with self.assertRaises(StoreError, msg=(name, v)) as cm:
                         U.Units(Store(d))
                     self.assertIn(name, str(cm.exception))
         with tempfile.TemporaryDirectory() as d:
-            open(d + "/keys.json", "w").write(json.dumps({"h": "ab" * 32}))
-            open(d + "/units.json", "w").write(json.dumps({"h": {"host": "h", "addr": "10.20.0.5", "board": None}}))
+            pathlib.Path(d, "keys.json").write_text(json.dumps({"h": "ab" * 32}))
+            pathlib.Path(d, "units.json").write_text(json.dumps({"h": {"host": "h", "addr": "10.20.0.5", "board": None}}))
             self.assertEqual([u["host"] for u in U.Units(Store(d)).list()], ["h"])
 
 def steal_first(unit, when=lambda path: True):
@@ -70,11 +71,12 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.a = FakeUnit(ports=4, board="n540").__enter__()
         self.b = FakeUnit(ports=8, board="n580", update_key=False).__enter__()
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))     # removed after tearDown
         self.srv, self.ctx, self.url = start(self.tmp, {"STOPBIT_SCAN": f"{self.a.addr},{self.b.addr}"})
         self.c = AppClient(self.url); self.c.set_password("app-password-1"); self.c.sign_in("app-password-1")
     def tearDown(self):
-        self.srv.shutdown(); self.a.__exit__(None, None, None); self.b.__exit__(None, None, None)
+        self.srv.shutdown(); self.srv.server_close()
+        self.a.__exit__(None, None, None); self.b.__exit__(None, None, None)
 
     def add_key(self, u, pw):
         st, r = self.c.call("/api/units/salt", {"host": u.host}); self.assertEqual(st, 200, r)
@@ -92,7 +94,7 @@ class WithUnits(Base):
         self.assertEqual(self.add_key(self.a, "wrong")[0], 400)
         self.assertEqual(self.add_key(self.a, "pw-unit")[0], 200)
         self.assertEqual({u["host"]: u for u in self.c.call("/api/units")[1]["units"]}[self.a.host]["key_state"], "ok")
-        self.assertNotIn("pw-unit", open(self.tmp + "/keys.json").read())
+        self.assertNotIn("pw-unit", pathlib.Path(self.tmp, "keys.json").read_text())
 
     def test_key_refused_later_marks_needs_password(self):
         self.c.call("/api/units/scan"); self.add_key(self.a, "pw-unit")
@@ -128,7 +130,7 @@ class WithUnits(Base):
         self.assertTrue(self.ctx.units.list()[0]["online"])
         self.c.call("/api/units/remove", {"host": self.a.host})
         self.assertEqual(self.ctx.units.list(), [])
-        self.assertEqual(open(self.tmp + "/keys.json").read().count(self.a.host), 0)
+        self.assertEqual(pathlib.Path(self.tmp, "keys.json").read_text().count(self.a.host), 0)
 
 
 class Tracking(Base):
@@ -145,8 +147,8 @@ class Tracking(Base):
         r = self.rows()
         self.assertEqual(list(r), ["renamed-unit"])
         self.assertEqual((r["renamed-unit"]["key_state"], r["renamed-unit"]["added"]), ("ok", "scan"))
-        self.assertNotIn(old, open(self.tmp + "/keys.json").read())
-        self.assertIn("renamed-unit", open(self.tmp + "/keys.json").read())
+        self.assertNotIn(old, pathlib.Path(self.tmp, "keys.json").read_text())
+        self.assertIn("renamed-unit", pathlib.Path(self.tmp, "keys.json").read_text())
         self.assertEqual(self.ctx.units.call("renamed-unit", "POST", "/api/check"), b"{}")
 
     def test_mac_conflict_blocks_and_clears(self):

@@ -47,7 +47,7 @@ unit or changes the app with an HMAC over a single-use nonce, the method, the pa
 body's SHA-256 (the gateways' scheme). The password never crosses the network; there are no
 cookies, so other sites cannot ride on a session. Requests that only read public facts (the
 page itself, `/nonce`, `/api/login`) are unsigned. A wrong signature costs a 1-second delay
-and is counted; at most one check runs at a time. Forgotten password: delete `app.key` in
+and is counted; at most one check runs at a time. Forgotten password: delete `app.json` in
 the volume and restart (documented); unit keys stay.
 
 Every call to the app's API (`/api/...`) is a signed POST, reads included, so the unit list,

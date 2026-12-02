@@ -1,5 +1,9 @@
 """The manager against the real web server and firmware library (tests/sim/run.sh).
-   STOPBIT_SIM=127.0.0.1:8541 python3 -m unittest test_sim   (from manager/tests; RESTARTS the simulator once)"""
+   STOPBIT_SIM=127.0.0.1:8541 python3 -m unittest test_sim   (from manager/tests; RESTARTS the simulator once)
+
+The simulator has no /api/config or /api/state (and stubs /api/settings and /api/devices), so the
+ports, devices and restore paths are covered by the fake unit (fakeunit.py) only; this test covers
+the scan, the key check, a backup, and a firmware install and confirm."""
 import hashlib, hmac, os, tempfile, unittest
 import paths  # noqa: F401
 import stopbitlib as sb
@@ -24,7 +28,7 @@ class Sim(unittest.TestCase):
     def test_end_to_end(self):
         d = n540.Device(SIM)
         sim_password(d, "sim-web-pw-1")                  # with the update key, as tools/n540.py passwd does
-        tmp = tempfile.mkdtemp()
+        tmp = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
         srv, ctx, url = start(tmp, {"STOPBIT_SCAN": SIM})
         try:
             c = AppClient(url); c.set_password("app-password-1"); c.sign_in("app-password-1")

@@ -11,7 +11,8 @@ class AppClient:
             with urllib.request.urlopen(rq, timeout=30) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
-            return e.code, e.read()
+            with e:
+                return e.code, e.read()
     def get_json(self, path):
         st, b = self._req("GET", path)
         return st, json.loads(b) if b else None

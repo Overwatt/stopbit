@@ -1,0 +1,7 @@
+# The build context of manager/Dockerfile is the repository root. BuildKit reads
+# manager/Dockerfile.dockerignore (only the app's files go in); the legacy builder reads only this
+# file, so at least keep keys, flash dumps, working notes and build trees out of the context.
+secrets/
+dumps/
+.superpowers/
+build*/
