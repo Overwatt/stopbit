@@ -714,7 +714,7 @@ if __name__ == "__main__":
   - `/api/ports {}` → `{"units": [{"host","board","online","key_state","ports":[{…settings…, "live": {state, serial_rx, serial_tx, net_rx, net_tx, peers} | null}]}]}` (settings from `/api/settings` cached 5 s; live from `/api/state` cached 5 s; a unit that does not answer has `"error"` and no ports).
   - `/api/ports/preview {"host","set":{key: value}}` → `{"lines":[…],"diff":[…]}` (only `portN.` keys allowed, else 400).
   - `/api/ports/apply {"host","set"}` → `{"job": id}`; the job: recompute lines against fresh settings, `stopbitlib.load_lines` via `units.device(host)` under the unit lock, then refresh the cache; result `{"applied": n_lines}`.
-  - `/api/devices {"host"}` → `/api/devices` of the unit plus `"listen_only": [port numbers]` (from settings).
+  - `/api/devices {"host"}` → `/api/devices` of the unit (real shape: `profiles` are id strings, `scan`, `find`, `line_use` (always 4 values in the firmware), `devices` entries keyed `n`) plus `"listen_only": [port numbers]` (from settings).
   - `/api/devices/preview` and `/api/devices/apply` → as ports, but only `devN.` keys; removing a device is `{"devN.profile": ""}`.
   - `/api/devices/find {"host","port","profile","from","to","confirm"}`: `confirm` must equal `port` (else 400 `confirm the port`); port `listen_only=1` → 409 `port N is listen-only: the app does not transmit there`; then signed `POST /api/devices/find` with body `port=N\nprofile=ID` (+ `\nfrom=A\nto=B` when given) → `{"started": true}`.
   - `/api/jobs/get {"id"}` → the job.
@@ -806,7 +806,9 @@ class T(WithUnits):
         j = wait_job(self.c, self.c.call("/api/ports/apply", {"host": self.b.host, "set": {"port1.baud": "5"}})[1]["job"])
         self.assertEqual(j["state"], "failed"); self.assertIn("baud out of range", j["error"])
     def test_find_rules(self):
-        self.a.settings["port1.listen_only"] = "1"
+        for k, v in (("port1.listen_only", "1"), ("port1.enabled", "1"), ("port1.mode", "modbus"),
+                     ("port2.enabled", "1"), ("port2.mode", "modbus")):
+            self.a.settings[k] = v
         base = {"host": self.a.host, "profile": "eg4-bms"}
         self.assertEqual(self.c.call("/api/devices/find", dict(base, port=2, confirm=1))[0], 400)
         self.assertEqual(self.c.call("/api/devices/find", dict(base, port=1, confirm=1))[0], 409)
