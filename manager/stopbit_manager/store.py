@@ -15,9 +15,9 @@ def check_format(store):
     """format.json says which layout the data directory holds. Data with none is from before it
     was recorded, which is format 1, and is marked so. A newer format is refused (an older app
     would misread the files and could write them back wrong), as is a damaged record of it."""
-    p = store.path("format.json")
-    rec = store.read("format.json")                     # damaged: StoreError, naming the file
-    if rec is None:
+    p, missing = store.path("format.json"), object()
+    rec = store.read("format.json", missing)            # damaged: StoreError, naming the file
+    if rec is missing:                                  # (a file holding null is not missing: invalid)
         store.write("format.json", {"format": FORMAT})
         return
     n = rec.get("format") if isinstance(rec, dict) else None

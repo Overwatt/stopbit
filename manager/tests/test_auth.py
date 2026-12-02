@@ -41,6 +41,20 @@ class T(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("stopbit_manager: STOPBIT_SCAN", p.stderr)
 
+    @unittest.skipIf(os.geteuid() == 0, "root can write a read-only directory")
+    def test_unwritable_data_stops_the_app_with_a_message(self):
+        import subprocess, sys
+        d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
+        os.chmod(d, 0o500)
+        self.addCleanup(os.chmod, d, 0o700)
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        env = {"PATH": os.environ.get("PATH", ""), "STOPBIT_DATA": d, "STOPBIT_PORT": "0", "STOPBIT_HOST": "127.0.0.1",
+               "PYTHONPATH": os.pathsep.join([os.path.join(root, "manager"), os.path.join(root, "tools")])}
+        p = subprocess.run([sys.executable, "-m", "stopbit_manager"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIn(f"stopbit_manager: cannot use the data directory {d}", p.stderr)
+
     def test_first_password_then_signed_only(self):
         c = AppClient(self.url)
         st, a = c.get_json("/api/app")
@@ -126,6 +140,10 @@ class T(unittest.TestCase):
         for host in ("manager.lan:8080", "MANAGER.lan", "manager.lan.", "gw-a"):
             self.assertEqual(self._req("GET", "/", host)[0], 200, host)
         self.assertEqual(self._req("GET", "/", "other.lan")[0], 421)
+        # Docker service names may have underscores, and browsers send them
+        self.srv.shutdown(); self.srv.server_close()
+        self.srv, self.ctx, self.url = start(self.tmp, {"STOPBIT_HOSTS": "stopbit_manager"})
+        self.assertEqual(self._req("GET", "/", "stopbit_manager:8080")[0], 200)
 
     def test_bad_hosts_setting_stops_the_app(self):
         for bad in ("http://manager.lan", "manager.lan:8080", "a b", "*.lan", "a..b", "-a.lan"):
@@ -162,9 +180,13 @@ class T(unittest.TestCase):
         self.assertIsNotNone(self._verify(n))
         self.assertIsNone(self._verify(n))          # used once only
         self.assertIsNone(self._verify(n.upper()))  # nor in another spelling
+        # an expired nonce made to look new: only the MAC over its time can tell
         n = a.new_nonce()
-        later = format(int(n[:8], 16) + 100, "08x") + n[8:]   # its age changed: no longer ours
-        self.assertIsNone(self._verify(later))
+        a.clock = lambda: now + 500
+        renewed = format(int(now + 500 - a._t0), "08x") + n[8:]
+        self.assertIsNone(self._verify(renewed))
+        self.assertIsNotNone(self._verify(a.new_nonce()))       # while a real one made now passes
+        a.clock = time.monotonic
         self.assertIsNone(self._verify("0" * 32))
         self.assertIsNone(self._verify("not hex at all"))
         self.assertEqual(len({a.new_nonce() for _ in range(1000)}), 1000)
@@ -333,7 +355,7 @@ class T(unittest.TestCase):
         ctx_for(d)
         self.assertEqual(fmt(d), {"format": 1})
         # a newer app's data, or a damaged record of it: the app does not start, nothing is written
-        for bad, why in (('{"format": 2}', "newer"), ("{x", "damaged"), ('{"format": "1"}', "not valid"),
+        for bad, why in (('{"format": 2}', "newer"), ("{x", "damaged"), ('{"format": "1"}', "not valid"), ("null", "not valid"),
                          ('{"format": true}', "not valid"), ('{"format": 0}', "not valid"), ("[]", "not valid")):
             d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
             with open(os.path.join(d, "format.json"), "w") as f:

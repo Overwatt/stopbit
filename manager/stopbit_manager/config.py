@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass, field
 
 WEB_DEFAULT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
-HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+# Underscores too: Docker service names have them, and browsers send them.
+HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*")
 
 
 def _hosts(env):

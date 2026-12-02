@@ -79,8 +79,15 @@ reverse proxy in front.
 The app refuses requests the browser marks `Sec-Fetch-Site: cross-site` or `same-site`, so a
 page on another site cannot drive it. A reverse proxy must pass the requests from the page
 through unchanged, as same-origin: serve the app on its own host name and do not rewrite or add
-that header. A proxy that passes the browser's `Host` on (Caddy and Traefik do; nginx does with
-`proxy_set_header Host $host`) needs that name in `STOPBIT_HOSTS`.
+that header.
+
+The name check (`STOPBIT_HOSTS`) protects the app behind a proxy only if the proxy passes the
+browser's `Host` on: Caddy and Traefik do, nginx does with `proxy_set_header Host $host`. List
+the proxy's name for the app in `STOPBIT_HOSTS`. nginx's default instead sends the address it
+forwards to (`proxy_pass http://10.0.0.5:8080` sends `Host: 10.0.0.5:8080`), which the app always
+accepts, so a page reaching the proxy under any name would get through. A proxy that rewrites
+`Host` must refuse other names itself: in nginx, a `server_name` for the app and a default server
+that answers everything else with 444.
 
 Bodies are limited: a firmware upload up to 4 MiB, every other request 64 KiB. A reverse proxy
 must allow 4 MiB bodies (nginx's default is 1 MB: set `client_max_body_size 4m`).
