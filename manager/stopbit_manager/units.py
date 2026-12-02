@@ -195,7 +195,9 @@ class Units:
                         self.store.write("keys.json", keys, secret=True)
                         self.keys = keys
                     del self.units[other]
-                    self._locks.pop(other, None)
+                    lk = self._locks.pop(other, None)
+                    if lk is not None:              # a change under way under the old name holds it still
+                        self._locks[host] = lk
                 elif not allow_add:
                     return None
                 else:
@@ -390,12 +392,15 @@ class Units:
     def session(self, host, wait=0):
         """Hold the unit's lock and yield its signed Device (a UnitDevice: a 401 is tried once more
         with a fresh nonce). Errors raised inside map as call() maps them: a key refused twice marks
-        the unit, other gateway errors are 502, a silent unit 504."""
-        d = self.device(host)
-        lk = self.lock(host)
+        the unit, other gateway errors are 502, a silent unit 504. The lock is taken before the unit's
+        record is read: a rename meanwhile moves the lock with the record, and this name is then unknown."""
+        with self.reg:
+            self._addr(host)                                # an unknown name gets 404, and no lock
+            lk = self._locks.setdefault(host, threading.Lock())
         if not lk.acquire(timeout=wait):
             raise ApiError(409, f"{host} is busy with another change")
         try:
+            d = self.device(host)
             yield d
         except sb.GatewayError as e:
             if e.status == 401:

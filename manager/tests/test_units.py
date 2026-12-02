@@ -151,6 +151,16 @@ class Tracking(Base):
         self.assertIn("renamed-unit", pathlib.Path(self.tmp, "keys.json").read_text())
         self.assertEqual(self.ctx.units.call("renamed-unit", "POST", "/api/check"), b"{}")
 
+    def test_a_change_under_the_old_name_holds_off_one_under_the_new(self):
+        self.keyed()
+        with self.ctx.units.session(self.a.host):           # a change is under way...
+            self.a.host = "renamed-unit"
+            self.ctx.units.poll_once()                       # ...when the unit is seen renamed
+            with self.assertRaises(Exception) as cm:
+                self.ctx.units.call("renamed-unit", "POST", "/api/check")
+            self.assertIn("busy", str(cm.exception))
+        self.assertEqual(self.ctx.units.call("renamed-unit", "POST", "/api/check"), b"{}")
+
     def test_mac_conflict_blocks_and_clears(self):
         self.keyed()
         with FakeUnit(host=self.a.host) as other:
