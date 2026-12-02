@@ -93,7 +93,11 @@ The app installs application images only, chosen by board (N540 or N580). It nev
 holds an update key, because that would hand it loader-level control too. A unit that has an
 update key shows a warning before an install: the file must come from a build made with your
 key, or `tools/n540.py update` stops working for that unit. Loader updates are not done from
-here: they need the update key, so use `tools/n540.py` (see the main README).
+here: they need the update key, so use `tools/n540.py` (see the main README). A unit started in
+its loader is not updated from here either, for the same reason.
+
+The library holds each version once: uploading a version it has with different contents is
+refused (delete the old one first); uploading the same file again changes nothing.
 
 ## Without Docker (development)
 

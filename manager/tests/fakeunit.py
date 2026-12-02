@@ -25,6 +25,7 @@ class FakeUnit:
         self.key = sb.derive(password, self.salt)
         self.mac = "02:00:00:" + ":".join(f"{b:02x}" for b in os.urandom(3))
         self.version, self.boots, self.running_slot, self.confirmed = version, 1, 0, True
+        self.mode = "app"                 # "loader": as a unit started in its loader reports itself
         self.listen_only = set()          # port numbers the find-devices command refuses
         self.posts, self.find_started = [], []
         self.fail_next_config = None
@@ -194,7 +195,7 @@ class FakeUnit:
 
     def get(self, path):
         if path == "/status":
-            return 200, {"mode": "app", "version": self.version, "host": self.host, "mac": self.mac,
+            return 200, {"mode": self.mode, "version": self.version, "host": self.host, "mac": self.mac,
                          "ip": self.addr.split(":")[0], "boots": self.boots,
                          "running_slot": self.running_slot, "slots": self.slots}
         if path == "/nonce":

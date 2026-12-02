@@ -13,6 +13,7 @@ MAX_IMAGE = 2 * 1024 * 1024
 VERSION = re.compile(r"[\w.+-]{1,24}", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}")
 NOT_APP = "not a Stopbit app image (loader images are installed with tools/n540.py)"
+IN_LOADER = "is in its loader: update it with tools/n540.py"
 
 
 def _version(v):
@@ -48,12 +49,16 @@ class Firmware:
             names = os.listdir(self.store.path("firmware", board))
         except FileNotFoundError:
             names = []
-        for n in names:
-            if n.endswith(".bin") and n[:-4] != version and n[:-4].lower() == version.lower():
-                with open(self.store.path("firmware", board, n), "rb") as f:
-                    if f.read() == img:
-                        return {"board": board, "version": n[:-4], "size": len(img), "sha": sha}
-                raise ApiError(400, f"a file named {n[:-4]} is already in the library")
+        for n in names:                    # a version is in the library once, whatever its case
+            if not n.endswith(".bin") or n[:-4].lower() != version.lower():
+                continue
+            with open(self.store.path("firmware", board, n), "rb") as f:
+                if f.read() == img:        # the same file again: the entry already there
+                    return {"board": board, "version": n[:-4], "size": len(img), "sha": sha}
+            if n[:-4] == version:
+                raise ApiError(409, f"version {version} is already in the library with different contents; "
+                                    "delete it first")
+            raise ApiError(409, f"a file named {n[:-4]} is already in the library; delete it first")
         self.store.write_bytes(self._rel(board, version), img)
         return {"board": board, "version": version, "size": len(img), "sha": sha}
 
@@ -116,15 +121,19 @@ class Firmware:
                 or len(set(hosts)) != len(hosts)):
             raise ApiError(400, "hosts must be a list of unit names, each once")
         with self.units.reg:
-            known = {h: (self.units.units.get(h) or {}).get("board") for h in hosts if h in self.units.units}
+            known = {h: dict(self.units.units[h]) for h in hosts if h in self.units.units}
         for h in hosts:
             if h not in known:
                 raise ApiError(400, f"{h} is not a unit the manager knows")
-            if known[h] is None:
+            if known[h].get("mode", "app") != "app":
+                raise ApiError(409, f"{h} {IN_LOADER}")
+            b = known[h].get("board")
+            if b is None:
                 raise ApiError(400, f"{h}: board unknown")
-            if known[h] != board:
-                raise ApiError(400, f"{h} is an {known[h].upper()}; this file is for the {board.upper()}")
+            if b != board:
+                raise ApiError(400, f"{h} is an {b.upper()}; this file is for the {board.upper()}")
         img = self._read(board, version)
+        want = sb.image_identity(img)["version"]          # what the unit will report, not the file's name
         for h in hosts:
             self.units.device(h)                          # a missing or refused key now, not in the job
 
@@ -133,16 +142,19 @@ class Firmware:
                 try:
                     with self.units.session(host) as d:
                         job.step(f"installing on {host}")
-                        before = d.get_json("/status")["boots"]
+                        st = d.get_json("/status")
+                        if st.get("mode") != "app":
+                            raise ApiError(409, f"it {IN_LOADER}")
                         slot = sb.install_app(d, img)
                         job.step(f"waiting for {host} to restart")
-                        sb.confirm_started(d, version, slot, before)
+                        sb.confirm_started(d, want, slot, st["boots"])
                 except Exception as e:
                     msg = str(getattr(e, "message", None) or e) or type(e).__name__
                     raise RuntimeError(f"{host}: {msg}") from None
                 finally:
                     self.units.forget(host)
-                job.step(f"{host} runs {version}, kept")
+                self.units.refresh(host)                  # version and slot right at once, not at the next poll
+                job.step(f"{host} runs {want}, kept")
             job.done({"installed": list(hosts)})
         return self.jobs.start(f"Install {version} on {', '.join(hosts)}", run)
 
@@ -173,6 +185,7 @@ class Firmware:
                 raise RuntimeError(f"{host}: {msg}") from None
             finally:
                 self.units.forget(host)
+            self.units.refresh(host)
             job.step(f"{host} runs {want}, kept")
             job.done({"version": want})
         return self.jobs.start(f"Roll {host} back to {want}", run)

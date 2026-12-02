@@ -224,6 +224,16 @@ class Units:
                 return False
         return self._merge(rec, "scan") is not None
 
+    def refresh(self, host):
+        """Read a known unit's /status now and fold it into its record (after an install or a
+        rollback, so its version and slot are right at once). Never adds a unit."""
+        with self.reg:
+            u = self.units.get(host)
+            addr = u["addr"] if u else None
+        rec = self._probe(addr, 3.0, login=False) if addr else None
+        if rec:
+            self._merge(rec, "scan")
+
     def scan(self, addresses, workers=32, timeout=1.0):
         found = 0
         with ThreadPoolExecutor(max_workers=workers) as ex:

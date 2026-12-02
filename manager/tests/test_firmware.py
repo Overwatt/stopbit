@@ -107,9 +107,9 @@ class T(Base):
         self.assertEqual(a[0], 200)
         other = image(b"N5AP", "v2") + b"x"
         st, r = self.c.call("/api/firmware/upload", body=other)
-        self.assertEqual(st, 400); self.assertIn("a file named V2 is already in the library", str(r))
+        self.assertEqual(st, 409); self.assertIn("a file named V2 is already in the library", str(r))
         same = bytearray(image(b"N5AP", "V2")); same[0x2A8:0x2AA] = b"v2"      # differs only in case, different bytes
-        self.assertEqual(self.c.call("/api/firmware/upload", body=bytes(same))[0], 400)
+        self.assertEqual(self.c.call("/api/firmware/upload", body=bytes(same))[0], 409)
         self.assertEqual([i["version"] for i in self.c.call("/api/firmware")[1]["library"]["n540"]], ["V2"])
         self.assertEqual(up(self.c, b"N5AP", "V2")[0], 200)
 
@@ -120,6 +120,54 @@ class T(Base):
         self.assertEqual((r[0], r[1]["version"]), (200, "V2"))
         self.assertEqual(os.listdir(self.tmp + "/firmware/n540"), ["V2.bin"])
 
+
+    def rec(self, host):
+        return {u["host"]: u for u in self.ctx.units.list()}[host]
+
+    def test_unit_in_its_loader_is_refused(self):
+        up(self.c, b"N5AP", "v2")
+        ok = {"hosts": [self.a.host], "board": "n540", "version": "v2"}
+        with self.ctx.units.reg:
+            self.ctx.units.units[self.a.host]["mode"] = "loader"
+        st, r = self.c.call("/api/firmware/install", ok)
+        self.assertEqual((st, r["error"]), (409, f"{self.a.host} is in its loader: update it with tools/n540.py"))
+        with self.ctx.units.reg:
+            self.ctx.units.units[self.a.host]["mode"] = "app"
+        self.a.mode = "loader"                                  # it went there since the last poll
+        j = wait_job(self.c, self.c.call("/api/firmware/install", ok)[1]["job"], 200)
+        self.assertEqual(j["state"], "failed"); self.assertIn("is in its loader: update it with tools/n540.py", j["error"])
+        self.assertEqual(self.a.version, "fake-1"); self.assertNotIn("/install", [p for p, _ in self.a.posts])
+        self.assertEqual(self.rec(self.a.host)["key_state"], "ok")
+
+    def test_install_confirms_the_version_inside_the_image(self):
+        self.ctx.firmware.store.write_bytes("firmware/n540/V2.bin", image(b"N5AP", "v2"))   # name and version differ
+        j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n540", "version": "V2"})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual((self.a.version, self.a.confirmed), ("v2", True))
+        self.assertIn(f"{self.a.host} runs v2, kept", j["steps"])
+
+    def test_same_version_with_other_contents_is_refused(self):
+        self.assertEqual(up(self.c, b"N5AP", "v2")[0], 200)
+        path = self.tmp + "/firmware/n540/v2.bin"
+        before = os.stat(path).st_mtime_ns
+        st, r = self.c.call("/api/firmware/upload", body=image(b"N5AP", "v2") + b"x")
+        self.assertEqual((st, r["error"]), (409, "version v2 is already in the library with different contents; delete it first"))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), image(b"N5AP", "v2"))
+        r = up(self.c, b"N5AP", "v2")                          # the same bytes again: the entry there
+        self.assertEqual((r[0], r[1]["version"], os.stat(path).st_mtime_ns), (200, "v2", before))
+
+    def test_record_is_fresh_after_install_and_rollback(self):
+        up(self.c, b"N5AP", "v2")                               # (tests run no poller: only the job can update it)
+        j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n540", "version": "v2"})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        r = self.rec(self.a.host)
+        self.assertEqual((r["version"], r["slot"], r["boots"]), ("v2", 1, self.a.boots))
+        old = next(i for i in self.c.call("/api/firmware")[1]["units"] if i["host"] == self.a.host)["kept"]
+        sha = next(i["sha"] for i in old if i["version"] == "fake-1")
+        j = wait_job(self.c, self.c.call("/api/firmware/rollback", {"host": self.a.host, "sha": sha})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual((self.rec(self.a.host)["version"], self.rec(self.a.host)["slot"]), ("fake-1", 0))
 
 if __name__ == "__main__":
     unittest.main()
