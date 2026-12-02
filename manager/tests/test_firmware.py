@@ -88,6 +88,38 @@ class T(Base):
         self.assertEqual(j["state"], "done", j)
         self.assertEqual((self.a.version, self.a.confirmed), ("fake-1", True))
 
+    def test_bad_types_are_400(self):
+        up(self.c, b"N5AP", "v2")
+        ok = {"hosts": [self.a.host], "board": "n540", "version": "v2"}
+        for k, v in (("hosts", [[1]]), ("hosts", [1]), ("hosts", [""]), ("hosts", [self.a.host, self.a.host]),
+                     ("hosts", {"a": 1}), ("board", ["n540"]), ("board", {}), ("version", 5), ("version", ["v2"])):
+            self.assertEqual(self.c.call("/api/firmware/install", dict(ok, **{k: v}))[0], 400, (k, v))
+        for k, v in (("host", 5), ("host", [1]), ("host", ""), ("sha", 5), ("sha", ["a"]), ("sha", None)):
+            self.assertEqual(self.c.call("/api/firmware/rollback", dict({"host": self.a.host, "sha": "0" * 64}, **{k: v}))[0], 400, (k, v))
+        for k, v in (("board", ["n540"]), ("version", 5), ("version", None)):
+            self.assertEqual(self.c.call("/api/firmware/delete", dict({"board": "n540", "version": "v2"}, **{k: v}))[0], 400, (k, v))
+        for path in ("/api/firmware/install", "/api/firmware/rollback", "/api/firmware/delete"):
+            self.assertEqual(self.c.call(path, body=b"[1]")[0], 400, path)
+            self.assertEqual(self.c.call(path, body=b'"x"')[0], 400, path)
+
+    def test_versions_differing_in_case_collide(self):
+        a = up(self.c, b"N5AP", "V2")
+        self.assertEqual(a[0], 200)
+        other = image(b"N5AP", "v2") + b"x"
+        st, r = self.c.call("/api/firmware/upload", body=other)
+        self.assertEqual(st, 400); self.assertIn("a file named V2 is already in the library", str(r))
+        same = bytearray(image(b"N5AP", "V2")); same[0x2A8:0x2AA] = b"v2"      # differs only in case, different bytes
+        self.assertEqual(self.c.call("/api/firmware/upload", body=bytes(same))[0], 400)
+        self.assertEqual([i["version"] for i in self.c.call("/api/firmware")[1]["library"]["n540"]], ["V2"])
+        self.assertEqual(up(self.c, b"N5AP", "V2")[0], 200)
+
+    def test_identical_bytes_in_other_case_return_the_existing_entry(self):
+        up(self.c, b"N5AP", "V2")
+        self.ctx.firmware.store.write_bytes("firmware/n540/V2.bin", image(b"N5AP", "v2"))   # same bytes as a "v2" upload
+        r = up(self.c, b"N5AP", "v2")
+        self.assertEqual((r[0], r[1]["version"]), (200, "V2"))
+        self.assertEqual(os.listdir(self.tmp + "/firmware/n540"), ["V2.bin"])
+
 
 if __name__ == "__main__":
     unittest.main()

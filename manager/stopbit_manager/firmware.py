@@ -23,7 +23,7 @@ def _version(v):
 
 
 def _board(b):
-    if b not in BOARDS:
+    if not isinstance(b, str) or b not in BOARDS:
         raise ApiError(400, "board must be n540 or n580")
     return b
 
@@ -43,8 +43,19 @@ class Firmware:
         if len(img) > MAX_IMAGE:
             raise ApiError(400, "image is larger than 2 MiB")
         board, version = ident["board"], _version(ident["version"])
+        sha = hashlib.sha256(img).hexdigest()
+        try:
+            names = os.listdir(self.store.path("firmware", board))
+        except FileNotFoundError:
+            names = []
+        for n in names:
+            if n.endswith(".bin") and n[:-4] != version and n[:-4].lower() == version.lower():
+                with open(self.store.path("firmware", board, n), "rb") as f:
+                    if f.read() == img:
+                        return {"board": board, "version": n[:-4], "size": len(img), "sha": sha}
+                raise ApiError(400, f"a file named {n[:-4]} is already in the library")
         self.store.write_bytes(self._rel(board, version), img)
-        return {"board": board, "version": version, "size": len(img), "sha": hashlib.sha256(img).hexdigest()}
+        return {"board": board, "version": version, "size": len(img), "sha": sha}
 
     def _read(self, board, version):
         try:
@@ -101,9 +112,9 @@ class Firmware:
     # -- install
     def install(self, hosts, board, version):
         _board(board), _version(version)
-        if (not isinstance(hosts, list) or not hosts or len(set(hosts)) != len(hosts)
-                or not all(isinstance(h, str) and h for h in hosts)):
-            raise ApiError(400, "choose one or more units")
+        if (not isinstance(hosts, list) or not hosts or not all(isinstance(h, str) and h for h in hosts)
+                or len(set(hosts)) != len(hosts)):
+            raise ApiError(400, "hosts must be a list of unit names, each once")
         with self.units.reg:
             known = {h: (self.units.units.get(h) or {}).get("board") for h in hosts if h in self.units.units}
         for h in hosts:
@@ -168,6 +179,8 @@ class Firmware:
 
 
 def _req(req, *names):
+    if not isinstance(req.json, dict):
+        raise ApiError(400, "the request body must be a JSON object")
     out = []
     for n in names:
         v = req.json.get(n)
