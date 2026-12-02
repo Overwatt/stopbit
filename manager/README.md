@@ -54,6 +54,9 @@ A wrong value stops the app at start with a message naming the variable.
   Portainer itself. Unit passwords are never stored anywhere.
 - Backups: a settings file per gateway per night, up to `STOPBIT_KEEP` of each.
 - Firmware: the images you upload.
+- `format.json`: which layout these files are in. An older version of the app started on data a
+  newer one wrote refuses to start and says so, rather than misreading the files. Run the newer
+  image again, or restore a copy of the volume from before the upgrade.
 
 Both JSON files are mode 0600 for that reason and written atomically. If either, or `units.json`
 (the gateways found), is damaged or not valid the app refuses to start and names the file;

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .auth import Auth, StaleKey
 from .config import HOST_NAME
-from .store import Store
+from .store import Store, check_format
 
 MAX_BODY = 64 * 1024
 UPLOAD_PATH = "/api/firmware/upload"
@@ -101,6 +101,7 @@ def build_context(cfg):
     from .firmware import Firmware
     from . import ports            # noqa: F401  (registers its routes)
     store = Store(cfg.data)
+    check_format(store)            # before anything reads the files
     units = Units(store)
     jobs = Jobs()
     return Context(cfg, store, Auth(store), units=units, jobs=jobs, backups=Backups(store, units, cfg.keep),

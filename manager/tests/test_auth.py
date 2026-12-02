@@ -317,6 +317,33 @@ class T(unittest.TestCase):
             with self.assertRaises(AuthError):
                 Auth(Store(d))
 
+    def test_data_format_is_recorded_and_a_newer_one_refused(self):
+        from stopbit_manager.store import StoreError
+        def ctx_for(d):
+            return server.build_context(Config.from_env({"STOPBIT_DATA": d, "STOPBIT_SCAN": ""}))
+        def fmt(d):
+            with open(os.path.join(d, "format.json")) as f:
+                return json.load(f)
+        # the volume of the test server, made by this version, says which format it holds
+        self.assertEqual(fmt(self.tmp), {"format": 1})
+        # data from before the format was recorded is format 1
+        d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
+        with open(os.path.join(d, "units.json"), "w") as f:
+            f.write("{}")
+        ctx_for(d)
+        self.assertEqual(fmt(d), {"format": 1})
+        # a newer app's data, or a damaged record of it: the app does not start, nothing is written
+        for bad, why in (('{"format": 2}', "newer"), ("{x", "damaged"), ('{"format": "1"}', "not valid"),
+                         ('{"format": true}', "not valid"), ('{"format": 0}', "not valid"), ("[]", "not valid")):
+            d = self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True))
+            with open(os.path.join(d, "format.json"), "w") as f:
+                f.write(bad)
+            with self.assertRaises(StoreError, msg=bad) as cm:
+                ctx_for(d)
+            self.assertIn("format.json", str(cm.exception))
+            self.assertIn(why, str(cm.exception))
+            self.assertEqual(os.listdir(d), ["format.json"], bad)
+
     def test_on_fail_error_does_not_skip_delay(self):
         c = AppClient(self.url); c.set_password("app-password-1")
         def boom(*a): raise RuntimeError("log broke")

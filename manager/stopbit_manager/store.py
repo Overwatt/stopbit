@@ -4,8 +4,29 @@ import os
 import tempfile
 
 
+FORMAT = 1          # the layout of the files in the data directory; raise it when that changes
+
+
 class StoreError(Exception):
     """A file exists but cannot be read; never treated as 'missing'."""
+
+
+def check_format(store):
+    """format.json says which layout the data directory holds. Data with none is from before it
+    was recorded, which is format 1, and is marked so. A newer format is refused (an older app
+    would misread the files and could write them back wrong), as is a damaged record of it."""
+    p = store.path("format.json")
+    rec = store.read("format.json")                     # damaged: StoreError, naming the file
+    if rec is None:
+        store.write("format.json", {"format": FORMAT})
+        return
+    n = rec.get("format") if isinstance(rec, dict) else None
+    if not (type(n) is int and n >= 1):
+        raise StoreError(f'{p} is not valid: it should name the data format, like {{"format": {FORMAT}}}')
+    if n > FORMAT:
+        raise StoreError(f"{p}: this data was written by a newer Stopbit Manager (format {n}; this one reads "
+                         f"format {FORMAT}). Run that version or a later one, or restore a copy of the volume "
+                         "from before the upgrade.")
 
 
 class Store:
