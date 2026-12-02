@@ -87,6 +87,28 @@ class Flow(unittest.TestCase):
         self.assertTrue(str(c.exception).startswith("new image did not come up (rolled back: now app old slot 0, wanted slot 1)"))
         self.assertNotIn(("POST", "/confirm"), d.sent)
 
+class Limit(unittest.TestCase):
+    def test_reply_cap(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                body = b"x" * 100000
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+                try: self.wfile.write(body)
+                except OSError: pass                          # the client stopped reading
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            d = sb.Device("127.0.0.1:%d" % srv.server_address[1])
+            self.assertEqual(len(d.get("/big")), 100000)          # no cap unless asked (tools/n540.py)
+            self.assertEqual(len(d.get("/big", limit=100000)), 100000)
+            with self.assertRaises(sb.GatewayError) as c: d.get_json("/big", limit=16384)
+            self.assertEqual(str(c.exception), "GET /big: the reply is longer than 16384 bytes")
+        finally:
+            srv.shutdown(); srv.server_close()
+
 if __name__ == "__main__":
     r = unittest.main(exit=False, verbosity=0).result
     if r.wasSuccessful(): print("ok")

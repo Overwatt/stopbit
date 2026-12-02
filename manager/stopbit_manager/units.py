@@ -14,6 +14,8 @@ from .server import ApiError, route
 from .store import StoreError
 
 ONLINE_S = 90
+LOGIN_S = 3600              # /api/login: read at a scan or add, after a key change, then at most hourly
+PROBE_MAX = 16 * 1024       # bytes of a probe's reply read at most (a scan reads whatever answers)
 BOARDS = ("n540", "n580")
 NO_PASSWORD = ("this unit has no web password yet: set one on its own page or with "
                "tools/n540.py HOST passwd")
@@ -107,6 +109,7 @@ class Units:
         self.store, self.keep_seconds = store, keep_seconds
         self.reg = threading.RLock()
         self._locks, self._cache = {}, {}
+        self._login_at = {}                            # host -> monotonic time /api/login was last read
         self.units = store.read("units.json", {})      # a damaged file raises StoreError: never replaced
         self.keys = store.read("keys.json", {})
         _check_tables(store, self.units, self.keys)
@@ -129,26 +132,30 @@ class Units:
             return self._locks.setdefault(host, threading.Lock())
 
     # -- probing
-    def _probe(self, addr, timeout):
-        """The unit answering at addr, as a record, or None."""
+    def _probe(self, addr, timeout, login=True):
+        """The unit answering at addr, as a record, or None. /api/login is read only when `login`,
+        /api/hardware only while the unit's board is not known (from its name or an earlier read)."""
         try:
             d = sb.Device(addr)
-            st = d.get_json("/status", timeout=timeout)
+            st = d.get_json("/status", timeout=timeout, limit=PROBE_MAX)
             if not identify(st):
                 return None
             rec = {"host": st["host"], "addr": addr, "mac": st["mac"], "version": st["version"],
                    "slot": st["running_slot"], "boots": st.get("boots"), "mode": st["mode"],
                    "uptime_ms": st.get("uptime_ms"), "seen": time.time()}
-            try:
-                lg = d.get_json("/api/login", timeout=timeout)
-                rec["update_key"] = lg.get("update_key") is not False
-                rec["password_set"] = bool(lg.get("password_set"))
-            except NETWORK_ERRORS:
-                pass
-            rec["board"] = board_of(st["host"])
-            if rec["board"] is None:
+            if login:
                 try:
-                    hw = d.get_json("/api/hardware", timeout=timeout)
+                    lg = d.get_json("/api/login", timeout=timeout, limit=PROBE_MAX)
+                    rec["update_key"] = lg.get("update_key") is not False
+                    rec["password_set"] = bool(lg.get("password_set"))
+                    with self.reg:
+                        self._login_at[st["host"]] = time.monotonic()
+                except NETWORK_ERRORS:
+                    pass
+            rec["board"] = board_of(st["host"])
+            if rec["board"] is None and not self._board_known(st["mac"]):
+                try:
+                    hw = d.get_json("/api/hardware", timeout=timeout, limit=PROBE_MAX)
                     b = str(hw.get("board", "")).lower()
                     rec["board"] = next((x for x in BOARDS if b.startswith(x)), None)
                 except NETWORK_ERRORS:
@@ -156,6 +163,11 @@ class Units:
             return rec
         except Exception:        # one odd device must not abort a scan
             return None
+
+    def _board_known(self, mac):
+        """A unit with this MAC is known and its board with it (the board never changes)."""
+        with self.reg:
+            return any(u.get("mac") == mac and u.get("board") for u in self.units.values())
 
     def _merge(self, rec, added, allow_add=False):
         """Fold a probe result in. Hosts are tracked by name and MAC; returns the record, or None
@@ -237,10 +249,13 @@ class Units:
             self._save()
 
     def poll_once(self):
+        """/status of every known unit; /api/login too when it is due (see LOGIN_S)."""
+        now = time.monotonic()
         with self.reg:
-            todo = [(h, u["addr"]) for h, u in self.units.items()]
-        for host, addr in todo:
-            rec = self._probe(addr, 3.0)     # Device() resolves the name again on every probe
+            todo = [(h, u["addr"], h not in self._login_at or now - self._login_at[h] >= LOGIN_S)
+                    for h, u in self.units.items()]
+        for host, addr, login in todo:
+            rec = self._probe(addr, 3.0, login)     # Device() resolves the name again on every probe
             if rec:
                 self._merge(rec, "scan")
 
@@ -318,6 +333,7 @@ class Units:
             keys = {**self.keys, host: key.hex()}
             self.store.write("keys.json", keys, secret=True)
             self.keys = keys
+            self._login_at.pop(host, None)          # the next poll reads /api/login again
             if host in self.units:
                 self.units[host].pop("key_bad", None)
                 self._save()

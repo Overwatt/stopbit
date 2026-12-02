@@ -211,8 +211,8 @@ class Tracking(Base):
         self.keyed()
         u = self.ctx.units
         real = u._probe
-        def probe(addr, timeout):
-            rec = real(addr, timeout); u.remove(self.a.host); return rec
+        def probe(addr, *a):
+            rec = real(addr, *a); u.remove(self.a.host); return rec
         u._probe = probe
         u.poll_once()
         self.assertEqual(u.list(), [])
@@ -222,6 +222,58 @@ class Tracking(Base):
         self.assertEqual(u.list(), [])
         u.scan([self.a.addr])
         self.assertEqual(len(u.list()), 1)
+
+class Reads(Base):
+    """What the app reads by itself (spec: the 30 s poll reads /status only)."""
+    def spy(self, unit):
+        seen, orig = [], unit.get
+        unit.get = lambda path: (seen.append(path), orig(path))[1]
+        return seen
+    def rows(self):
+        return {u["host"]: u for u in self.ctx.units.list()}
+
+    def test_poll_reads_status_and_login_only_when_due(self):
+        u, seen = self.ctx.units, self.spy(self.a)
+        u.scan([self.a.addr])
+        self.assertEqual(seen, ["/status", "/api/login"])          # the board is in the name: no /api/hardware
+        del seen[:]
+        u.poll_once(); u.poll_once()
+        self.assertEqual(seen, ["/status", "/status"])
+        self.add_key(self.a, "pw-unit")
+        del seen[:]
+        u.poll_once(); u.poll_once()
+        self.assertEqual(seen, ["/status", "/api/login", "/status"])   # once after a key change
+        with u.reg:
+            u._login_at[self.a.host] -= 3600                          # an hour later
+        del seen[:]
+        u.poll_once()
+        self.assertEqual(seen, ["/status", "/api/login"])
+        self.b.update_key = True                                       # what login says is still followed
+        u.scan([self.b.addr])
+        self.assertIs(self.rows()[self.b.host]["update_key"], True)
+
+    def test_hardware_only_while_the_board_is_unknown(self):
+        u = self.ctx.units
+        self.a.host = "pump-room"                                      # no board in the name
+        seen = self.spy(self.a)
+        u.scan([self.a.addr])
+        self.assertEqual(seen, ["/status", "/api/login", "/api/hardware"])
+        self.assertEqual(self.rows()["pump-room"]["board"], "n540")
+        del seen[:]
+        u.poll_once(); u.scan([self.a.addr]); u.add(self.a.addr)
+        self.assertNotIn("/api/hardware", seen)
+        self.assertEqual(self.rows()["pump-room"]["board"], "n540")
+
+    def test_probe_reads_are_capped(self):
+        class Big(FakeUnit):
+            def get(self, path):
+                r = super().get(path)
+                return (200, json.dumps(r[1]) + " " * (1 << 20)) if path == "/status" else r
+        with Big() as big:
+            big.server.handle_error = lambda *a: None                 # the reset when the app stops reading
+            self.assertEqual(sb.Device(big.addr).get_json("/status")["host"], big.host)   # valid JSON, 1 MiB long
+            self.assertIsNone(self.ctx.units._probe(big.addr, 2.0))
+            self.assertEqual(self.ctx.units.scan([big.addr]), 0)
 
 if __name__ == "__main__":
     unittest.main()

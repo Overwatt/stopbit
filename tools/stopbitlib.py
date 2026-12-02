@@ -44,24 +44,27 @@ class Device:
     def resolve(self):
         self.host = socket.getaddrinfo(self.name, self.port, socket.AF_INET)[0][4][0]
 
-    def raw(self, method, path, body=b"", headers=None, timeout=60):
+    def raw(self, method, path, body=b"", headers=None, timeout=60, limit=None):
+        """`limit`: read at most that many bytes of the reply; a longer one is a GatewayError."""
         c = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
         try:
             c.request(method, path, body=body or None, headers=headers or {})
             r = c.getresponse()
-            data = r.read()
+            data = r.read() if limit is None else r.read(limit + 1)
         finally:
             c.close()
+        if limit is not None and len(data) > limit:
+            raise GatewayError(f"{method} {path}: the reply is longer than {limit} bytes")
         return r.status, data
 
-    def get(self, path, timeout=10):
-        st, data = self.raw("GET", path, timeout=timeout)
+    def get(self, path, timeout=10, limit=None):
+        st, data = self.raw("GET", path, timeout=timeout, **({} if limit is None else {"limit": limit}))
         if st != 200:
             raise GatewayError(f"GET {path}: {st} {data.decode(errors='replace').strip()}", st)
         return data
 
-    def get_json(self, path, timeout=10):
-        return json.loads(self.get(path, timeout))
+    def get_json(self, path, timeout=10, limit=None):
+        return json.loads(self.get(path, timeout, limit))
 
     def load_key(self):
         if self.key is None:

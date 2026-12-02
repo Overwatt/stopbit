@@ -213,6 +213,8 @@ class FakeUnit:
             return 200, {"profiles": list(self.profiles), "scan": self.profiles, "find": self.find,
                          "line_use": [0, 0, 0, 0],       # the firmware always prints four, even on 8 ports
                          "devices": self.devices()}
+        if path == "/api/hardware":
+            return 200, {"board": self.board, "cpu": {"id": "0x450"}}
         if path == "/api/library":
             keys = ("version", "size", "sha", "seq", "running", "kept", "tried")
             return 200, {"spaces": 7, "job": "", "percent": 0, "images": [{k: i[k] for k in keys} for i in self.images]}
