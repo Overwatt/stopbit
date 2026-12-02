@@ -16,10 +16,11 @@ you first and goes out only when you confirm it.
    token that can read packages.
 3. Set `STOPBIT_SCAN` to the ranges your gateways are on, for example `10.20.0.0/24`. The
    value in `compose.yml` is only an example: change it before deploying.
-4. Deploy, then open `http://HOST:8080`.
+4. Deploy, then open `http://ADDRESS:8080`, with the Docker host's IP address. To open it by a
+   name instead, list that name in `STOPBIT_HOSTS` first (see Settings).
 5. **Set the app password straight away.** The first password goes to whoever opens the page
-   first. While none is set, anyone who can reach the port can claim the app (a web page in a
-   browser on your network can too, through DNS rebinding). Deploy it, open the page, set the password.
+   first. While none is set, anyone who can reach the port can claim the app. Deploy it, open
+   the page, set the password.
 6. Add each gateway with its web password. The password is used once, in your browser, to
    derive a key. The app keeps the key, never the password.
 
@@ -32,6 +33,7 @@ All settings are environment variables.
 | `STOPBIT_SCAN` | empty | Ranges to search for gateways, comma-separated, like `10.20.0.0/24,10.20.1.0/24`. |
 | `STOPBIT_BACKUP_AT` | `03:30` | Time of day for the daily settings backup, in `TZ`. Empty turns backups off. |
 | `STOPBIT_KEEP` | `30` | Backups kept per gateway. The oldest are deleted. |
+| `STOPBIT_HOSTS` | empty | Names you open the app by, comma-separated, like `manager.lan`. It always answers to its IP addresses and `localhost`; any other name is refused (421), so a web page cannot reach it by pointing a name of its own at it (DNS rebinding). |
 | `STOPBIT_PORT` | `8080` | Port the app listens on inside the container. |
 | `STOPBIT_HOST` | `0.0.0.0` | Address it listens on. |
 | `STOPBIT_DATA` | `/data` | Where it keeps its files (set by the image). |
@@ -74,7 +76,8 @@ reverse proxy in front.
 The app refuses requests the browser marks `Sec-Fetch-Site: cross-site` or `same-site`, so a
 page on another site cannot drive it. A reverse proxy must pass the requests from the page
 through unchanged, as same-origin: serve the app on its own host name and do not rewrite or add
-that header.
+that header. A proxy that passes the browser's `Host` on (Caddy and Traefik do; nginx does with
+`proxy_set_header Host $host`) needs that name in `STOPBIT_HOSTS`.
 
 Bodies are limited: a firmware upload up to 4 MiB, every other request 64 KiB. A reverse proxy
 must allow 4 MiB bodies (nginx's default is 1 MB: set `client_max_body_size 4m`).

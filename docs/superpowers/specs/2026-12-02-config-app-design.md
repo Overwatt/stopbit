@@ -147,8 +147,9 @@ password), last seen, last backup.
 
 ### Settings (environment, in the stack)
 `STOPBIT_SCAN` (ranges; empty: no scan, units by hand only), `STOPBIT_BACKUP_AT` (HH:MM, empty
-to turn scheduled backups off), `STOPBIT_KEEP` (30), `STOPBIT_PORT` (8080), `TZ`. Everything
-else is in `/data`.
+to turn scheduled backups off), `STOPBIT_KEEP` (30), `STOPBIT_PORT` (8080), `STOPBIT_HOSTS`
+(names the app answers to besides its IP addresses and localhost; any other Host is refused with
+421, against DNS rebinding; added after review), `TZ`. Everything else is in `/data`.
 
 ### Container
 - `python:3.12-slim`, the app copied in with `tools/stopbitlib.py`, runs as an unprivileged

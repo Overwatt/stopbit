@@ -9,6 +9,7 @@ services:
       STOPBIT_SCAN: "10.20.0.0/24"     # example only: set this to your gateways' ranges before deploying (comma-separated)
       STOPBIT_BACKUP_AT: "03:30"       # daily settings backup; empty turns it off
       STOPBIT_KEEP: "30"               # backups kept per gateway
+      STOPBIT_HOSTS: ""                # names you open the app by (e.g. manager.lan), comma-separated; its IP address always works
       TZ: "UTC"                        # your time zone, e.g. Europe/London
     volumes:
       - stopbit-manager-data:/data

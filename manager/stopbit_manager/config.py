@@ -4,6 +4,22 @@ import re
 from dataclasses import dataclass, field
 
 WEB_DEFAULT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
+HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+
+
+def _hosts(env):
+    """STOPBIT_HOSTS: the names the app answers to besides its addresses and localhost, lower
+    case and without a trailing dot. Anything that is not a plain host name stops the app."""
+    out = []
+    for s in env.get("STOPBIT_HOSTS", "").split(","):
+        name = s.strip().lower().rstrip(".")
+        if not name:
+            continue
+        if not HOST_NAME.fullmatch(name):
+            raise ValueError(f"STOPBIT_HOSTS: {s.strip()!r} is not a host name (give names only, "
+                             "without http:// or a port)")
+        out.append(name)
+    return tuple(out)
 
 
 def _int(env, name, default, lo, hi):
@@ -28,6 +44,7 @@ class Config:
     host: str = "0.0.0.0"
     data: str = "/data"
     web: str = WEB_DEFAULT
+    hosts: tuple = ()
 
     @classmethod
     def from_env(cls, env):
@@ -54,4 +71,5 @@ class Config:
             host=env.get("STOPBIT_HOST") or "0.0.0.0",
             data=env.get("STOPBIT_DATA") or "/data",
             web=env.get("STOPBIT_WEB") or WEB_DEFAULT,
+            hosts=_hosts(env),
         )

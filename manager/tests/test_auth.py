@@ -87,6 +87,53 @@ class T(unittest.TestCase):
         self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
         self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
 
+    def _req(self, method, path, host, body=b"", headers=None):
+        """A request whose Host header is `host` (None: no Host header at all)."""
+        h = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1])
+        h.putrequest(method, path, skip_host=True)
+        if host is not None:
+            h.putheader("Host", host)
+        for k, v in {**(headers or {}), "Content-Length": str(len(body))}.items():
+            h.putheader(k, v)
+        h.endheaders(body)
+        r = h.getresponse(); out = r.read(); h.close()
+        return r.status, out
+
+    def test_answers_only_to_its_address_and_listed_names(self):
+        # DNS rebinding: a page from evil.example, whose name the attacker then points at this
+        # address, is "same-origin" to the browser but still sends Host: evil.example.
+        port = self.srv.server_address[1]
+        for host in (f"127.0.0.1:{port}", "127.0.0.1", f"localhost:{port}", f"[::1]:{port}", "10.20.0.5:8080",
+                     "LOCALHOST", None):
+            self.assertEqual(self._req("GET", "/", host)[0], 200, host)
+        for host in (f"evil.example:{port}", "evil.example", "10.20.0.5.nip.io:8080", "manager.lan", "",
+                     "[evil]:80", "localhost.evil.example", "127.0.0.1:80:80"):
+            st, body = self._req("GET", "/nonce", host)
+            self.assertEqual(st, 421, host)
+            self.assertIn(b"STOPBIT_HOSTS", body)
+        # the attack itself: setting the first password through such a name
+        body = b"salt=" + b"0" * 32 + b"\nkey=" + b"1" * 64
+        import hashlib
+        st, _ = self._req("POST", "/api/app/password", "evil.example:8080", body,
+                          {"X-Body-SHA256": hashlib.sha256(body).hexdigest()})
+        self.assertEqual(st, 421)
+        self.assertFalse(self.ctx.auth.password_set())
+
+    def test_listed_names_are_answered(self):
+        self.srv.shutdown(); self.srv.server_close()
+        self.srv, self.ctx, self.url = start(self.tmp, {"STOPBIT_HOSTS": " Manager.LAN., gw-a "})
+        self.assertEqual(self.ctx.cfg.hosts, ("manager.lan", "gw-a"))
+        for host in ("manager.lan:8080", "MANAGER.lan", "manager.lan.", "gw-a"):
+            self.assertEqual(self._req("GET", "/", host)[0], 200, host)
+        self.assertEqual(self._req("GET", "/", "other.lan")[0], 421)
+
+    def test_bad_hosts_setting_stops_the_app(self):
+        for bad in ("http://manager.lan", "manager.lan:8080", "a b", "*.lan", "a..b", "-a.lan"):
+            with self.assertRaises(ValueError, msg=bad) as cm:
+                Config.from_env({"STOPBIT_HOSTS": bad})
+            self.assertIn("STOPBIT_HOSTS", str(cm.exception))
+        self.assertEqual(Config.from_env({}).hosts, ())
+
     # extras beyond the brief
     def test_nonce_expiry_and_cap(self):
         a = self.ctx.auth
@@ -223,7 +270,7 @@ class T(unittest.TestCase):
         server.Handler.body_deadline = 0.5
         self.addCleanup(setattr, server.Handler, "body_deadline", 30.0)
         s = socket.create_connection(("127.0.0.1", self.srv.server_address[1]))
-        s.sendall(b"POST /api/units HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc")
+        s.sendall(b"POST /api/units HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\nabc")
         t = time.monotonic()
         data = s.recv(4096)
         self.assertIn(b" 408 ", data.split(b"\r\n")[0])

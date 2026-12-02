@@ -1,6 +1,7 @@
 """HTTP server: the page, the nonce, and the signed JSON API."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .auth import Auth, StaleKey
+from .config import HOST_NAME
 from .store import Store
 
 MAX_BODY = 64 * 1024
@@ -31,6 +33,39 @@ STATIC = {
     "/crypto.js": ("crypto.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
+
+
+def host_name(header):
+    """The name or address a Host header gives, lower case, without its port or a trailing dot;
+    None if the header is malformed."""
+    h = header.strip().lower()
+    if h.startswith("["):                                   # [IPv6]:port
+        lit, close, rest = h[1:].partition("]")
+        if not close or (rest and not re.fullmatch(r":[0-9]{1,5}", rest)):
+            return None
+        return "[" + lit + "]"
+    name, colon, port = h.partition(":")
+    if colon and not re.fullmatch(r"[0-9]{1,5}", port):
+        return None
+    return name.rstrip(".") or None
+
+
+def host_allowed(header, names):
+    """Whether a request's Host header names this app: an IP address, localhost, or one of `names`
+    (STOPBIT_HOSTS). Any other name is refused, so a page whose own name an attacker has pointed at
+    this address (DNS rebinding) cannot use the app, nor set its first password. Browsers always
+    send Host: a request without one is not from a page."""
+    if header is None:
+        return True
+    name = host_name(header)
+    if name is None:
+        return False
+    try:
+        ipaddress.ip_address(name[1:-1] if name.startswith("[") else name)
+        return True
+    except ValueError:
+        pass
+    return name == "localhost" or name in names
 
 
 class ApiError(Exception):
@@ -156,10 +191,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.slots.release()
 
     def do_GET(self):
-        self._guarded(self._get, limited=False)
+        if self._host_ok():
+            self._guarded(self._get, limited=False)
 
     def do_POST(self):
-        self._guarded(self._post_all)
+        if self._host_ok():
+            self._guarded(self._post_all)
+
+    def _host_ok(self):
+        h = self.headers.get("Host")
+        if host_allowed(h, self.ctx.cfg.hosts):
+            return True
+        name = host_name(h) if h else None
+        as_name = f"as {name}, add {name}" if name and HOST_NAME.fullmatch(name) else "by its name, add that name"
+        self.close_connection = True
+        self._send(421, (f"This app answers to its IP address, to localhost and to the names in STOPBIT_HOSTS. "
+                         f"To open it {as_name} to STOPBIT_HOSTS in the stack and redeploy it.\n").encode(),
+                   "text/plain; charset=utf-8")
+        return False
 
     def _cross_site(self):
         if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
