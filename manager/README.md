@@ -11,7 +11,11 @@ you first and goes out only when you confirm it.
 
 1. Portainer, Stacks, Add stack, Web editor. Paste [compose.yml](compose.yml).
 2. Replace `OWNER` in the image name with the GitHub account the repository is under, in lower case.
-3. Set `STOPBIT_SCAN` to the ranges your gateways are on, for example `10.20.0.0/24`.
+   The published image package starts private. Either make it public once (on GitHub: the
+   package's settings, visibility), or give Portainer a registry login for `ghcr.io` with a
+   token that can read packages.
+3. Set `STOPBIT_SCAN` to the ranges your gateways are on, for example `10.20.0.0/24`. The
+   value in `compose.yml` is only an example: change it before deploying.
 4. Deploy, then open `http://HOST:8080`.
 5. **Set the app password straight away.** The first password goes to whoever opens the page
    first. While none is set, anyone who can reach the port can claim the app (a web page in a
@@ -34,18 +38,22 @@ All settings are environment variables.
 | `STOPBIT_WEB` | `/app/web` | Where the page files are (set by the image). |
 | `TZ` | `UTC` | Time zone, for the backup time and the times shown. |
 
+Inside a container, keep `STOPBIT_HOST` at its default `0.0.0.0`: the health check probes
+`127.0.0.1`. A bind mount for `/data` must be writable by uid 10001 (or use the named volume).
+
 A wrong value stops the app at start with a message naming the variable.
 
 ## What is in /data
 
-- `app.json`: the app password check (a salted hash, not the password).
+- `app.json`: the app password's derived sign-in key and its salt, not the password. The key is
+  the signing secret: anyone who can read this file can sign requests as the owner, as with `keys.json`.
 - `keys.json`: one derived key per gateway. **These keys give full control of each gateway**:
   anyone who can read this file can change that gateway's settings. Protect the volume and
   Portainer itself. Unit passwords are never stored anywhere.
 - Backups: a settings file per gateway per night, up to `STOPBIT_KEEP` of each.
 - Firmware: the images you upload.
 
-Both JSON files are mode 0600 and written atomically. If either is damaged the app refuses
+Both JSON files are mode 0600 for that reason and written atomically. If either is damaged the app refuses
 to start and names the file; restore it from a copy of the volume, or delete it as below.
 
 ## Forgotten app password
@@ -63,7 +71,11 @@ reverse proxy in front.
 
 The app refuses requests the browser marks `Sec-Fetch-Site: cross-site` or `same-site`, so a
 page on another site cannot drive it. A reverse proxy must pass the requests from the page
-through as same-origin: serve the app on its own host name and do not rewrite or add that header.
+through unchanged, as same-origin: serve the app on its own host name and do not rewrite or add
+that header.
+
+Bodies are limited: a firmware upload up to 4 MiB, every other request 64 KiB. A reverse proxy
+must allow 4 MiB bodies (nginx's default is 1 MB: set `client_max_body_size 4m`).
 
 ## Safety rules
 

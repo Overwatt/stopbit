@@ -1,11 +1,11 @@
 services:
   stopbit-manager:
-    image: ghcr.io/OWNER/stopbit-manager:latest   # OWNER: the GitHub account the repository is under, in lower case
+    image: ghcr.io/OWNER/stopbit-manager:latest   # set OWNER before deploying: the GitHub account the repository is under, in lower case. The package starts private: make it public once (package settings, visibility) or add a ghcr.io registry login in Portainer
     restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
-      STOPBIT_SCAN: "10.20.0.0/24"     # the ranges your gateways are on, comma-separated
+      STOPBIT_SCAN: "10.20.0.0/24"     # example only: set this to your gateways' ranges before deploying (comma-separated)
       STOPBIT_BACKUP_AT: "03:30"       # daily settings backup; empty turns it off
       STOPBIT_KEEP: "30"               # backups kept per gateway
       TZ: "UTC"                        # your time zone, e.g. Europe/London

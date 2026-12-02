@@ -16,8 +16,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Lower-case owner
-        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - name: Image tags
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/$owner/stopbit-manager"
+          if [ "$EVENT" = release ]; then
+            if ! printf '%s' "$RELEASE_TAG" | grep -qE '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
+              echo "::error::release tag is not usable as an image tag"
+              exit 1
+            fi
+            echo "TAGS=$image:$RELEASE_TAG,$image:latest" >> "$GITHUB_ENV"
+          else
+            echo "TAGS=$image:dispatch" >> "$GITHUB_ENV"
+          fi
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -29,6 +43,7 @@ jobs:
           context: .
           file: manager/Dockerfile
           push: true
-          tags: |
-            ghcr.io/${{ env.OWNER }}/stopbit-manager:${{ github.event.release.tag_name || 'dispatch' }}
-            ${{ github.event_name == 'release' && format('ghcr.io/{0}/stopbit-manager:latest', env.OWNER) || '' }}
+          tags: ${{ env.TAGS }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Stopbit Manager: manage several Stopbit gateways from one web page

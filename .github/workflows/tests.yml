@@ -36,6 +36,8 @@ jobs:
         run: docker build -f manager/Dockerfile -t stopbit-manager:test .
       - name: The image's layout imports
         run: docker run --rm stopbit-manager:test python -c "import stopbit_manager, stopbitlib"
+      - name: The page files are in the image
+        run: docker run --rm stopbit-manager:test sh -c 'test -f /app/web/index.html && test -f /app/web/crypto.js && test -f /app/web/app.js'
   firmware-and-simulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
