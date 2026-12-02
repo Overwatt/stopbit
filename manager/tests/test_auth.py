@@ -5,10 +5,12 @@ from stopbit_manager import server
 from client import AppClient
 
 def start(tmp, env=None):
-    cfg = Config.from_env({"STOPBIT_DATA": tmp, "STOPBIT_PORT": "0", "STOPBIT_SCAN": "", **(env or {})})
+    cfg = Config.from_env({"STOPBIT_DATA": tmp, "STOPBIT_PORT": "0", "STOPBIT_HOST": "127.0.0.1", "STOPBIT_SCAN": "", **(env or {})})
     ctx = server.build_context(cfg)
-    ctx.auth.sleep = lambda s: None
+    ctx.auth.slept = []
+    ctx.auth.sleep = ctx.auth.slept.append
     srv = server.make_server(cfg, ctx)
+    ctx.auth.on_fail = None
     import threading; threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, ctx, f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -17,7 +19,7 @@ class T(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.srv, self.ctx, self.url = start(self.tmp)
     def tearDown(self):
-        self.srv.shutdown()
+        self.srv.shutdown(); self.srv.server_close()
 
     def test_config(self):
         c = Config.from_env({"STOPBIT_SCAN": "10.20.0.0/24, 127.0.0.1:8541,", "STOPBIT_BACKUP_AT": ""})
@@ -38,6 +40,7 @@ class T(unittest.TestCase):
         bad = AppClient(self.url); bad.sign_in("wrong")
         self.assertEqual(bad.call("/api/units")[0], 401)
         self.assertEqual(self.ctx.auth.failures, 1)
+        self.assertEqual(self.ctx.auth.slept, [1])
 
     def test_nonce_single_use(self):
         c = AppClient(self.url); c.set_password("app-password-1"); c.sign_in("app-password-1")
@@ -53,8 +56,15 @@ class T(unittest.TestCase):
         self.assertNotEqual(c.call("/api/units")[0], 401)
 
     def test_files_are_private(self):
-        c = AppClient(self.url); c.set_password("app-password-1")
-        self.assertEqual(os.stat(os.path.join(self.tmp, "app.json")).st_mode & 0o777, 0o600)
+        old = os.umask(0)
+        try:
+            c = AppClient(self.url); c.set_password("app-password-1")
+            self.ctx.store.write("other.json", {"a": 1})
+            self.ctx.store.write("sec.json", {"a": 1}, secret=True)
+        finally:
+            os.umask(old)
+        for n in ("app.json", "other.json", "sec.json"):
+            self.assertEqual(os.stat(os.path.join(self.tmp, n)).st_mode & 0o777, 0o600, n)
 
     def test_page_and_headers(self):
         h = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1]); h.request("GET", "/")
@@ -85,7 +95,9 @@ class T(unittest.TestCase):
         h = sb.sign_headers(c.key, n, "POST", "/api/units", b"{}")
         h["X-Nonce"] = n
         self.assertEqual(c._req("POST", "/api/units", b'{"a":1}', h)[0], 401)   # signed a different body
-        self.assertEqual(c.call("/api/units", body=b"x" * (4 * 1024 * 1024 + 1))[0], 413)
+        self.assertEqual(c.call("/api/units", body=b"x" * (64 * 1024 + 1))[0], 413)
+        self.assertEqual(c.call("/api/firmware/upload", body=b"x" * (4 * 1024 * 1024 + 1))[0], 413)
+        self.assertNotEqual(c.call("/api/firmware/upload", body=b"x" * (1024 * 1024))[0], 413)
         self.assertEqual(c._req("GET", "/api/units")[0], 405)
 
     def test_first_password_needs_matching_hash(self):
@@ -94,6 +106,115 @@ class T(unittest.TestCase):
         self.assertEqual(c._req("POST", "/api/app/password", body)[0], 400)
         self.assertEqual(c._req("POST", "/api/app/password", body, {"X-Body-SHA256": "00" * 32})[0], 400)
         self.assertFalse(self.ctx.auth.password_set())
+
+    # fix round 1
+    def _signed_change(self, c, pw):
+        """A change request signed now with c.key, not yet sent."""
+        import stopbitlib as sb
+        salt = os.urandom(16); n = c.nonce()
+        enc = sb.xor_pad(c.key, b"newkey\n", n, sb.derive(pw, salt))
+        body = f"salt={salt.hex()}\nkey={enc.hex()}".encode()
+        h = sb.sign_headers(c.key, n, "POST", "/api/app/password", body); h["X-Nonce"] = n
+        return body, h
+
+    def test_two_changes_signed_with_the_old_key(self):
+        c = AppClient(self.url); c.set_password("app-password-1"); c.sign_in("app-password-1")
+        a = self._signed_change(c, "app-password-2"); b = self._signed_change(c, "app-password-3")
+        self.assertEqual(c._req("POST", "/api/app/password", a[0], a[1])[0], 200)
+        self.assertEqual(c._req("POST", "/api/app/password", b[0], b[1])[0], 401)   # old key, via HTTP
+        # the race itself: both verified before either changed
+        auth = self.ctx.auth
+        auth.key = None; auth._load()
+        c.sign_in("app-password-2")
+        n1, n2 = auth.new_nonce(), auth.new_nonce()
+        import stopbitlib as sb
+        v = []
+        for n in (n1, n2):
+            h = sb.sign_headers(c.key, n, "POST", "/x", b"")
+            v.append(auth.verify("POST", "/x", b"", h["X-Auth"], h["X-Body-SHA256"], n))
+        self.assertTrue(all(v))
+        enc1 = sb.xor_pad(c.key, b"newkey\n", n1, sb.derive("app-password-4", b"s" * 16)).hex()
+        enc2 = sb.xor_pad(c.key, b"newkey\n", n2, sb.derive("app-password-5", b"s" * 16)).hex()
+        auth.change("73" * 16, enc1, n1, v[0][1])
+        from stopbit_manager.auth import StaleKey
+        with self.assertRaises(StaleKey):
+            auth.change("73" * 16, enc2, n2, v[1][1])
+        c.sign_in("app-password-4")
+        self.assertNotEqual(c.call("/api/units")[0], 401)
+
+    def test_damaged_app_json_fails_closed(self):
+        from stopbit_manager.auth import Auth, AuthError
+        from stopbit_manager.store import Store, StoreError
+        d = tempfile.mkdtemp()
+        self.assertFalse(Auth(Store(d)).password_set())            # missing file: first-password state
+        p = os.path.join(d, "app.json")
+        for bad in (b'{"salt": "ab', b"\xff\xfe", b'{"salt": "zz", "key": null}',
+                    json.dumps({"salt": "ab" * 16, "key": "xy"}).encode(),
+                    json.dumps({"key": "ab" * 32}).encode(), json.dumps({"salt": "ab" * 16, "key": "ab" * 32, "x": 1}).encode()[:-3]):
+            open(p, "wb").write(bad)
+            with self.assertRaises(AuthError) as cm:
+                Auth(Store(d))
+            self.assertIn("delete app.json", str(cm.exception))
+        with self.assertRaises(StoreError):
+            Store(d).read("app.json", {})
+        cfg = Config.from_env({"STOPBIT_DATA": d})
+        with self.assertRaises(AuthError):
+            server.build_context(cfg)
+
+    def test_unsigned_headers_missing_cost_nothing(self):
+        c = AppClient(self.url); c.set_password("app-password-1")
+        self.assertEqual(c._req("POST", "/api/units", b"{}", {})[0], 401)
+        self.assertEqual(c._req("POST", "/api/units", b"{}", {"X-Nonce": c.nonce(), "X-Auth": "00"})[0], 401)
+        self.assertEqual((self.ctx.auth.failures, self.ctx.auth.slept), (0, []))
+
+    def test_cross_site_refused(self):
+        c = AppClient(self.url); c.set_password("app-password-1")
+        for site in ("cross-site", "same-site"):
+            self.assertEqual(c._req("GET", "/nonce", b"", {"Sec-Fetch-Site": site})[0], 403)
+            self.assertEqual(c._req("POST", "/api/units", b"{}", {"Sec-Fetch-Site": site})[0], 403)
+        self.assertEqual(c._req("GET", "/nonce", b"", {"Sec-Fetch-Site": "same-origin"})[0], 200)
+
+    def test_headers_everywhere_and_errors(self):
+        h = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1])
+        for method, path, hdrs in (("GET", "/nope", {}), ("GET", "/api/app", {}), ("POST", "/", {"Content-Length": "0"}),
+                                   ("POST", "/api/units", {"Transfer-Encoding": "chunked"}), ("DELETE", "/", {})):
+            h.request(method, path, headers=hdrs); r = h.getresponse(); r.read()
+            self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff", (method, path))
+            self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy"), (method, path))
+            if hdrs.get("Transfer-Encoding"):
+                self.assertEqual(r.status, 411)
+            h.close()
+
+    def test_get_exception_is_json_500(self):
+        import unittest.mock as m
+        with m.patch.object(self.ctx.auth, "new_nonce", side_effect=RuntimeError("x")):
+            st, b = AppClient(self.url)._req("GET", "/nonce")
+        self.assertEqual(st, 500)
+        self.assertEqual(json.loads(b), {"error": "internal error"})
+
+    def test_busy_is_503(self):
+        for _ in range(32):
+            self.assertTrue(self.srv.slots.acquire(blocking=False))
+        try:
+            self.assertEqual(AppClient(self.url)._req("GET", "/nonce")[0], 503)
+        finally:
+            for _ in range(32):
+                self.srv.slots.release()
+
+    def test_failure_is_logged_once_per_failure(self):
+        import io, contextlib
+        c = AppClient(self.url); c.set_password("app-password-1")
+        lines = []
+        self.ctx.auth.on_fail = lambda m, p, w: lines.append((m, p, w))
+        ok = AppClient(self.url); ok.sign_in("app-password-1"); ok.call("/api/units")
+        self.assertEqual(lines, [])
+        bad = AppClient(self.url); bad.sign_in("nope"); bad.call("/api/units")
+        self.assertEqual(lines, [("POST", "/api/units", "127.0.0.1")])
+
+    def test_store_paths(self):
+        for bad in ("../x", "/etc/x", "a/../b"):
+            with self.assertRaises(ValueError):
+                self.ctx.store.path(bad)
 
 if __name__ == "__main__":
     unittest.main()

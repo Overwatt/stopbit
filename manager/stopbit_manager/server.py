@@ -5,21 +5,26 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 import traceback
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .auth import Auth
+from .auth import Auth, StaleKey
 from .store import Store
 
-MAX_BODY = 4 * 1024 * 1024
+MAX_BODY = 64 * 1024
+UPLOAD_PATH = "/api/firmware/upload"
+MAX_UPLOAD = 4 * 1024 * 1024
+MAX_BUSY = 32
 ROUTES = {}
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -97,12 +102,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, data, ctype):
         self.send_response(status)
-        for k, v in SECURITY_HEADERS.items():
-            self.send_header(k, v)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def end_headers(self):
+        # on every response, including http.server's own error pages
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        super().end_headers()
 
     def _json_out(self, status, obj):
         self._send(status, json.dumps(obj).encode(), "application/json")
@@ -110,7 +119,34 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, status, message):
         self._json_out(status, {"error": message})
 
+    def _guarded(self, fn):
+        if not self.server.slots.acquire(blocking=False):
+            self.close_connection = True
+            return self._err(503, "busy")
+        try:
+            fn()
+        except ApiError as e:
+            self._err(e.status, e.message)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            try:
+                self._err(500, "internal error")
+            except OSError:
+                pass
+        finally:
+            self.server.slots.release()
+
     def do_GET(self):
+        self._guarded(self._get)
+
+    def do_POST(self):
+        self._guarded(self._post_all)
+
+    def _cross_site(self):
+        if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+            raise ApiError(403, "cross-site request refused")
+
+    def _get(self):
         path = self.path.split("?", 1)[0]
         if path in STATIC:
             name, ctype = STATIC[path]
@@ -120,6 +156,7 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self._err(404, "not found")
         if path == "/nonce":
+            self._cross_site()
             return self._send(200, (self.ctx.auth.new_nonce() + "\n").encode(), "text/plain")
         if path == "/api/app":
             a = self.ctx.auth
@@ -128,16 +165,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(405, "use a signed POST")
         self._err(404, "not found")
 
-    def do_POST(self):
+    def _post_all(self):
+        self._cross_site()
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return self._err(411, "Content-Length required")
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._err(400, "bad Content-Length")
         if n < 0:
             return self._err(400, "bad Content-Length")
-        if n > MAX_BODY:
+        path = self.path.split("?", 1)[0]
+        if n > (MAX_UPLOAD if path == UPLOAD_PATH else MAX_BODY):
             self.close_connection = True
-            left = min(n, 16 * MAX_BODY)        # drain a little so the sender sees the answer
+            left = min(n, 4 * MAX_UPLOAD)        # drain a little so the sender sees the answer
             while left > 0:
                 got = self.rfile.read(min(65536, left))
                 if not got:
@@ -145,21 +187,15 @@ class Handler(BaseHTTPRequestHandler):
                 left -= len(got)
             return self._err(413, "body too large")
         body = self.rfile.read(n) if n else b""
-        path = self.path.split("?", 1)[0]
         if not path.startswith("/api/"):
             return self._err(404, "not found")
-        try:
-            self._post(path, body)
-        except ApiError as e:
-            self._err(e.status, e.message)
-        except Exception:
-            traceback.print_exc(file=sys.stderr)
-            self._err(500, "internal error")
+        self._post(path, body)
 
     def _signed(self, path, body):
         h = self.headers
         nonce = h.get("X-Nonce")
-        return self.ctx.auth.verify("POST", path, body, h.get("X-Auth"), h.get("X-Body-SHA256"), nonce)
+        return self.ctx.auth.verify("POST", path, body, h.get("X-Auth"), h.get("X-Body-SHA256"), nonce,
+                                      self.client_address[0])
 
     def _post(self, path, body):
         auth = self.ctx.auth
@@ -178,18 +214,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_out(200, {"ok": True})
             if not self.headers.get("X-Auth"):
                 raise ApiError(403, "a password is set")
-            nonce = self._signed(path, body)
-            if nonce is None:
+            ok = self._signed(path, body)
+            if ok is None:
                 raise ApiError(401, "sign in")
+            nonce, gen = ok
             kv = _kv(body)
             try:
-                auth.change(kv.get("salt"), kv.get("key"), nonce)
+                auth.change(kv.get("salt"), kv.get("key"), nonce, gen)
+            except StaleKey as e:
+                raise ApiError(409, str(e)) from None
             except ValueError as e:
                 raise ApiError(400, str(e)) from None
             return self._json_out(200, {"ok": True})
-        nonce = self._signed(path, body)
-        if nonce is None:
+        ok = self._signed(path, body)
+        if ok is None:
             raise ApiError(401, "sign in")
+        nonce = ok[0]
         fn = ROUTES.get(path)
         if fn is None:
             raise ApiError(404, "not found")
@@ -198,7 +238,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(cfg, ctx):
-    srv = ThreadingHTTPServer(("0.0.0.0", cfg.port), Handler)
+    srv = ThreadingHTTPServer((cfg.host, cfg.port), Handler)
     srv.daemon_threads = True
     srv.ctx = ctx
+    srv.slots = threading.BoundedSemaphore(MAX_BUSY)
+    ctx.auth.on_fail = lambda method, path, who: print(
+        time.strftime("%Y-%m-%d %H:%M:%S"), "sign-in failed from", who, method, path, file=sys.stderr, flush=True)
     return srv

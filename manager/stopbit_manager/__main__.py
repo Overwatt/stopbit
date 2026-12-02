@@ -2,7 +2,9 @@ import os
 import sys
 
 from . import __version__, server
+from .auth import AuthError
 from .config import Config
+from .store import StoreError
 
 
 def main():
@@ -10,9 +12,12 @@ def main():
         cfg = Config.from_env(os.environ)
     except ValueError as e:
         sys.exit(f"stopbit_manager: {e}")
-    ctx = server.build_context(cfg)
+    try:
+        ctx = server.build_context(cfg)
+    except (AuthError, StoreError) as e:
+        sys.exit(f"stopbit_manager: {e}")
     srv = server.make_server(cfg, ctx)
-    print(f"Stopbit Manager {__version__} listening on 0.0.0.0:{srv.server_address[1]}, data in {cfg.data}", flush=True)
+    print(f"Stopbit Manager {__version__} listening on {cfg.host}:{srv.server_address[1]}, data in {cfg.data}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

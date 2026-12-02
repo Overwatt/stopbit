@@ -6,9 +6,19 @@ import threading
 import time
 
 import stopbitlib as sb
+from .store import StoreError
 
 NONCE_LIFE = 120.0
 MAX_NONCES = 64
+RECOVERY = "delete app.json in the data volume to set a new app password"
+
+
+class AuthError(Exception):
+    """app.json is present but unusable; the app refuses to start."""
+
+
+class StaleKey(Exception):
+    """The password changed between the signature check and the change."""
 
 
 class Auth:
@@ -18,14 +28,27 @@ class Auth:
         self.nonces = {}                  # nonce -> monotonic birth, oldest first
         self.nlock = threading.Lock()
         self.sleep = time.sleep
+        self.on_fail = None               # fn(method, path, who), called for each counted failure
         self.failures = 0
+        self.generation = 0               # bumped on every set_first/change
         self.key = None
+        self.salt = None
         self._load()
 
     def _load(self):
-        app = self.store.read("app.json", {}) or {}
-        k = app.get("key")
-        self.key = bytes.fromhex(k) if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k) else None
+        try:
+            app = self.store.read("app.json", None)
+        except StoreError as e:
+            raise AuthError(f"{e}; {RECOVERY}") from None
+        if app is None:
+            return
+        s = app.get("salt") if isinstance(app, dict) else None
+        k = app.get("key") if isinstance(app, dict) else None
+        if not (isinstance(s, str) and re.fullmatch(r"[0-9a-f]{32}", s)) or \
+                not (k is None or (isinstance(k, str) and re.fullmatch(r"[0-9a-f]{64}", k))):
+            raise AuthError(f"app.json is not valid; {RECOVERY}")
+        self.salt = s
+        self.key = bytes.fromhex(k) if k else None
 
     def _save(self, salt_hex, key):
         self.store.write("app.json", {"salt": salt_hex, "key": key.hex() if key else None}, secret=True)
@@ -34,13 +57,15 @@ class Auth:
         return self.key is not None
 
     def salt_hex(self):
-        with self.lock:
-            app = self.store.read("app.json", {}) or {}
-            s = app.get("salt")
-            if not (isinstance(s, str) and re.fullmatch(r"[0-9a-f]{32}", s)):
-                s = os.urandom(16).hex()
-                self._save(s, self.key)
+        s = self.salt
+        if s is not None:
             return s
+        with self.lock:
+            if self.salt is None:         # only possible while no key exists
+                s = os.urandom(16).hex()
+                self._save(s, None)
+                self.salt = s
+            return self.salt
 
     @staticmethod
     def _check_pair(salt_hex, key_hex):
@@ -55,18 +80,22 @@ class Auth:
             if self.key is not None:
                 raise PermissionError("a password is set")
             self._save(salt_hex, bytes.fromhex(key_hex))
-            self.key = bytes.fromhex(key_hex)
+            self.key, self.salt = bytes.fromhex(key_hex), salt_hex
+            self.generation += 1
 
-    def change(self, new_salt_hex, enc_key_hex, nonce):
+    def change(self, new_salt_hex, enc_key_hex, nonce, generation):
         if not (isinstance(enc_key_hex, str) and re.fullmatch(r"[0-9a-f]{64}", enc_key_hex)):
             raise ValueError("key must be 64 hex digits")
         with self.lock:
             if self.key is None:
                 raise PermissionError("no password is set")
+            if generation != self.generation:
+                raise StaleKey("the password was changed meanwhile; sign in again")
             new = sb.xor_pad(self.key, b"newkey\n", nonce, bytes.fromhex(enc_key_hex))
             self._check_pair(new_salt_hex, new.hex())
             self._save(new_salt_hex, new)
-            self.key = new
+            self.key, self.salt = new, new_salt_hex
+            self.generation += 1
         with self.nlock:
             self.nonces.clear()
 
@@ -81,15 +110,19 @@ class Auth:
             self.nonces[n] = now
         return n
 
-    def verify(self, method, path, body, x_auth, x_sha, nonce):
-        """The nonce if the request is signed with the current key, else None (after a 1 s delay)."""
+    def verify(self, method, path, body, x_auth, x_sha, nonce, who=""):
+        """(nonce, key generation) if signed with the current key, else None.
+        A wrong signature costs a 1 s delay and is counted; a request without a nonce, MAC
+        or body hash (no guess was made) or with no password set is refused at once."""
+        if not (nonce and x_auth and x_sha):
+            return None
         with self.lock:
-            if self.key is None:          # nothing to guess yet: no delay, not counted
+            if self.key is None:
                 return None
             ok = False
             with self.nlock:
-                born = self.nonces.pop(nonce, None) if nonce else None
-            if (self.key and born is not None and time.monotonic() - born < NONCE_LIFE
+                born = self.nonces.pop(nonce, None)
+            if (born is not None and time.monotonic() - born < NONCE_LIFE
                     and isinstance(x_auth, str) and isinstance(x_sha, str)):
                 want = sb.sign_headers(self.key, nonce, method, path, body)
                 a = hmac.compare_digest(want["X-Auth"].encode(), x_auth.encode())
@@ -97,6 +130,8 @@ class Auth:
                 ok = a and b
             if not ok:
                 self.failures += 1
+                if self.on_fail:
+                    self.on_fail(method, path, who)
                 self.sleep(1)
                 return None
-            return nonce
+            return nonce, self.generation

@@ -25,6 +25,7 @@ class Config:
     backup_at: str | None = "03:30"
     keep: int = 30
     port: int = 8080
+    host: str = "0.0.0.0"
     data: str = "/data"
     web: str = WEB_DEFAULT
 
@@ -45,6 +46,7 @@ class Config:
             backup_at=at,
             keep=_int(env, "STOPBIT_KEEP", 30, 1, 1_000_000),
             port=_int(env, "STOPBIT_PORT", 8080, 0, 65535),
+            host=env.get("STOPBIT_HOST") or "0.0.0.0",
             data=env.get("STOPBIT_DATA") or "/data",
             web=env.get("STOPBIT_WEB") or WEB_DEFAULT,
         )
