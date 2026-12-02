@@ -20,6 +20,8 @@ def main():
     print(f"Stopbit Manager {__version__} listening on {cfg.host}:{srv.server_address[1]}, data in {cfg.data}", flush=True)
     ctx.units.start_poller()
     ctx.units.start_scanner(cfg.scan)
+    if cfg.backup_at:
+        ctx.backups.start_scheduler(cfg.backup_at)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

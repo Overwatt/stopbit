@@ -352,7 +352,7 @@ def _host(req):
 
 @route("/api/units")
 def r_list(ctx, req):
-    return 200, {"units": ctx.units.list()}
+    return 200, {"units": [{**u, "last_backup": ctx.backups.last(u["host"])} for u in ctx.units.list()]}
 
 
 @route("/api/units/add")

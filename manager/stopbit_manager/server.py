@@ -62,9 +62,11 @@ def build_context(cfg):
     """One place that wires the parts; later tasks add theirs here."""
     from .units import Units       # imported here: units registers its routes with this module
     from .jobs import Jobs
+    from .backups import Backups
     from . import ports            # noqa: F401  (registers its routes)
     store = Store(cfg.data)
-    return Context(cfg, store, Auth(store), units=Units(store), jobs=Jobs())
+    units = Units(store)
+    return Context(cfg, store, Auth(store), units=units, jobs=Jobs(), backups=Backups(store, units, cfg.keep))
 
 
 class Request:

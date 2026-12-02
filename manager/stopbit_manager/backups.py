@@ -1,0 +1,254 @@
+"""Daily backups of each unit's settings, restoring one, and copying a port between units."""
+import datetime
+import os
+import re
+import sys
+import threading
+import time
+
+import stopbitlib as sb
+
+from . import settings as S
+from .ports import _cfg, _host, _int
+from .server import ApiError, route
+
+NAME = re.compile(r"\d{4}-\d\d-\d\dT\d{6}\.txt")
+HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+STAMP = "%Y-%m-%dT%H%M%S"
+TRIAL_WAIT_S = 100
+GONE = "the network settings will go back by themselves in 2 minutes"
+
+
+def _strip(text):
+    """The settings without comments and blank lines: what 'unchanged' compares."""
+    return [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+
+
+def restore_lines(current, backup_text):
+    """(lines that make `current` like the backup, backup keys the unit no longer knows)."""
+    cur = S.with_dev_fields(current)
+    want = S.parse(backup_text)
+    known = {k: v for k, v in want.items() if k in cur}
+    return S.changes(cur, known), [k for k in want if k not in cur]
+
+
+def next_run(now, at):
+    h, m = int(at[:2]), int(at[3:])
+    t = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    return t if t > now else t + datetime.timedelta(days=1)
+
+
+class Backups:
+    def __init__(self, store, units, keep=30):
+        self.store, self.units, self.keep = store, units, keep
+        self._lock = threading.Lock()
+
+    def _dir(self, host):
+        if not HOST.fullmatch(host) or ".." in host:
+            raise ApiError(400, "bad unit name")
+        return self.store.path("backups", host)
+
+    def _names(self, host):
+        try:
+            return sorted((n for n in os.listdir(self._dir(host)) if NAME.fullmatch(n)), reverse=True)
+        except FileNotFoundError:
+            return []
+
+    def last(self, host):
+        try:
+            names = self._names(host)
+        except ApiError:
+            return None
+        return names[0] if names else None
+
+    def list(self, host):
+        d = self._dir(host)
+        out = []
+        for n in self._names(host):
+            out.append({"name": n, "size": os.path.getsize(os.path.join(d, n)),
+                        "when": f"{n[:10]} {n[11:13]}:{n[13:15]}:{n[15:17]}"})
+        return out
+
+    def read(self, host, name):
+        if not isinstance(name, str) or not NAME.fullmatch(name):
+            raise ApiError(400, "bad backup name")
+        try:
+            with open(os.path.join(self._dir(host), name), "rb") as f:
+                return f.read().decode("utf-8", "replace")
+        except FileNotFoundError:
+            raise ApiError(404, "no such backup") from None
+
+    def take(self, host):
+        obj = self.units.get_json(host, "/api/settings", cache_s=0)
+        text = obj.get("text") if isinstance(obj, dict) else None
+        if not isinstance(text, str):
+            raise ApiError(502, f"{host} sent settings the manager cannot read")
+        with self._lock:
+            names = self._names(host)
+            if names and _strip(self.read(host, names[0])) == _strip(text):
+                return None
+            t = datetime.datetime.now()
+            name = t.strftime(STAMP) + ".txt"
+            while names and name <= names[0]:           # never older than, or equal to, the newest
+                t += datetime.timedelta(seconds=1)
+                name = t.strftime(STAMP) + ".txt"
+            self.store.write_bytes(f"backups/{host}/{name}", text.encode())
+            d = self._dir(host)
+            for old in self._names(host)[max(1, self.keep):]:
+                os.unlink(os.path.join(d, old))
+            return name
+
+    def take_all(self):
+        out = {}
+        for u in self.units.list():
+            h = u["host"]
+            if not u["online"]:
+                out[h] = "error: offline"
+                continue
+            try:
+                out[h] = self.take(h)
+            except Exception as e:
+                out[h] = f"error: {getattr(e, 'message', None) or type(e).__name__}"
+        return out
+
+    def start_scheduler(self, at):
+        def loop():
+            while True:
+                time.sleep(max(1.0, (next_run(datetime.datetime.now(), at) - datetime.datetime.now()).total_seconds()))
+                try:
+                    self.take_all()
+                except Exception as e:
+                    print("backup failed:", type(e).__name__, file=sys.stderr, flush=True)
+                time.sleep(2)
+        t = threading.Thread(target=loop, daemon=True, name="backups")
+        t.start()
+        return t
+
+
+def _name(req):
+    n = req.json.get("name")
+    if not isinstance(n, str) or not NAME.fullmatch(n):
+        raise ApiError(400, "bad backup name")
+    return n
+
+
+@route("/api/backups")
+def r_list(ctx, req):
+    return 200, {"backups": ctx.backups.list(_host(req))}
+
+
+@route("/api/backups/now")
+def r_now(ctx, req):
+    if req.json.get("all") is True:
+        return 200, {"taken": ctx.backups.take_all()}
+    return 200, {"taken": ctx.backups.take(_host(req))}
+
+
+@route("/api/backups/get")
+def r_get(ctx, req):
+    return 200, {"text": ctx.backups.read(_host(req), _name(req))}
+
+
+@route("/api/backups/diff")
+def r_diff(ctx, req):
+    host = _host(req)
+    text = ctx.backups.read(host, _name(req))
+    cur = S.with_dev_fields(_cfg(ctx, host, 0))
+    lines, unknown = restore_lines(cur, text)
+    return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
+
+
+def _wait_and_keep(ctx, host, d, job):
+    """The unit's network lines are on a 2-minute trial: wait for it (by its name if its address
+    changed) and keep them; if it cannot be reached they go back by themselves."""
+    job.step("network settings changed: waiting for the unit, then keeping them")
+    names = [d.name, host] if host != d.name else [d.name]
+    end, k = time.monotonic() + TRIAL_WAIT_S, 0
+    while True:
+        d.name = names[k % len(names)]
+        try:
+            sb.wait_back(d, min(8, max(1, end - time.monotonic())))
+            d.auth("POST", "/api/keep", b"", timeout=10)
+            job.step("kept the network settings")
+            return
+        except (sb.GatewayError, OSError, ValueError):
+            k += 1
+            if time.monotonic() >= end:
+                raise RuntimeError(GONE) from None
+
+
+@route("/api/backups/restore")
+def r_restore(ctx, req):
+    host, name = _host(req), _name(req)
+    text = ctx.backups.read(host, name)
+    ctx.units.device(host)                                  # a missing key now, not in the job
+
+    def run(job):
+        with ctx.units.session(host) as d:
+            lines, unknown = restore_lines(_cfg(ctx, host, 0), text)
+            job.step(f"sending {len(lines)} lines to {host}" + (f" ({len(unknown)} unknown, skipped)" if unknown else ""))
+            pending = False
+            if lines:
+                try:
+                    pending = sb.load_lines(d, lines)
+                finally:
+                    ctx.units.forget(host)
+            if pending:
+                _wait_and_keep(ctx, host, d, job)
+        job.done({"applied": len(lines), "unknown": unknown})
+    return 200, {"job": ctx.jobs.start(f"Restore {host} from {name}", run)}
+
+
+def _copy_args(req):
+    j = req.json
+    fh, th = j.get("from_host"), j.get("to_host")
+    if not isinstance(fh, str) or not fh or not isinstance(th, str) or not th:
+        raise ApiError(400, "from_host and to_host needed")
+    fp, tp = _int(j.get("from_port"), "from_port"), _int(j.get("to_port"), "to_port")
+    if fh == th and fp == tp:
+        raise ApiError(400, "that would copy a port onto itself")
+    dev = j.get("devices", False)
+    if not isinstance(dev, bool):
+        raise ApiError(400, "devices must be true or false")
+    return fh, fp, th, tp, dev
+
+
+def _copy_lines(ctx, fh, fp, th, tp, dev):
+    src, dst = _cfg(ctx, fh, 0), S.with_dev_fields(_cfg(ctx, th, 0))
+    if not any(k.startswith(f"port{fp}.") for k in src):
+        raise ApiError(400, f"{fh} has no port {fp}")
+    if not any(k.startswith(f"port{tp}.") for k in dst):
+        raise ApiError(400, f"{th} has no port {tp}")
+    try:
+        lines = S.copy_port(src, fp, dst, tp, dev, dst_name=th)
+    except ValueError as e:
+        raise ApiError(400, str(e)) from None
+    unknown = sorted({l.partition("=")[0] for l in lines if l.partition("=")[0] not in dst})
+    if unknown:
+        raise ApiError(400, f"{th} does not know {', '.join(unknown)}")
+    return lines, dst
+
+
+@route("/api/copy/preview")
+def r_copy_preview(ctx, req):
+    lines, dst = _copy_lines(ctx, *_copy_args(req))
+    return 200, {"lines": lines, "diff": S.diff(dst, lines)}
+
+
+@route("/api/copy/apply")
+def r_copy_apply(ctx, req):
+    fh, fp, th, tp, dev = args = _copy_args(req)
+    _copy_lines(ctx, *args)                                 # refuse a bad copy before a job exists
+    ctx.units.device(th)
+
+    def run(job):
+        with ctx.units.session(th) as d:
+            lines, _ = _copy_lines(ctx, *args)
+            job.step(f"sending {len(lines)} lines to {th}")
+            if lines:
+                try:
+                    sb.load_lines(d, lines)
+                finally:
+                    ctx.units.forget(th)
+        job.done({"applied": len(lines)})
+    return 200, {"job": ctx.jobs.start(f"Copy {fh} port {fp} to {th} port {tp}", run)}
