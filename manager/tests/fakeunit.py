@@ -213,7 +213,7 @@ class FakeUnit:
             return 200, {"version": self.version, "ports": ports, "net_pending": self.net_pending}
         if path == "/api/devices":
             return 200, {"profiles": list(self.profiles), "scan": self.profiles, "find": self.find,
-                         "line_use": [0, 0, 0, 0],       # the firmware always prints four, even on 8 ports
+                         "line_use": [0] * self.ports,   # one per port, as the firmware since its 8-port fix
                          "devices": self.devices()}
         if path == "/api/hardware":
             return 200, {"board": self.board, "cpu": {"id": "0x450"}}

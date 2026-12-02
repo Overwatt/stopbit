@@ -84,6 +84,18 @@ void device_hold(const profile_t *p, int delta)
 const device_t *device_get(int i) { return i >= 0 && i < DEVS && s_dev[i].used ? &s_dev[i] : NULL; }
 uint16_t device_line_use(int port) { return port >= 0 && port < PORTS ? s_port[port].use : 0; }
 
+size_t device_line_use_json(char *out, size_t max)
+{
+    size_t n = 0;
+#define OUT(...) do { int w_ = snprintf(out + n, max - n, __VA_ARGS__); if (w_ < 0 || (size_t)w_ >= max - n) return 0; n += (size_t)w_; } while (0)
+    if (!max) return 0;
+    OUT("[");
+    for (int i = 0; i < PORTS; i++) OUT("%s%u", i ? "," : "", (unsigned)s_port[i].use);
+    OUT("]");
+    return n;
+#undef OUT
+}
+
 void device_count(int up[PORTS], int all[PORTS])
 {
     for (int i = 0; i < PORTS; i++) up[i] = all[i] = 0;

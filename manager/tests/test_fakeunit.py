@@ -73,7 +73,7 @@ class T(unittest.TestCase):
             d = sb.Device(u.addr, u.key)
             sb.load_lines(d, ["port2.enabled=1", "port2.mode=modbus", "dev1.profile=eg4-bms"])
             j = d.get_json("/api/devices")
-            self.assertEqual((j["profiles"], j["line_use"], j["find"]), (["eg4-bms"], [0, 0, 0, 0], None))
+            self.assertEqual((j["profiles"], j["line_use"], j["find"]), (["eg4-bms"], [0] * 8, None))
             self.assertEqual((j["devices"][0]["n"], j["devices"][0]["port"]), (1, 1))
             self.assertEqual(d.auth("POST", "/api/devices/find", b"port=2\nprofile=eg4-bms"), b"{}")
             self.assertEqual(d.get_json("/api/devices")["find"]["port"], 2)

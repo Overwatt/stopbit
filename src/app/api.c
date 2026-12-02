@@ -533,7 +533,11 @@ int api_devices(uint32_t part, char *out, size_t max)
         size_t fw = device_find_json(out + n, max - n);
         if (!fw) return -2;
         n += fw;
-        OUT(",\"line_use\":[%u,%u,%u,%u],\"devices\":[", device_line_use(0), device_line_use(1), device_line_use(2), device_line_use(3));
+        OUT(",\"line_use\":");
+        size_t lw = device_line_use_json(out + n, max - n);
+        if (!lw) return -2;
+        n += lw;
+        OUT(",\"devices\":[");
         return (int)n;
     }
     if (part <= DEVS * DEV_PARTS) {

@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 uint32_t t_now = 1000;
@@ -186,6 +187,16 @@ int main(void)
     t_now += 61000;
     device_poll();
     assert(device_line_use(1) > 0 && device_line_use(1) <= 1000);
+    {   /* /api/devices's "line_use": a figure for every port, 8 on the N580 (it once printed 4) */
+        char lu[64], *e;
+        size_t w = device_line_use_json(lu, sizeof lu);
+        int commas = 0;
+        for (size_t k = 0; k < w; k++) commas += lu[k] == ',';
+        assert(w == strlen(lu) && lu[0] == '[' && lu[w - 1] == ']' && commas == PORTS - 1);
+        assert(strtoul(lu + 1, &e, 10) == device_line_use(0) && *e == ',');
+        assert(strtoul(e + 1, &e, 10) == device_line_use(1) && *e == (PORTS > 2 ? ',' : ']'));
+        for (size_t k = 0; k < w; k++) assert(!device_line_use_json(lu, k));   /* never cut short */
+    }
 
     /* As /api/devices shows it. */
     static char j[4600];

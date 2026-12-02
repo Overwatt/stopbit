@@ -36,6 +36,7 @@ void  device_reply(int port, uint32_t tag, int status, const uint8_t *pdu, size_
 bool  device_command(const char *name, const char *control, const char *payload, bool retained);
 const device_t *device_get(int i);        /* NULL: no device i */
 uint16_t device_line_use(int port);       /* the line's use by our requests, permille, last minute */
+size_t device_line_use_json(char *out, size_t max);  /* every port's, as a JSON array; 0 if it does not fit */
 void  device_count(int up[PORTS], int all[PORTS]);   /* each port's devices, and how many are online */
 /* Field f's value as JSON: a number, true/false, a string, or null if not known. 0 if it does not fit. */
 size_t device_value(const device_t *d, int f, char *out, size_t max);
