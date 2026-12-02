@@ -40,6 +40,21 @@ def next_run(now, at):
     return t if t > now else t + datetime.timedelta(days=1)
 
 
+CHECK_S = 60.0
+
+
+def wait_until(at, now=datetime.datetime.now, sleep=time.sleep):
+    """Sleep until the clock next reads `at`, reading it again at least once a minute, so a clock
+    change while waiting (daylight saving, a correction) still ends on `at`: one sleep of the whole
+    span would end an hour off. A time the clock skips runs when the clock passes it."""
+    target = next_run(now(), at)
+    while True:
+        left = (target - now()).total_seconds()
+        if left <= 0:
+            return target
+        sleep(min(CHECK_S, left))
+
+
 class Backups:
     def __init__(self, store, units, keep=30):
         self.store, self.units, self.keep = store, units, keep
@@ -116,7 +131,7 @@ class Backups:
     def start_scheduler(self, at):
         def loop():
             while True:
-                time.sleep(max(1.0, (next_run(datetime.datetime.now(), at) - datetime.datetime.now()).total_seconds()))
+                wait_until(at)
                 try:
                     self.take_all()
                 except Exception as e:

@@ -1,15 +1,38 @@
 import datetime, os, unittest
 import paths  # noqa: F401
-from stopbit_manager.backups import next_run, restore_lines
+from stopbit_manager.backups import next_run, restore_lines, wait_until
 from stopbit_manager import settings as S
 from test_ports import wait_job
 from test_units import Base
+
+class Clock:
+    """A wall clock (local time, as datetime.now gives it) that moves by `jump` once `at_s`
+    seconds have really passed, as on a daylight-saving night."""
+    def __init__(self, start, at_s, jump):
+        self.start, self.at_s, self.jump, self.passed = start, at_s, jump, 0.0
+    def now(self):
+        j = self.jump if self.passed >= self.at_s else datetime.timedelta(0)
+        return self.start + datetime.timedelta(seconds=self.passed) + j
+    def sleep(self, s):
+        assert s > 0
+        self.passed += s
 
 class Pure(unittest.TestCase):
     def test_next_run(self):
         now = datetime.datetime(2026, 12, 2, 4, 0)
         self.assertEqual(next_run(now, "03:30"), datetime.datetime(2026, 12, 3, 3, 30))
         self.assertEqual(next_run(now, "05:00"), datetime.datetime(2026, 12, 2, 5, 0))
+
+    def test_backups_run_at_their_time_across_a_clock_change(self):
+        night, hour = datetime.datetime(2027, 3, 28, 0, 0), datetime.timedelta(hours=1)
+        for at, jump_at_s, jump, want in (
+                ("03:30", 5400, hour, datetime.datetime(2027, 3, 28, 3, 30)),     # spring forward at 01:30
+                ("03:30", 5400, -hour, datetime.datetime(2027, 3, 28, 3, 30)),    # fall back at 01:30
+                ("02:30", 7200, hour, datetime.datetime(2027, 3, 28, 3, 0))):     # 02:30 never comes: at 03:00
+            c = Clock(night, jump_at_s, jump)
+            wait_until(at, c.now, c.sleep)
+            self.assertLess(abs((c.now() - want).total_seconds()), 61, (at, jump))
+            self.assertEqual(next_run(c.now(), at).date(), datetime.date(2027, 3, 29))   # once that night
     def test_restore_lines(self):
         cur = S.parse("port1.baud=9600\nport1.ip=\n")
         lines, unknown = restore_lines(cur, "# note\nport1.baud=19200\nport1.ip=\nport1.newthing=1\n")
