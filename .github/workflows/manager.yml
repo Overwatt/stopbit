@@ -24,7 +24,8 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/stopbit-manager"
           if [ "$EVENT" = release ]; then
-            if ! printf '%s' "$RELEASE_TAG" | grep -qE '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
+            # the whole value, not line by line (grep): a newline must not reach GITHUB_ENV
+            if ! [[ $RELEASE_TAG =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
               echo "::error::release tag is not usable as an image tag"
               exit 1
             fi
