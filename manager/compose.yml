@@ -1,10 +1,10 @@
 services:
   stopbit-manager:
-    image: ghcr.io/OWNER/stopbit-manager:latest   # set OWNER before deploying: the GitHub account the repository is under, in lower case. The package starts private: make it public once (package settings, visibility) or add a ghcr.io registry login in Portainer
+    image: ghcr.io/overwatt/stopbit-manager:latest   # public; amd64 and arm64. Tags: see the README
     restart: unless-stopped
     init: true                         # a minimal init as PID 1: signals forwarded, exited children reaped
     ports:
-      - "8080:8080"
+      - "8080:8080"                    # host:container; if 8080 is taken on the host, change the left number
     environment:
       STOPBIT_SCAN: "10.20.0.0/24"     # example only: set this to your gateways' ranges before deploying (comma-separated)
       STOPBIT_BACKUP_AT: "03:30"       # daily settings backup; empty turns it off

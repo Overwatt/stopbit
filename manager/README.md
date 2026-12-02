@@ -9,20 +9,38 @@ you first and goes out only when you confirm it.
 
 ## Run it in Portainer
 
+The image is `ghcr.io/overwatt/stopbit-manager`. It is public (no registry login) and built for
+amd64 and arm64, so a PC, a NAS or a Raspberry Pi with a 64-bit OS can run it. 32-bit ARM
+cannot.
+
 1. Portainer, Stacks, Add stack, Web editor. Paste [compose.yml](compose.yml).
-2. Replace `OWNER` in the image name with the GitHub account the repository is under, in lower case.
-   The published image package starts private. Either make it public once (on GitHub: the
-   package's settings, visibility), or give Portainer a registry login for `ghcr.io` with a
-   token that can read packages.
-3. Set `STOPBIT_SCAN` to the ranges your gateways are on, for example `10.20.0.0/24`. The
+2. Set `STOPBIT_SCAN` to the ranges your gateways are on, for example `10.20.0.0/24`. The
    value in `compose.yml` is only an example: change it before deploying.
+3. If port 8080 is already taken on the Docker host, change the left-hand number under
+   `ports`, for example `"8085:8080"`, and use that port below.
 4. Deploy, then open `http://ADDRESS:8080`, with the Docker host's IP address. To open it by a
-   name instead, list that name in `STOPBIT_HOSTS` first (see Settings).
+   name instead (a DNS name, a Tailscale name), list that name in `STOPBIT_HOSTS` first (see
+   Settings): any name not listed is refused.
 5. **Set the app password straight away.** The first password goes to whoever opens the page
    first. While none is set, anyone who can reach the port can claim the app. Deploy it, open
    the page, set the password.
 6. Add each gateway with its web password. The password is used once, in your browser, to
    derive a key. The app keeps the key, never the password.
+
+### Image tags
+
+| Tag | What it is |
+|---|---|
+| `latest` | The newest release. |
+| a release, like `2026.49.0` | That release only: pin it to upgrade when you choose. |
+| `dispatch` | A build of `main` started by hand (the `manager` workflow), for trying changes before a release. |
+
+`latest` and `dispatch` move. To pick up a newer image under the same tag, update the stack
+in Portainer with "Re-pull image" switched on.
+
+A fork's workflow publishes `ghcr.io/<its owner>/stopbit-manager` instead. GitHub makes a new
+package private: make it public once (the package's settings, visibility), or give Portainer a
+registry login for `ghcr.io` with a token that can read packages.
 
 ## Settings
 
@@ -30,7 +48,7 @@ All settings are environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `STOPBIT_SCAN` | empty | Ranges to search for gateways, comma-separated, like `10.20.0.0/24,10.20.1.0/24`. |
+| `STOPBIT_SCAN` | empty | Ranges to search for gateways, comma-separated, like `10.20.0.0/24,10.20.1.0/24`. Searched at start and then every hour; Scan now (Units) searches at once. |
 | `STOPBIT_BACKUP_AT` | `03:30` | Time of day for the daily settings backup, in `TZ`. Empty turns backups off. |
 | `STOPBIT_KEEP` | `30` | Backups kept per gateway. The oldest are deleted. |
 | `STOPBIT_HOSTS` | empty | Names you open the app by, comma-separated, like `manager.lan`. It always answers to its IP addresses and `localhost`; any other name is refused (421), so a web page cannot reach it by pointing a name of its own at it (DNS rebinding). |
