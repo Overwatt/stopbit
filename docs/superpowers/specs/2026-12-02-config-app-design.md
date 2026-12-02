@@ -101,9 +101,11 @@ password), last seen, last backup.
   (bytes each way, clients) refreshed every 10 s.
 - Edits collect as pending changes per unit. Apply shows the `portN.…=` lines before and
   after, then sends them signed in batches (as `tools/n540.py load`).
-- Network lines (an extra address) go on the unit's two-minute trial: the app waits for the
-  unit to answer, then sends `POST /api/keep`; if it never answers, the unit goes back by
-  itself and the app reports that.
+- Port lines, including a port's extra address (`ip`), take effect at once (each batch is
+  all-or-nothing; a refused batch shows the unit's message). Only the unit's own `net.` lines
+  go on its two-minute trial (they come up in a restore): the app then waits for the unit to
+  answer (by host name if its address changed), sends `POST /api/keep`, and if it cannot
+  reach it in 100 s reports that the network settings will go back by themselves.
 
 ### Devices
 - Per unit: its devices (profile, port, address, interval), latest readings and miss counts
