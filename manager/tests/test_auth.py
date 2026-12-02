@@ -27,6 +27,20 @@ class T(unittest.TestCase):
         with self.assertRaises(ValueError):
             Config.from_env({"STOPBIT_BACKUP_AT": "3pm"})
 
+    def test_bad_scan_stops_the_app_at_start(self):
+        for bad in ("10.0.0.0/8", "bad name", "gw:0", "10.20.0.0/33"):
+            with self.assertRaises(ValueError, msg=bad) as cm:
+                Config.from_env({"STOPBIT_SCAN": bad})
+            self.assertIn("STOPBIT_SCAN", str(cm.exception))
+        self.assertEqual(Config.from_env({"STOPBIT_SCAN": "10.20.0.0/24,gw-a:8080"}).scan, ["10.20.0.0/24", "gw-a:8080"])
+        import subprocess, sys
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        env = {"PATH": os.environ.get("PATH", ""), "STOPBIT_DATA": self.tmp, "STOPBIT_SCAN": "10.0.0.0/8",
+               "PYTHONPATH": os.pathsep.join([os.path.join(root, "manager"), os.path.join(root, "tools")])}
+        p = subprocess.run([sys.executable, "-m", "stopbit_manager"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("stopbit_manager: STOPBIT_SCAN", p.stderr)
+
     def test_first_password_then_signed_only(self):
         c = AppClient(self.url)
         st, a = c.get_json("/api/app")

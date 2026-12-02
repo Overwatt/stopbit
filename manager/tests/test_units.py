@@ -1,4 +1,4 @@
-import tempfile, unittest
+import json, tempfile, unittest
 import paths  # noqa: F401
 import stopbitlib as sb
 from fakeunit import FakeUnit
@@ -38,6 +38,21 @@ class Pure(unittest.TestCase):
             with self.assertRaises(StoreError):
                 U.Units(Store(d))
             self.assertEqual(open(d + "/" + name).read(), "{not json")
+    def test_invalid_tables_refused_naming_the_file(self):
+        bad = {"keys.json": ([], "x", {"h": 5}, {"h": "ab"}, {"h": "zz" * 32}, {"h": "AB" * 32}, {"h": None}),
+               "units.json": ([], "x", {"h": "x"}, {"h": {}}, {"h": {"host": "h"}}, {"h": {"addr": "a"}},
+                              {"h": {"host": 5, "addr": "a"}}, {"h": {"host": "h", "addr": None}}, {"h": None})}
+        for name, values in bad.items():
+            for v in values:
+                with tempfile.TemporaryDirectory() as d:
+                    open(d + "/" + name, "w").write(json.dumps(v))
+                    with self.assertRaises(StoreError, msg=(name, v)) as cm:
+                        U.Units(Store(d))
+                    self.assertIn(name, str(cm.exception))
+        with tempfile.TemporaryDirectory() as d:
+            open(d + "/keys.json", "w").write(json.dumps({"h": "ab" * 32}))
+            open(d + "/units.json", "w").write(json.dumps({"h": {"host": "h", "addr": "10.20.0.5", "board": None}}))
+            self.assertEqual([u["host"] for u in U.Units(Store(d)).list()], ["h"])
 
 def steal_first(unit, when=lambda path: True):
     """The gateway's one nonce is taken by another client just before our next signed request

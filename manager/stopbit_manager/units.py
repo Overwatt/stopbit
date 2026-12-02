@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import stopbitlib as sb
 
 from .server import ApiError, route
+from .store import StoreError
 
 ONLINE_S = 90
 BOARDS = ("n540", "n580")
@@ -80,6 +81,27 @@ def board_of(host):
     return None
 
 
+KEY_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _check_tables(store, units, keys):
+    """keys.json: unit name -> 64 hex digits; units.json: unit name -> a record with host and addr
+    strings. Anything else stops the app naming the file (as a damaged app.json does)."""
+    def bad(name, why):
+        return StoreError(f"{store.path(name)} is not valid ({why}); restore it from a copy of the "
+                          f"data volume, or delete it and add the units again")
+    if not isinstance(keys, dict):
+        raise bad("keys.json", "not a table")
+    for h, k in keys.items():
+        if not (isinstance(k, str) and KEY_HEX.fullmatch(k)):
+            raise bad("keys.json", f"the key for {h!r} is not 64 hex digits")
+    if not isinstance(units, dict):
+        raise bad("units.json", "not a table")
+    for h, u in units.items():
+        if not (isinstance(u, dict) and isinstance(u.get("host"), str) and isinstance(u.get("addr"), str)):
+            raise bad("units.json", f"the record for {h!r} has no host and addr")
+
+
 class Units:
     def __init__(self, store, keep_seconds=60):
         self.store, self.keep_seconds = store, keep_seconds
@@ -87,9 +109,7 @@ class Units:
         self._locks, self._cache = {}, {}
         self.units = store.read("units.json", {})      # a damaged file raises StoreError: never replaced
         self.keys = store.read("keys.json", {})
-        if not isinstance(self.units, dict) or not isinstance(self.keys, dict):
-            from .store import StoreError
-            raise StoreError("units.json or keys.json in the data directory is not a table")
+        _check_tables(store, self.units, self.keys)
         self._saved = self._stable(self.units)
 
     # -- bookkeeping

@@ -31,7 +31,12 @@ class Config:
 
     @classmethod
     def from_env(cls, env):
+        from .units import expand        # here: units imports the server, which config must not need
         scan = [s.strip() for s in env.get("STOPBIT_SCAN", "").split(",") if s.strip()]
+        try:
+            expand(scan)                  # a bad range stops the app at start, not the hourly scan
+        except ValueError as e:
+            raise ValueError(f"STOPBIT_SCAN: {e}") from None
         at = env.get("STOPBIT_BACKUP_AT", "03:30").strip()
         if at == "":
             at = None

@@ -53,8 +53,10 @@ A wrong value stops the app at start with a message naming the variable.
 - Backups: a settings file per gateway per night, up to `STOPBIT_KEEP` of each.
 - Firmware: the images you upload.
 
-Both JSON files are mode 0600 for that reason and written atomically. If either is damaged the app refuses
-to start and names the file; restore it from a copy of the volume, or delete it as below.
+Both JSON files are mode 0600 for that reason and written atomically. If either, or `units.json`
+(the gateways found), is damaged or not valid the app refuses to start and names the file;
+restore it from a copy of the volume, or delete it (for `app.json`, as below; without `keys.json`
+or `units.json` the gateways are found or added again, and their passwords added again).
 
 ## Forgotten app password
 
