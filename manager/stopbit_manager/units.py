@@ -1,0 +1,324 @@
+"""The gateways the manager knows: finding them, polling them, and holding their keys."""
+import ipaddress
+import json
+import os
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import stopbitlib as sb
+
+from .server import ApiError, route
+
+ONLINE_S = 90
+BOARDS = ("n540", "n580")
+NO_PASSWORD = ("this unit has no web password yet: set one on its own page or with "
+               "tools/n540.py HOST passwd")
+NETWORK_ERRORS = (OSError, sb.GatewayError, ValueError)
+
+
+def expand(scan, limit=4096):
+    out = []
+    for item in scan:
+        item = item.strip()
+        if "/" in item:
+            try:
+                net = ipaddress.ip_network(item, strict=False)
+            except ValueError:
+                raise ValueError(f"scan range {item!r} is not an address range") from None
+            out += [str(h) for h in net.hosts()] if net.num_addresses > 1 else [str(net.network_address)]
+        else:
+            out.append(item)
+        if len(out) > limit:
+            raise ValueError(f"scan ranges cover more than {limit} addresses")
+    return out
+
+
+def identify(status):
+    return isinstance(status, dict) and all(k in status for k in ("mode", "version", "host", "mac", "running_slot"))
+
+
+def board_of(host):
+    h = str(host).lower()
+    for b in BOARDS:
+        if h.startswith(b + "-"):
+            return b
+    return None
+
+
+class Units:
+    def __init__(self, store, keep_seconds=60):
+        self.store, self.keep_seconds = store, keep_seconds
+        self.reg = threading.RLock()
+        self._locks, self._cache = {}, {}
+        self.units = store.read("units.json", {})      # a damaged file raises StoreError: never replaced
+        self.keys = store.read("keys.json", {})
+        if not isinstance(self.units, dict) or not isinstance(self.keys, dict):
+            from .store import StoreError
+            raise StoreError("units.json or keys.json in the data directory is not a table")
+        self._saved = self._stable(self.units)
+
+    # -- bookkeeping
+    @staticmethod
+    def _stable(units):
+        return json.dumps({h: {k: v for k, v in u.items() if k not in ("seen", "uptime_ms")}
+                           for h, u in units.items()}, sort_keys=True)
+
+    def _save(self):
+        s = self._stable(self.units)
+        if s != self._saved:
+            self.store.write("units.json", self.units)
+            self._saved = s
+
+    def lock(self, host):
+        with self.reg:
+            return self._locks.setdefault(host, threading.Lock())
+
+    # -- probing
+    def _probe(self, addr, timeout):
+        """The unit answering at addr, as a record, or None."""
+        try:
+            d = sb.Device(addr)
+            st = d.get_json("/status", timeout=timeout)
+            if not identify(st):
+                return None
+            rec = {"host": st["host"], "addr": addr, "mac": st["mac"], "version": st["version"],
+                   "slot": st["running_slot"], "boots": st.get("boots"), "mode": st["mode"],
+                   "uptime_ms": st.get("uptime_ms"), "seen": time.time()}
+            try:
+                lg = d.get_json("/api/login", timeout=timeout)
+                rec["update_key"] = lg.get("update_key") is not False
+                rec["password_set"] = bool(lg.get("password_set"))
+            except NETWORK_ERRORS:
+                pass
+            rec["board"] = board_of(st["host"])
+            if rec["board"] is None:
+                try:
+                    hw = d.get_json("/api/hardware", timeout=timeout)
+                    b = str(hw.get("board", "")).lower()
+                    rec["board"] = next((x for x in BOARDS if b.startswith(x)), None)
+                except NETWORK_ERRORS:
+                    pass
+            return rec
+        except NETWORK_ERRORS:
+            return None
+
+    def _merge(self, rec, added):
+        with self.reg:
+            old = self.units.get(rec["host"], {})
+            new = {**old, **{k: v for k, v in rec.items() if v is not None or k not in old}}
+            if rec.get("board") is None and old.get("board"):
+                new["board"] = old["board"]
+            new["added"] = old.get("added", added)
+            self.units[rec["host"]] = new
+            self._save()
+            return dict(new)
+
+    def scan(self, addresses, workers=32, timeout=1.0):
+        found = 0
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for rec in ex.map(lambda a: self._probe(a, timeout), addresses):
+                if rec:
+                    self._merge(rec, "scan")
+                    found += 1
+        return found
+
+    def add(self, addr):
+        addr = (addr or "").strip()
+        rec = self._probe(addr, 3.0) if addr else None
+        if rec is None:
+            raise ApiError(400, f"no Stopbit gateway answers at {addr}")
+        return self._merge(rec, "hand")
+
+    def remove(self, host):
+        with self.reg:
+            self.units.pop(host, None)
+            if self.keys.pop(host, None) is not None:
+                self.store.write("keys.json", self.keys, secret=True)
+            self._save()
+
+    def poll_once(self):
+        with self.reg:
+            todo = [(h, u["addr"]) for h, u in self.units.items()]
+        for host, addr in todo:
+            rec = self._probe(addr, 3.0)     # Device() resolves the name again on every probe
+            if rec and rec["host"] == host:
+                self._merge(rec, "scan")
+
+    def list(self):
+        now = time.time()
+        with self.reg:
+            out = []
+            for h, u in sorted(self.units.items()):
+                r = {k: v for k, v in u.items() if k != "key_bad"}
+                r["key_state"] = "none" if h not in self.keys else ("needs password" if u.get("key_bad") else "ok")
+                r["update_key"] = u.get("update_key", True)
+                r["password_set"] = u.get("password_set", True)
+                r["online"] = now - u.get("seen", 0) <= ONLINE_S
+                out.append(r)
+            return out
+
+    # -- keys and calls
+    def get_json(self, host, path, timeout=10, cache_s=0):
+        now = time.monotonic()
+        with self.reg:
+            hit = self._cache.get((host, path))
+            if cache_s > 0 and hit and now - hit[0] < cache_s:
+                return hit[1]
+            addr = self._addr(host)
+        try:
+            obj = sb.Device(addr).get_json(path, timeout=timeout)
+        except sb.GatewayError as e:
+            raise ApiError(502, str(e)) from None
+        except ValueError as e:
+            raise ApiError(502, f"{host} sent something unreadable: {e}") from None
+        except OSError:
+            raise ApiError(504, f"{host} did not answer") from None
+        if cache_s > 0:
+            with self.reg:
+                self._cache = {k: v for k, v in self._cache.items() if now - v[0] < max(self.keep_seconds, cache_s)}
+                self._cache[(host, path)] = (now, obj)
+        return obj
+
+    def _addr(self, host):
+        u = self.units.get(host)
+        if not u:
+            raise ApiError(404, f"unknown unit {host}")
+        return u["addr"]
+
+    def salt(self, host):
+        lg = self.get_json(host, "/api/login", timeout=5)
+        if not lg.get("password_set"):
+            raise ApiError(409, NO_PASSWORD)
+        return lg["salt"]
+
+    def set_key(self, host, enc_hex, nonce, app_key):
+        try:
+            enc = bytes.fromhex(enc_hex)
+            if len(enc) != 32:
+                raise ValueError
+        except (ValueError, TypeError):
+            raise ApiError(400, "enc must be 64 hex digits") from None
+        key = sb.xor_pad(app_key, b"unitkey\n", nonce, enc)
+        with self.reg:
+            addr = self._addr(host)
+        try:
+            sb.Device(addr, key).auth("POST", "/api/check", b"", timeout=10)
+        except sb.GatewayError as e:
+            if e.status == 401:
+                raise ApiError(400, "that password is not this unit's") from None
+            raise ApiError(502, str(e)) from None
+        except OSError:
+            raise ApiError(504, f"{host} did not answer") from None
+        with self.reg:
+            self.keys[host] = key.hex()
+            self.store.write("keys.json", self.keys, secret=True)
+            if host in self.units:
+                self.units[host].pop("key_bad", None)
+                self._save()
+
+    def device(self, host):
+        with self.reg:
+            addr = self._addr(host)
+            k = self.keys.get(host)
+        if not k:
+            raise ApiError(409, f"no key for {host}: add its password")
+        try:
+            return sb.Device(addr, bytes.fromhex(k))
+        except OSError:
+            raise ApiError(504, f"{host} did not answer") from None
+
+    def call(self, host, method, path, body=b"", timeout=60):
+        d = self.device(host)
+        lk = self.lock(host)
+        if not lk.acquire(timeout=0 if method == "POST" else timeout):
+            raise ApiError(409, f"{host} is busy with another change")
+        try:
+            return d.auth(method, path, body, timeout=timeout)
+        except sb.GatewayError as e:
+            if e.status == 401:
+                with self.reg:
+                    if host in self.units:
+                        self.units[host]["key_bad"] = True
+                        self._save()
+                raise ApiError(409, f"{host} refused the key: add its password again") from None
+            raise ApiError(502, str(e)) from None
+        except OSError:
+            raise ApiError(504, f"{host} did not answer") from None
+        finally:
+            lk.release()
+
+    # -- background threads (started by __main__ only)
+    def start_poller(self, interval=30):
+        def loop():
+            while True:
+                time.sleep(interval)
+                try:
+                    self.poll_once()
+                except Exception as e:
+                    print("poll failed:", type(e).__name__, file=sys.stderr, flush=True)
+        t = threading.Thread(target=loop, daemon=True, name="poller")
+        t.start()
+        return t
+
+    def start_scanner(self, scan, interval=3600):
+        def loop():
+            while True:
+                try:
+                    self.scan(expand(scan))
+                except Exception as e:
+                    print("scan failed:", type(e).__name__, file=sys.stderr, flush=True)
+                time.sleep(interval)
+        t = threading.Thread(target=loop, daemon=True, name="scanner")
+        t.start()
+        return t
+
+
+def _host(req):
+    h = req.json.get("host")
+    if not isinstance(h, str) or not h:
+        raise ApiError(400, "host missing")
+    return h
+
+
+@route("/api/units")
+def r_list(ctx, req):
+    return 200, {"units": ctx.units.list()}
+
+
+@route("/api/units/add")
+def r_add(ctx, req):
+    a = req.json.get("addr")
+    if not isinstance(a, str):
+        raise ApiError(400, "addr missing")
+    return 200, ctx.units.add(a)
+
+
+@route("/api/units/remove")
+def r_remove(ctx, req):
+    ctx.units.remove(_host(req))
+    return 200, {"ok": True}
+
+
+@route("/api/units/scan")
+def r_scan(ctx, req):
+    try:
+        addrs = expand(ctx.cfg.scan)
+    except ValueError as e:
+        raise ApiError(400, str(e)) from None
+    return 200, {"found": ctx.units.scan(addrs)}
+
+
+@route("/api/units/salt")
+def r_salt(ctx, req):
+    return 200, {"salt": ctx.units.salt(_host(req))}
+
+
+@route("/api/units/key")
+def r_key(ctx, req):
+    enc = req.json.get("enc")
+    if not isinstance(enc, str):
+        raise ApiError(400, "enc missing")
+    ctx.units.set_key(_host(req), enc, req.nonce, req.key)
+    return 200, {"ok": True}

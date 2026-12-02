@@ -18,6 +18,8 @@ def main():
         sys.exit(f"stopbit_manager: {e}")
     srv = server.make_server(cfg, ctx)
     print(f"Stopbit Manager {__version__} listening on {cfg.host}:{srv.server_address[1]}, data in {cfg.data}", flush=True)
+    ctx.units.start_poller()
+    ctx.units.start_scanner(cfg.scan)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

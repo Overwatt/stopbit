@@ -60,8 +60,9 @@ class Context:
 
 def build_context(cfg):
     """One place that wires the parts; later tasks add theirs here."""
+    from .units import Units       # imported here: units registers its routes with this module
     store = Store(cfg.data)
-    return Context(cfg, store, Auth(store))
+    return Context(cfg, store, Auth(store), units=Units(store))
 
 
 class Request:
