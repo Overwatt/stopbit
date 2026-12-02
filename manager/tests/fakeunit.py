@@ -1,5 +1,5 @@
-"""A fake Stopbit gateway for the manager's tests: the real wire protocol (signed POSTs, single-use
-nonces), the real settings keys in the real order (src/app/cfg.c), and enough state to install,
+"""A fake Stopbit gateway for the manager's tests: the real wire protocol (signed POSTs, one nonce
+shared by every client), the real settings keys in the real order (src/app/cfg.c), and enough state to install,
 confirm, roll back and reboot. Use as `with FakeUnit() as u:` and talk to `u.addr`."""
 import hashlib, hmac, json, os, re, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,7 +32,7 @@ class FakeUnit:
         self.find = None
         self.profiles = {"eg4-bms": [1, 16]}      # id -> scan range (a plausible one)
         self.net_pending = False
-        self.nonces, self.seq, self.lock = set(), 1, threading.RLock()
+        self.nonce, self.seq, self.lock = None, 1, threading.RLock()
         self.slots = [{"valid": True, "seq": 1, "version": version, "confirmed": True, "tries": 3},
                       {"valid": False, "seq": 0, "version": "", "confirmed": False, "tries": 0}]
         self.images = [self._image(0, version, b"factory " + version.encode())]
@@ -181,12 +181,16 @@ class FakeUnit:
         sha, mac = headers.get("X-Body-SHA256", ""), headers.get("X-Auth", "")
         if not hmac.compare_digest(sha, hashlib.sha256(body).hexdigest()):
             return False
-        for n in list(self.nonces):         # like the gateway: try each outstanding nonce
-            want = sb.sign_headers(self.key, n, "POST", path, body)["X-Auth"]
-            if hmac.compare_digest(mac, want):
-                self.nonces.discard(n)
-                return True
-        return False
+        # Like the gateway (src/http/http.c, authorised): ONE nonce, handed to every client that asks
+        # until a signed request uses it. Two clients signing at once get the same one, and the
+        # second to arrive fails with 401. A refused request leaves the nonce as it was.
+        if not self.nonce:
+            return False
+        want = sb.sign_headers(self.key, self.nonce, "POST", path, body)["X-Auth"]
+        if not hmac.compare_digest(mac, want):
+            return False
+        self.nonce = None
+        return True
 
     def get(self, path):
         if path == "/status":
@@ -194,9 +198,8 @@ class FakeUnit:
                          "ip": self.addr.split(":")[0], "boots": self.boots,
                          "running_slot": self.running_slot, "slots": self.slots}
         if path == "/nonce":
-            n = os.urandom(8).hex()
-            self.nonces.add(n)
-            return 200, n
+            self.nonce = self.nonce or os.urandom(16).hex()
+            return 200, self.nonce + "\n"
         if path == "/api/login":
             r = {"password_set": True, "salt": self.salt.hex()}
             return 200, r if self.update_key else {**r, "update_key": False, "pw_first_s": 0}

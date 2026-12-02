@@ -23,6 +23,21 @@ class T(unittest.TestCase):
             good.auth("POST", "/api/check", nonce=n)
             with self.assertRaises(sb.GatewayError):
                 good.auth("POST", "/api/check", nonce=n)
+    def test_one_nonce_for_everyone_like_the_gateway(self):
+        with FakeUnit() as u:
+            a, b = sb.Device(u.addr, u.key), sb.Device(u.addr, u.key)
+            n = a.nonce()
+            self.assertEqual(b.nonce(), n)                    # handed to everyone until it is used
+            b.auth("POST", "/api/check", nonce=n)             # b signs with it first
+            with self.assertRaises(sb.GatewayError) as e:
+                a.auth("POST", "/api/check", nonce=n)         # so a's request fails
+            self.assertEqual(e.exception.status, 401)
+            m = a.nonce()
+            self.assertNotEqual(m, n)                         # a new one after the use
+            with self.assertRaises(sb.GatewayError):
+                sb.Device(u.addr, b"\0" * 32).auth("POST", "/api/check", nonce=m)
+            self.assertEqual(a.nonce(), m)                    # a refused request leaves it (src/http/http.c)
+            self.assertEqual(a.auth("POST", "/api/check", nonce=m), b"{}")
     def test_unknown_key_is_all_or_nothing(self):
         with FakeUnit() as u:
             d = sb.Device(u.addr, u.key)

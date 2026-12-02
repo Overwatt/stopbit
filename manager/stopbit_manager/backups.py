@@ -206,7 +206,7 @@ def _wait_and_keep(ctx, host, d, job, cfg):
         try:
             d.auth("POST", "/api/keep", b"", timeout=10)
         except sb.GatewayError as e:
-            if e.status == 401:
+            if e.status == 401:                     # refused twice: d is the session's UnitDevice
                 ctx.units.mark_key_bad(host)
                 raise RuntimeError(f"{host} refused the key while keeping the network settings: "
                                    "they go back by themselves in 2 minutes") from None

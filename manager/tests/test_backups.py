@@ -109,6 +109,17 @@ class Api(Base):
         self.assertEqual(j["state"], "done", j)
         self.assertEqual(self.a.posts[-1][0], "/api/keep")
         self.assertEqual(self.ctx.units.stored_addr(h), "127.0.0.1:" + port)   # found where the backup put it
+    def test_keep_survives_a_stolen_nonce(self):
+        from test_units import steal_first
+        h = self.a.host
+        self.c.call("/api/backups/now", {"host": h})
+        self.a.settings["net.mode"] = "static"
+        name = self.c.call("/api/backups", {"host": h})[1]["backups"][0]["name"]
+        thefts = steal_first(self.a, lambda path: path == "/api/keep")
+        j = wait_job(self.c, self.c.call("/api/backups/restore", {"host": h, "name": name})[1]["job"], 200)
+        self.assertEqual((j["state"], thefts), ("done", [True]), j)
+        self.assertEqual(self.a.posts[-1][0], "/api/keep")
+        self.assertEqual({u["host"]: u for u in self.ctx.units.list()}[h]["key_state"], "ok")
     def test_keep_refused_stops_with_the_key_message(self):
         h = self.a.host
         self.c.call("/api/backups/now", {"host": h})

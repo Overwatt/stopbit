@@ -56,6 +56,22 @@ def identify(status):
             and isinstance(status.get("running_slot"), int) and not isinstance(status["running_slot"], bool))
 
 
+class UnitDevice(sb.Device):
+    """A unit's Device whose signed requests survive a lost nonce. A gateway has ONE nonce, handed
+    to every client until a signed request uses it (src/http/http.c), so when its own page,
+    tools/n540.py or a second app signs at the same moment, one of the two requests gets 401. A
+    refused request is checked before anything is done, so it is sent once more with a fresh nonce;
+    only a second 401 means the key is wrong."""
+
+    def auth(self, method, path, body=b"", nonce=None, timeout=60):
+        try:
+            return super().auth(method, path, body, nonce, timeout)
+        except sb.GatewayError as e:
+            if e.status != 401 or nonce is not None:      # a caller's own nonce cannot be renewed here
+                raise
+        return super().auth(method, path, body, None, timeout)
+
+
 def board_of(host):
     h = str(host).lower()
     for b in BOARDS:
@@ -267,7 +283,7 @@ class Units:
             addr = self._addr(host)
             self._no_conflict(host)
         try:
-            sb.Device(addr, key).auth("POST", "/api/check", b"", timeout=10)
+            UnitDevice(addr, key).auth("POST", "/api/check", b"", timeout=10)
         except sb.GatewayError as e:
             if e.status == 401:
                 raise ApiError(400, "that password is not this unit's") from None
@@ -301,14 +317,15 @@ class Units:
         if not k:
             raise ApiError(409, f"no key for {host}: add its password")
         try:
-            return sb.Device(addr, bytes.fromhex(k))
+            return UnitDevice(addr, bytes.fromhex(k))
         except OSError:
             raise ApiError(504, f"{host} did not answer") from None
 
     @contextlib.contextmanager
     def session(self, host, wait=0):
-        """Hold the unit's lock and yield its signed Device. Errors raised inside map as call() maps
-        them: a refused key marks the unit, other gateway errors are 502, a silent unit 504."""
+        """Hold the unit's lock and yield its signed Device (a UnitDevice: a 401 is tried once more
+        with a fresh nonce). Errors raised inside map as call() maps them: a key refused twice marks
+        the unit, other gateway errors are 502, a silent unit 504."""
         d = self.device(host)
         lk = self.lock(host)
         if not lk.acquire(timeout=wait):

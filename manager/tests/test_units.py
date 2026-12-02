@@ -39,6 +39,18 @@ class Pure(unittest.TestCase):
                 U.Units(Store(d))
             self.assertEqual(open(d + "/" + name).read(), "{not json")
 
+def steal_first(unit, when=lambda path: True):
+    """The gateway's one nonce is taken by another client just before our next signed request
+    (when(path)) is checked, as two signers at once do to a real unit. Returns the thefts."""
+    real, thefts = unit.verify, []
+    def verify(path, body, headers):
+        if not thefts and when(path):
+            h = sb.sign_headers(unit.key, unit.nonce, "POST", "/api/check", b"")
+            thefts.append(real("/api/check", b"", h))
+        return real(path, body, headers)
+    unit.verify = verify
+    return thefts
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.a = FakeUnit(ports=4, board="n540").__enter__()
@@ -154,6 +166,31 @@ class Tracking(Base):
         self.a.key = sb.derive("pw-unit", self.a.salt)
         self.assertEqual(self.add_key(self.a, "pw-unit")[0], 200)
         self.assertEqual(self.ctx.units.call(self.a.host, "POST", "/api/check"), b"{}")
+
+    def test_a_stolen_nonce_is_tried_once_more(self):
+        self.ctx.units.scan([self.a.addr])
+        thefts = steal_first(self.a)
+        self.assertEqual(self.add_key(self.a, "pw-unit")[0], 200)          # the key check
+        self.assertEqual(thefts, [True])
+        thefts = steal_first(self.a)
+        self.assertEqual(self.ctx.units.call(self.a.host, "POST", "/api/check"), b"{}")
+        self.assertEqual(thefts, [True])
+        self.assertEqual(self.rows()[self.a.host]["key_state"], "ok")
+        with self.ctx.units.session(self.a.host) as d:                      # a signed request inside a job
+            thefts = steal_first(self.a)
+            self.assertEqual(d.auth("POST", "/api/check"), b"{}")
+        self.assertEqual(thefts, [True])
+        self.assertEqual(self.rows()[self.a.host]["key_state"], "ok")
+
+    def test_a_wrong_key_is_tried_twice_then_needs_password(self):
+        self.keyed()
+        tries, real = [], self.a.verify
+        self.a.verify = lambda path, body, headers: (tries.append(path), real(path, body, headers))[1]
+        self.a.key = b"\1" * 32
+        with self.assertRaises(Exception) as cm:
+            self.ctx.units.call(self.a.host, "POST", "/api/check")
+        self.assertEqual((cm.exception.status, tries), (409, ["/api/check"] * 2))
+        self.assertEqual(self.rows()[self.a.host]["key_state"], "needs password")
 
     def test_removed_unit_stays_removed(self):
         self.keyed()

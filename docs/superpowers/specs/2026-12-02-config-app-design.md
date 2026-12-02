@@ -65,7 +65,9 @@ and stores only the derived key. The app never takes an update key (that would h
 loader-level control too); a unit with no web password yet is shown as such, with the way to
 set one (its own page's first-password form on a build without an update key, or
 `tools/n540.py HOST passwd`). Keys live in `/data/keys.json`, mode 0600, written atomically. A unit that answers 401 to a
-signed request is marked "needs password" and nothing further is sent to it.
+signed request is marked "needs password" and nothing further is sent to it. (A gateway has one
+nonce for every client, so a request signed at the same moment as another's can lose it: a 401 is
+first tried once more with a fresh nonce, and only a second 401 marks the unit.)
 
 ### Finding units
 - Address ranges come from the stack (`STOPBIT_SCAN`, comma-separated CIDRs, e.g.
