@@ -23,6 +23,37 @@ jobs:
           persist-credentials: false
       - name: Host tests
         run: CC=clang tests/host.sh
+  cmm366a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: cmm366a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi ninja-build
+      - name: Host tests
+        run: CC=clang tests/host.sh
+      - name: Firmware
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake
+          ninja -C build
+          arm-none-eabi-size build/cmm366a.elf
+      - name: Firmware, debug build
+        run: |
+          cmake -S . -B build-debug -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DFW_DEBUG=ON
+          ninja -C build-debug
+      - name: The page's scripts parse
+        run: |
+          python3 -c '
+          import re, pathlib
+          page = pathlib.Path("web/index.html").read_text()
+          for i, js in enumerate(re.findall(r"<script>(.*?)</script>", page, re.S)):
+              pathlib.Path(f"{i}.page.js").write_text(js)'
+          for f in *.page.js; do node --check "$f"; done
   manager-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

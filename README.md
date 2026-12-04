@@ -3,9 +3,13 @@
 # Stopbit
 
 Open firmware for the **USR-N540**, a 4-port RS485-to-Ethernet gateway, that replaces
-the vendor's closed one. It also builds for the 8-port **USR-N580** (see [Build](#build)
-and [hardware notes](docs/HARDWARE.md)); that board has not been run with this firmware yet. Bare-metal C on an STM32H750, with lwIP. A for-fun project: open,
+the vendor's closed one. It also runs on the 8-port **USR-N580** (see [Build](#build)
+and [hardware notes](docs/HARDWARE.md)). Bare-metal C on an STM32H750, with lwIP. A for-fun project: open,
 hackable and observable, not a copy of the vendor's whole feature list.
+
+The same repository holds open firmware for the **SmartGen CMM366A-WiFi**, a module that
+links a generator controller to WiFi: see [cmm366a/](cmm366a/README.md) and
+[below](#smartgen-cmm366a-wifi).
 
 Not made or endorsed by the vendor.
 
@@ -117,6 +121,9 @@ in `selfupdate` and on the Firmware page. The update key is shared.
 
 `-DAPP_LTO=ON` makes `app.bin` about 16 KB smaller. It is off unless asked for.
 
+The CMM366A firmware builds on its own, inside `cmm366a/`: see its
+[README](cmm366a/README.md#build).
+
 ## Releases
 
 Tagged `YEAR.WEEK.N`, by ISO week. They carry no firmware images: an ordinary build holds the
@@ -214,6 +221,19 @@ SP706RE watchdog; see [HARDWARE.md](docs/HARDWARE.md).
 The app runs from RAM: internal flash is one 128 KB erase block, so it holds only the
 loader. Pins, and how sure we are of each, are in [HARDWARE.md](docs/HARDWARE.md).
 
+## SmartGen CMM366A-WiFi
+
+[cmm366a/](cmm366a/README.md) is open firmware for the SmartGen CMM366A-WiFi, a DIN-rail
+module that links a generator controller to WiFi. In place of the vendor's cloud it offers a
+Modbus TCP gateway to the controller, MQTT with Home Assistant discovery, a settings page and
+a USB console. Its own requests to the controller are reads; a write from the network
+reaches the controller only from addresses you list.
+
+It is a separate firmware for a different chip, an STM32F205 whose WiFi module does the
+networking, with its own build, tests and [hardware notes](cmm366a/NOTES.md). It came from a
+repository of its own, history included, and does not share code with the gateway firmware
+yet.
+
 ## Managing several gateways
 
 [manager/](manager/README.md) is a small web app, run as a container (Portainer stack
@@ -233,6 +253,7 @@ web/          the page, one file, built into the firmware
 profiles/     device profiles, built into the firmware
 tools/        n540.py (updates, console), SWD scripts
 manager/      the multi-gateway web app (Docker image, stack, docs)
+cmm366a/      the SmartGen CMM366A-WiFi firmware (its own build, tests and docs)
 tests/        host, simulator, fuzz and on-device tests
 docs/         GATEWAY, HARDWARE, NETWORK-UPDATE, DUMPS, HTTPS, ROADMAP
 ```
