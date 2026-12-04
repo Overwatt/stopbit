@@ -1,0 +1,14 @@
+# Build output and the local toolchain (a symlink or a download).
+build*/
+toolchain/
+# Flash dumps hold the chip UID and settings: never commit them.
+dumps/
+# Secrets (keys, passwords) stay local, mode 0600.
+/secrets
+# Vendor documents are copyrighted: keep them out of the repo.
+*.pdf
+# Session handoff notes name local hosts and paths.
+HANDOFF.md
+# Vendor firmware and tools.
+*.zip
+__pycache__/

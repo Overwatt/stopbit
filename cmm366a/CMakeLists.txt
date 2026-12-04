@@ -1,0 +1,118 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(cmm366a LANGUAGES C ASM)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+# ---------------------------------------------------------------------------
+# Vendored dependencies (pinned). Fetched into build/_deps on first configure.
+# We only populate them (download) and drive the build ourselves.
+# ---------------------------------------------------------------------------
+include(FetchContent)
+if(POLICY CMP0169)
+    cmake_policy(SET CMP0169 OLD)   # allow single-arg FetchContent_Populate
+endif()
+
+FetchContent_Declare(cmsis_core
+    GIT_REPOSITORY https://github.com/STMicroelectronics/cmsis_core.git
+    GIT_TAG        v5.9.0        GIT_SHALLOW TRUE)
+FetchContent_Declare(cmsis_device_f2
+    GIT_REPOSITORY https://github.com/STMicroelectronics/cmsis-device-f2.git
+    GIT_TAG        v2.2.6        GIT_SHALLOW TRUE)
+FetchContent_Declare(tinyusb
+    GIT_REPOSITORY https://github.com/hathach/tinyusb.git
+    GIT_TAG        0.21.0        GIT_SHALLOW TRUE)
+
+foreach(dep cmsis_core cmsis_device_f2 tinyusb)
+    FetchContent_GetProperties(${dep})
+    if(NOT ${dep}_POPULATED)
+        FetchContent_Populate(${dep})
+    endif()
+endforeach()
+
+file(GLOB_RECURSE _core_cm3 "${cmsis_core_SOURCE_DIR}/*core_cm3.h")
+list(GET _core_cm3 0 _core_cm3_first)
+get_filename_component(CMSIS_CORE_INC "${_core_cm3_first}" DIRECTORY)
+set(CMSIS_DEV_INC "${cmsis_device_f2_SOURCE_DIR}/Include")
+file(GLOB_RECURSE _startup "${cmsis_device_f2_SOURCE_DIR}/*startup_stm32f205xx.s")
+set(STARTUP_S "")
+foreach(_s ${_startup})
+    if(_s MATCHES "/gcc/")
+        set(STARTUP_S "${_s}")
+    endif()
+endforeach()
+if(NOT STARTUP_S)
+    message(FATAL_ERROR "startup_stm32f205xx.s (gcc) not found in ${cmsis_device_f2_SOURCE_DIR}")
+endif()
+set(SYSTEM_C "${cmsis_device_f2_SOURCE_DIR}/Source/Templates/system_stm32f2xx.c")
+
+set(TUSB ${tinyusb_SOURCE_DIR}/src)
+set(TUSB_SOURCES
+    ${TUSB}/tusb.c
+    ${TUSB}/common/tusb_fifo.c
+    ${TUSB}/device/usbd.c
+    ${TUSB}/class/cdc/cdc_device.c
+    ${TUSB}/portable/synopsys/dwc2/dcd_dwc2.c
+    ${TUSB}/portable/synopsys/dwc2/dwc2_common.c)
+
+# ---------------------------------------------------------------------------
+# bringup: a USB serial console for mapping the board (pins, UARTs, LEDs).
+# ---------------------------------------------------------------------------
+add_executable(bringup.elf
+    bringup/main.c
+    bringup/usb_descriptors.c
+    ${TUSB_SOURCES}
+    ${SYSTEM_C}
+    ${STARTUP_S})
+target_include_directories(bringup.elf PRIVATE
+    bringup ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
+target_compile_definitions(bringup.elf PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2)
+target_compile_options(bringup.elf PRIVATE -Os -g -Wall -Wextra -Wno-unused-parameter)
+target_link_options(bringup.elf PRIVATE
+    -T${CMAKE_SOURCE_DIR}/linker/stm32f205re.ld
+    -Wl,-Map=${CMAKE_BINARY_DIR}/bringup.map)
+add_custom_command(TARGET bringup.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary bringup.elf bringup.bin
+    COMMAND ${CMAKE_SIZE} bringup.elf)
+
+# ---------------------------------------------------------------------------
+# cmm366a: the firmware (Modbus TCP gateway, settings page, console).
+# src/lib and src/app are plain C (tested on the host by tests/host.sh); src/hw is the board.
+# ---------------------------------------------------------------------------
+file(GLOB FW_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/src/lib/*.c
+    ${CMAKE_SOURCE_DIR}/src/app/*.c
+    ${CMAKE_SOURCE_DIR}/src/hw/*.c)
+# The settings page, gzipped into a C array (build/gen/web_page.h).
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/gen
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/embed_web.py ${CMAKE_SOURCE_DIR}/web/index.html
+            ${CMAKE_BINARY_DIR}/gen/web_page.h
+    DEPENDS ${CMAKE_SOURCE_DIR}/web/index.html ${CMAKE_SOURCE_DIR}/tools/embed_web.py
+    COMMENT "Embedding web/index.html")
+add_executable(cmm366a.elf
+    ${CMAKE_BINARY_DIR}/gen/web_page.h
+    ${FW_SOURCES}
+    ${TUSB_SOURCES}
+    ${SYSTEM_C}
+    ${STARTUP_S})
+target_include_directories(cmm366a.elf PRIVATE
+    src/hw src/app src/lib ${CMAKE_BINARY_DIR}/gen ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
+target_compile_definitions(cmm366a.elf PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2)
+option(FW_TEST_HANG "Add the console command hang, to test the watchdog (test builds only)" OFF)
+if(FW_TEST_HANG)
+    target_compile_definitions(cmm366a.elf PRIVATE TEST_HANG)
+endif()
+option(FW_DEBUG "Add the console commands modlog and module off (debug builds only)" OFF)
+if(FW_DEBUG)
+    target_compile_definitions(cmm366a.elf PRIVATE CMM_DEBUG)
+endif()
+target_compile_options(cmm366a.elf PRIVATE -Os -g -Wall -Wextra)
+target_link_options(cmm366a.elf PRIVATE
+    -T${CMAKE_SOURCE_DIR}/linker/stm32f205re.ld
+    -Wl,-Map=${CMAKE_BINARY_DIR}/cmm366a.map -Wl,--gc-sections)
+add_custom_command(TARGET cmm366a.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a.elf cmm366a.bin
+    COMMAND ${CMAKE_SIZE} cmm366a.elf)

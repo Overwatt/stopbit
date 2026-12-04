@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMM366A gateway</title>
+<link rel="icon" href="data:,">
+<!-- Styles follow Stopbit's design system (DESIGN.md, "Station Reports"), Apache-2.0. -->
+<style>
+:root{color-scheme:light dark;
+--shell:#0d4a68;--shell-soft:#bfe0ee;--shell-dim:#9cc3d4;--ground:#dcebf1;--sheet:#fff;--ink:#0b2230;--soft:#2d5468;--rule:#c3d7e1;
+--well:#eaf3f7;--band:#f1f7fa;--foot:#5b7f91;--key:#dfebf1;--key-h:#cfe0e8;--key-p:#bed3de;
+--accent:#0d4a68;--accent-ink:#fff;--accent-h:#0a3b53;--accent-p:#072c3f;--sea:#1683b8;
+--ok:#17703d;--warn:#7d4b00;--warn-bg:#fdf0d6;--bad:#a3211a;--bad-bg:#ffe1dc;--idle:#4e6f7f}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){
+--shell:#132d3a;--shell-soft:#a9cfdf;--shell-dim:#86a9b9;--ground:#05121a;--sheet:#173443;--ink:#e6f2f7;--soft:#a9c7d4;--rule:#2c5061;
+--well:#102733;--band:#132d3a;--foot:#86a9b9;--key:#254a5c;--key-h:#305a6e;--key-p:#1d3d4c;
+--accent:#5bb8e2;--accent-ink:#06212d;--accent-h:#7cc8eb;--accent-p:#46a3cd;--sea:#3f9fd0;
+--ok:#62c98b;--warn:#e7b45e;--warn-bg:#352a10;--bad:#ff9a8f;--bad-bg:#451c18;--idle:#8fb0be}}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;
+--shell:#132d3a;--shell-soft:#a9cfdf;--shell-dim:#86a9b9;--ground:#05121a;--sheet:#173443;--ink:#e6f2f7;--soft:#a9c7d4;--rule:#2c5061;
+--well:#102733;--band:#132d3a;--foot:#86a9b9;--key:#254a5c;--key-h:#305a6e;--key-p:#1d3d4c;
+--accent:#5bb8e2;--accent-ink:#06212d;--accent-h:#7cc8eb;--accent-p:#46a3cd;--sea:#3f9fd0;
+--ok:#62c98b;--warn:#e7b45e;--warn-bg:#352a10;--bad:#ff9a8f;--bad-bg:#451c18;--idle:#8fb0be}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;min-height:100vh;display:flex;flex-direction:column}
+::selection{background:var(--accent);color:var(--accent-ink)}
+:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+header{background:var(--shell);color:#fff}header .in{display:flex;flex-wrap:wrap;align-items:center;gap:6px 30px;min-height:72px;padding:10px 32px}
+header :focus-visible{outline-color:#fff;outline-offset:-2px}
+.brand,.meta{margin:0;line-height:1.3;min-width:0}.brand b{display:block;font-size:1.1875rem;font-weight:700}.brand span,.meta .up{display:block;font-size:.8125rem;color:var(--shell-dim)}
+.meta{color:var(--shell-soft)}.meta span{display:block}.grow{flex:1}
+header .ib{display:inline-flex;align-items:center;justify-content:center;width:44px;min-height:44px;padding:0;border-radius:6px;background:transparent;color:var(--shell-soft);transition:background .15s,color .15s}header .ib:hover{background:rgb(255 255 255/.1);color:#fff}header .ib:active{background:rgb(255 255 255/.18)}header .ib svg{width:20px;height:20px;display:block}
+h1,h2,h3{font-weight:750;letter-spacing:-.02em;line-height:1.1;margin:0;overflow-wrap:anywhere}
+h1{font-size:2.125rem}h2{font-size:2.5rem}h3{font-size:1.25rem;letter-spacing:-.01em;margin:40px 0 14px}
+p{margin:0 0 10px;max-width:66ch}
+.hint{color:var(--soft);font-size:.875rem;margin:10px 0 0}
+button{font:inherit;font-weight:600;border:0;border-radius:6px;min-height:44px;padding:9px 18px;background:var(--key);color:var(--ink);cursor:pointer;transition:background .15s}
+button:hover{background:var(--key-h)}button:active{background:var(--key-p)}
+button.primary{background:var(--accent);color:var(--accent-ink)}button.primary:hover{background:var(--accent-h)}button.primary:active{background:var(--accent-p)}
+button:disabled,button.primary:disabled{background:transparent;color:var(--soft);box-shadow:inset 0 0 0 1px var(--foot);cursor:default}
+.notes{padding:0 32px}
+.note{border-radius:8px;padding:12px 16px;margin-top:16px}.note p{margin:0;max-width:none}.note.warn{background:var(--warn-bg);color:var(--warn)}.note.bad{background:var(--bad-bg);color:var(--bad)}.note code{color:var(--ink)}
+.app{flex:1;display:grid;grid-template-columns:400px minmax(0,1fr)}
+aside{padding:30px 20px 30px 32px}
+.vd{min-height:152px}#verdict,#vsub{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+aside h1 a{color:inherit;text-decoration:none}aside h1 a:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+#vsub{margin:8px 0 20px;font-size:1.0625rem;color:var(--soft)}
+.gh{font-size:.875rem;font-weight:650;color:var(--soft);margin:22px 16px 6px}.gh:first-child{margin-top:0}
+.it{display:grid;grid-template-columns:18px minmax(4.5rem,1fr) fit-content(72%);gap:12px;align-items:center;min-height:50px;padding:8px 16px;margin-bottom:4px;border-radius:8px;color:var(--ink);text-decoration:none;transition:background .15s}
+.it b{font-size:1.0625rem;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.it em{font-style:normal;color:var(--soft);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it:hover{background:color-mix(in srgb,var(--sheet) 55%,transparent)}.it.bad{background:var(--bad-bg);color:var(--bad)}.it.bad em{color:var(--bad)}.it.warn,.it.warn em{color:var(--warn)}
+.it[aria-current]{background:var(--sheet)}.it.bad[aria-current]{background:var(--bad-bg);box-shadow:inset 0 0 0 2px var(--bad)}
+.mk{width:14px;height:14px;display:block}.mk.ok{color:var(--ok)}.mk.warn{color:var(--warn)}.mk.bad{color:var(--bad)}.mk.idle{color:var(--idle)}
+main{background:var(--sheet);border-radius:16px 0 0 0;margin-top:26px;padding:34px 44px 56px;min-width:0;position:relative;isolation:isolate;overflow:hidden}
+.top{position:relative;padding-bottom:2px;margin-bottom:30px}.top::before{content:"";position:absolute;z-index:-1;top:-34px;bottom:-28px;left:-44px;right:-100vw;background:linear-gradient(var(--band) 50%,var(--sheet))}
+main>section{max-width:1000px}.back{display:none}
+.say{font-size:1.5rem;line-height:1.4;margin:14px 0 24px;max-width:44ch;min-height:2.8em}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 20px;margin:28px 0 0}.facts dt{font-size:.9375rem;color:var(--soft)}.facts dd{margin:0;font-size:1.25rem;font-weight:650;overflow-wrap:anywhere}
+.sub{display:block;font-size:.875rem;font-weight:400;line-height:1.4;color:var(--soft)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+table{width:100%;max-width:560px;border-collapse:collapse;table-layout:fixed}th{font-weight:500;color:var(--soft);font-size:.9375rem;text-align:left;padding:0 14px 8px 0}td{padding:11px 14px 11px 0;border-top:1px solid var(--rule);overflow-wrap:anywhere}td:first-child{font-weight:650}
+form{margin:0}.grid-f{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px 18px;margin-bottom:18px}
+label{display:block;font-size:.9375rem;color:var(--soft)}label.wide{grid-column:1/-1;max-width:520px}
+input,select,textarea{font:inherit;color:var(--ink);display:block;width:100%;margin-top:4px;padding:9px 12px;border:0;border-bottom:2px solid var(--foot);border-radius:6px 6px 2px 2px;background:var(--well);caret-color:var(--sea);min-height:44px;transition:border-color .15s}
+textarea{font:.9375rem/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
+input:hover,select:hover,textarea:hover,input:focus,select:focus,textarea:focus{border-color:var(--sea)}
+input:disabled,select:disabled,textarea:disabled{opacity:.6;border-color:var(--foot)}
+::placeholder{color:var(--soft);opacity:1}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.msg{margin:0}
+code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+[hidden]{display:none!important}
+@media(max-width:1240px){.app{grid-template-columns:320px minmax(0,1fr)}aside{padding-left:24px}main{padding:28px 30px 48px}.top::before{top:-28px;left:-30px}.facts{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:860px){
+ header .in{padding:10px 16px;gap:4px 12px}header .grow{display:none}.brand{flex:1 1 0}.meta{order:3;flex-basis:100%;margin-bottom:2px}
+ .notes{padding:0 16px}.app{grid-template-columns:minmax(0,1fr)}
+ aside{padding:22px 16px}main{padding:18px 16px 48px;border-radius:16px 16px 0 0;margin-top:16px}.top::before{top:-18px;left:-16px}
+ body[data-view=list] main{display:none}body[data-view=sheet] aside{display:none}body[data-view=list] .it[aria-current]{background:none}
+ .vd{min-height:88px}h2{font-size:2rem}.say{font-size:1.25rem;min-height:4.2em}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .back{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600}
+}
+.stale .it em,.stale .facts dd{font-style:italic}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script>try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body data-view="list">
+<header><div class="in">
+ <p class="brand"><b>CMM366A</b><span>Modbus gateway</span></p>
+ <span class="grow"></span>
+ <p class="meta"><span id="dip">Connecting…</span><span class="up" id="dup"></span></p>
+ <button id="theme" class="ib" type="button"></button>
+</div></header>
+<div class="notes">
+ <div id="offline" class="note bad" role="alert" hidden><p id="offtext">The gateway is not responding. Retrying…</p></div>
+ <div id="nopw" class="note warn" hidden><p>No web password is set, so settings cannot be saved here. Connect a computer to the USB port and run <code>webpass</code> in the console.</p></div>
+</div>
+<div class="app">
+<aside><div class="vd"><h1 id="verdict" aria-live="polite">Connecting…</h1><p id="vsub"></p></div><nav id="list" aria-label="Stations"></nav></aside>
+<main>
+ <section id="s-modbus" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Modbus TCP</h2><p class="say" id="mb-say"></p></div>
+  <dl class="facts" id="mb-facts"></dl>
+  <h3>Clients</h3><table id="mb-clients"><thead><tr><th>Address</th><th>May write</th></tr></thead><tbody></tbody></table><p id="mb-none">No clients are connected.</p>
+  <p class="hint">Only the addresses under Write access may write. A write from anyone else is answered with exception 01 and never reaches the controller.</p></section>
+ <section id="s-rs485" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Controller line</h2><p class="say" id="rs-say"></p></div>
+  <dl class="facts" id="rs-facts"></dl>
+  <h3>Line settings</h3><form id="f-line" data-post="settings">
+   <div class="grid-f">
+    <label>Port<select name="line"><option value="rs485">RS485 (terminals 8 to 10)</option><option value="rs232">RS232 (terminals 11 to 13)</option></select></label>
+    <label>Speed<select name="rs485_baud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></label>
+    <label>Format<select name="rs485_format"><option>8N1</option><option>8E1</option><option>8O1</option><option>8N2</option></select></label>
+    <label>Reply timeout, ms<input name="rs485_timeout_ms" type="number" min="50" max="5000" required></label>
+    <label>Turnaround, ms<input name="rs485_turn_ms" type="number" min="0" max="1000" required></label>
+   </div>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form></section>
+ <section id="s-wifi" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>WiFi</h2><p class="say" id="wf-say"></p></div>
+  <dl class="facts" id="wf-facts"></dl>
+  <p class="hint">The network name and password are set over USB with <code>wifi</code>, so a mistake on this page cannot take the gateway off the network.</p></section>
+ <section id="s-mqtt" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>MQTT</h2><p class="say" id="mq-say"></p></div>
+  <dl class="facts" id="mq-facts"></dl>
+  <h3>Broker</h3><form id="f-mqtt" data-post="settings">
+   <div class="grid-f">
+    <label>Broker host name or address<input name="mqtt_host" maxlength="64" spellcheck="false" autocomplete="off"><span class="sub">Empty turns MQTT and polling off.</span></label>
+    <label>Port<input name="mqtt_port" type="number" min="1" max="65535" required></label>
+    <label>Username<input name="mqtt_user" maxlength="64" spellcheck="false" autocomplete="off"><span class="sub">Empty for none.</span></label>
+    <label>Broker password<input name="mqtt_pass" type="password" maxlength="64" autocomplete="new-password"><span class="sub" id="mq-passnote">Leave empty to keep it.</span></label>
+    <label>Discovery prefix<input name="mqtt_prefix" maxlength="32" spellcheck="false" required></label>
+    <label>Read the controller<select name="poll"><option value="on">Yes, every poll period</option><option value="off">No: other clients read it through the gateway</option></select><span class="sub">No: Home Assistant gets the CMM366A and a link from the gateway's traffic.</span></label>
+    <label>Poll every, s<input name="poll_s" type="number" min="1" max="3600" required></label>
+    <label>Controller unit<input name="poll_unit" type="number" min="1" max="247" required></label>
+   </div>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
+  <p class="hint">While a broker is set, the gateway reads the controller (two reads, nothing else) and publishes what it reads, with Home Assistant discovery. With "Read the controller" at No, it sends no reads of its own: Home Assistant gets the CMM366A device (health, counters, settings) and a controller link judged from other clients' requests. Nothing from MQTT reaches the controller. MQTT is not encrypted here: use a broker on a network you trust.</p></section>
+ <section id="s-relay" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Relay and USB power</h2><p class="say" id="rl-say"></p></div>
+  <dl class="facts" id="rl-facts"></dl>
+  <form id="f-relay" data-post="relay" hidden><h3>Switch</h3>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary" name="state" value="on">Switch on</button><button name="state" value="off">Switch off</button><p class="msg" role="status"></p></div></form>
+  <form id="f-usb" data-post="settings"><h3>USB power</h3>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary" name="usb_power" value="on">Switch on</button><button name="usb_power" value="off">Switch off</button><p class="msg" role="status"></p></div></form>
+  <h3>Settings</h3><form id="f-relayc" data-post="settings">
+   <div class="grid-f"><label>Relay control<select name="relay_control"><option value="off">Off: never driven</option><option value="on">On: switched here, in Home Assistant and over USB</option></select></label></div>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
+  <form id="f-usbc" data-post="settings">
+   <div class="grid-f"><label>USB power<select name="usb_power"><option value="off">Off</option><option value="on">On</option></select></label></div>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
+  <p class="hint">Terminals 5 NO, 6 COM, 7 NC, rated 1 A at 30 V DC: switch a contactor's coil or a charger's enable input, not mains. The relay is off after every start and during a firmware update; wire a charger through NC to keep it charging then.</p>
+  <p class="hint">The type-A USB port gives 5 V to a small device: about 500 mA at most until it is measured. Switch on and Switch off save the setting, so the port comes back as it was after a restart. Home Assistant shows it as "USB power" on the CMM366A device.</p></section>
+ <section id="s-inputs" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Inputs</h2><p class="say" id="in-say"></p></div>
+  <dl class="facts" id="in-facts"></dl>
+  <h3>Use</h3><form id="f-inputs" data-post="settings">
+   <div class="grid-f">
+    <label>Input 1 (terminal 3)<select name="input1"><option value="off">Not used</option><option value="closed">Active when closed (connected to B-)</option><option value="open">Active when open</option></select></label>
+    <label>Input 2 (terminal 4)<select name="input2"><option value="off">Not used</option><option value="closed">Active when closed (connected to B-)</option><option value="open">Active when open</option></select></label>
+   </div>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
+  <p class="hint">Dry contacts: connect terminal 3 or 4 to terminal 1 (B-) through a switch or a relay contact, with no voltage of its own. An input in use shows in Home Assistant as "CMM input 1" or "CMM input 2". A change counts once it has held for 0.1 s.</p></section>
+ <section id="s-writers" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Write access</h2><p class="say" id="wr-say"></p></div>
+  <form id="f-writers" data-post="settings">
+   <div class="grid-f"><label class="wide">Addresses and subnets that may write, one per line<textarea name="writers" rows="6" placeholder="192.0.2.10&#10;192.0.2.0/24" spellcheck="false"></textarea><span class="sub">At most 8. With the list empty, nobody may write. Everyone may read.</span></label></div>
+   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+   <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form></section>
+ <section id="s-password" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Password</h2><p class="say" id="pw-say"></p></div>
+  <form id="f-pass" data-post="password">
+   <div class="grid-f">
+    <label>Current password<input name="password" type="password" autocomplete="current-password" required></label>
+    <label>New password<input name="new" type="password" autocomplete="new-password" minlength="8" maxlength="64" required></label>
+    <label>Repeat new password<input name="new2" type="password" autocomplete="new-password" required></label>
+   </div>
+   <div class="acts"><button class="primary">Change password</button><p class="msg" role="status"></p></div></form>
+  <p class="hint">8 to 64 characters. After 5 wrong passwords, saving is refused for 60 seconds. This page is not encrypted, so change the password from a network you trust.</p></section>
+ <section id="s-firmware" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Firmware</h2><p class="say" id="fw-say"></p></div>
+  <dl class="facts" id="fw-facts"></dl>
+  <p class="hint">Updates go over USB for now: <code>dfu</code> in the console, then <code>dfu-util</code>.</p></section>
+</main>
+</div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+{const S='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">',
+ T={auto:["Auto (follows the system)",S+'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor"/></svg>'],
+  light:["Light",S+'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>'],
+  dark:["Dark",S+'<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>']},
+ mq=matchMedia("(prefers-color-scheme: dark)"),b=$("theme"),r=document.documentElement;
+ const show=t=>{b.innerHTML=T[t][1];b.title="Theme: "+T[t][0];b.setAttribute("aria-label","Theme: "+T[t][0])};
+ show(r.dataset.theme||"auto");
+ b.onclick=()=>{const cur=r.dataset.theme||"auto",sys=mq.matches?"dark":"light",nx=cur==="auto"?(sys==="dark"?"light":"dark"):cur===sys?"auto":sys;
+  if(nx==="auto")delete r.dataset.theme;else r.dataset.theme=nx;
+  try{nx==="auto"?localStorage.removeItem("theme"):localStorage.setItem("theme",nx)}catch(e){}
+  show(nx)}}
+function el(tag,props,...kids){const e=document.createElement(tag);
+ for(const k in props||{}){const v=props[k];if(v==null||v===false)continue;if(k==="class")e.className=v;else e.setAttribute(k,v)}
+ e.append(...kids.filter(x=>x!=null));return e}
+function mark(cls){const g=document.createElementNS("http://www.w3.org/2000/svg","svg");g.setAttribute("viewBox","0 0 14 14");g.setAttribute("class","mk "+cls);g.setAttribute("aria-hidden","true");
+ g.innerHTML={ok:'<circle cx="7" cy="7" r="6" fill="currentColor"/>',idle:'<circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="2.5"/>',warn:'<path d="M7 1 13.5 13H.5Z" fill="currentColor"/>',bad:'<rect x="1" y="1" width="12" height="12" rx="1.5" fill="currentColor"/>'}[cls];return g}
+const nb=t=>t.replace(/ /g," "),num=n=>(n||0).toLocaleString();
+const dur=s=>nb(s<60?s+" s":s<3600?Math.floor(s/60)+" min":s<86400?Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min":Math.floor(s/86400)+" d "+Math.floor(s%86400/3600)+" h");
+const plural=(n,one,many)=>n+" "+(n===1?one:many);
+function facts(id,rows){$(id).replaceChildren(...rows.map(([t,v,sub])=>el("div",null,el("dt",null,t),el("dd",null,v,sub?el("span",{class:"sub"},sub):null))))}
+
+/* ---- state ---- */
+let st=null,cfg=null,lastOk=0,fails=0,pwMem="";
+const ORDER=[["Gateway",["modbus","rs485","wifi","mqtt","relay","inputs"]],["Settings",["writers","password","firmware"]]];
+const NAMES={modbus:"Modbus TCP",rs485:"Controller line",wifi:"WiFi",mqtt:"MQTT",relay:"Relay and USB",inputs:"Inputs",writers:"Write access",password:"Password",firmware:"Firmware"};
+const WIFI={up:"connected",joining:"joining",starting:"starting",restarting:"restarting",off:"off",unset:"no network set"};
+const line=()=>cfg?cfg.rs485_baud+" "+cfg.rs485_format:"";
+const port=()=>((st&&st.gw&&st.gw.line)||(cfg&&cfg.line)||"rs485").toUpperCase();
+function stations(){
+ if(!st)return {};
+ const w=st.wifi||{},g=st.gw||{},cl=st.clients||[],nw=cfg?cfg.writers.length:0,q=st.mqtt||{};
+ return {
+  modbus:cl.length?["ok",plural(cl.length,"client","clients")]:["idle","no clients"],
+  rs485:st.alarm?["bad","not responding"]:g.requests?["ok",port()+" "+line()]:["idle",cfg?port()+" "+line():"quiet"],
+  wifi:w.state==="up"?["ok",w.rssi?w.rssi+" dBm":"connected"]:w.state==="off"||w.state==="unset"?["idle",WIFI[w.state]]:["warn",WIFI[w.state]||w.state],
+  mqtt:!q.on?["idle","off"]:q.up?["ok",q.discovery<q.entities?"discovery "+q.discovery+"/"+q.entities:"connected"]:[q.why?"warn":"idle",q.why||q.state],
+  relay:(()=>{const r=st.relay||{},u=!!(st.usb&&st.usb.on),t=!r.control?"not in use":r.on?"on":"off";return [r.on||u?"ok":"idle",u?t+", USB on":t]})(),
+  inputs:(()=>{const u=(st.inputs||[]).map((x,i)=>x.use==="off"?null:(i+1)+" "+(x.active?"active":"inactive")).filter(Boolean);return u.length?["ok",u.join(", ")]:["idle","not in use"]})(),
+  writers:nw?["ok",plural(nw,"entry","entries")]:["idle","nobody"],
+  password:st.pw?["ok","set"]:["warn","not set"],
+  firmware:["ok",st.fw]};
+}
+
+/* ---- view ---- */
+function current(){const h=location.hash.slice(1);return NAMES[h]?h:null}
+function route(){
+ const c=current();document.body.dataset.view=c?"sheet":"list";
+ for(const k in NAMES)$("s-"+k).hidden=k!==(c||"modbus");
+ for(const a of $("list").querySelectorAll("a"))a.toggleAttribute("aria-current",a.dataset.k===(c||"modbus"));
+ if(pwMem)for(const i of document.querySelectorAll('input[name=password]'))if(!i.value)i.value=pwMem;
+}
+function draw(){
+ const S=stations(),stale=fails>=2;document.body.classList.toggle("stale",stale);
+ $("list").replaceChildren(...ORDER.flatMap(([grp,ks])=>[el("p",{class:"gh"},grp),...ks.map(k=>{
+  const [cls,rd]=S[k]||["idle","…"],m=stale?"idle":cls;
+  return el("a",{class:"it "+(!stale&&(cls==="warn"||cls==="bad")?cls:""),href:"#"+k,"data-k":k},mark(m),el("b",null,NAMES[k]),el("em",null,rd))})]));
+ route();
+ if(!st)return;
+ const g=st.gw||{},w=st.wifi||{},cl=st.clients||[];
+ /* verdict */
+ const faults=[];
+ if(st.alarm)faults.push(["rs485",port()+" not responding"]);
+ if(w.state!=="up")faults.push(["wifi","WiFi "+(WIFI[w.state]||w.state)]);
+ const q=st.mqtt||{},qp=q.poll||{};
+ if(q.on&&!q.up&&q.why)faults.push(["mqtt","MQTT: "+q.why]);
+ if(!st.pw)faults.push(["password","No web password"]);
+ const v=$("verdict");
+ if(stale){v.textContent="Not responding";$("vsub").textContent="No answer for "+dur(Math.round((Date.now()-lastOk)/1000))+". The readings below are old."}
+ else if(faults.length){v.replaceChildren(el("a",{href:"#"+faults[0][0]},faults[0][1]));$("vsub").textContent=faults.length>1?"Also: "+faults.slice(1).map(f=>f[1]).join(", ")+".":""}
+ else{v.textContent="All normal";$("vsub").textContent=cl.length?"Relaying for "+plural(cl.length,"client","clients")+".":"Listening. No clients are connected."}
+ $("dip").textContent=w.ip||"No address";$("dup").textContent="Up "+dur(st.up);
+ /* Modbus TCP */
+ const nwr=cl.filter(c=>c.write).length;
+ $("mb-say").textContent="Listening on port "+(cfg?cfg.mbtcp_port:502)+". "+(cl.length?plural(cl.length,"client is","clients are")+" connected; "+(nwr?nwr+" may write.":"none may write."):"No clients are connected.");
+ facts("mb-facts",[["Requests",num(g.requests)],["Replies",num(g.replies)],["Exceptions",num(g.exceptions)],["Timeouts",num(g.timeouts),g.timeouts?"no reply in time":null],
+  ["Busy",num(g.busy),"queue full"],["Refused",num(g.refused),"not allowed"],["Bad frames",num(g.bad)],["Response",g.replies?g.avg_ms+" ms":"–",g.replies?"longest "+g.max_ms+" ms":null]]);
+ $("mb-clients").hidden=!cl.length;$("mb-none").hidden=!!cl.length;
+ $("mb-clients").tBodies[0].replaceChildren(...cl.map(c=>el("tr",null,el("td",null,c.ip),el("td",{class:c.write?"ok":""},c.write?"Yes":"No"))));
+ /* Controller line */
+ $("rs-say").textContent=st.alarm?"The controller is not responding on "+port()+": the last 3 requests had no reply.":g.requests?"The controller is responding on "+port()+" at "+line()+". The last reply took "+g.last_ms+" ms.":"No requests yet. The line is "+port()+" at "+line()+".";
+ if(cfg)facts("rs-facts",[["Port",port(),port()==="RS232"?"terminals 11 RX, 12 TX, 13 GND":"terminals 8 B-, 9 A+, 10 SCR"],["Line",line()],["Reply timeout",cfg.rs485_timeout_ms+" ms"],["Turnaround",cfg.rs485_turn_ms+" ms","quiet before each request"],["Last reply",g.replies?g.last_ms+" ms":"–"]]);
+ /* WiFi */
+ $("wf-say").textContent=w.state==="up"?"Connected. Signal "+(w.rssi?w.rssi+" dBm":"not known")+".":"WiFi is "+(WIFI[w.state]||w.state)+".";
+ facts("wf-facts",[["State",WIFI[w.state]||w.state],["Signal",w.rssi?w.rssi+" dBm":"–"],["Address",w.ip||"–"],["Module restarts",num(w.restarts)]]);
+ /* MQTT */
+ $("mq-say").textContent=!q.on?"Off. Set a broker below, or over USB with mqtt.":
+  q.up?"Connected to "+q.broker+". "+(q.discovery<q.entities?"Sending discovery: "+q.discovery+" of "+q.entities+".":"Home Assistant has all "+q.entities+" entities."+(qp.from==="gateway"?" Polling is off.":"")):
+  "Not connected"+(q.why?": "+q.why:"")+". "+(q.retry?"Next try in "+dur(q.retry)+".":"Now: "+q.state+".");
+ facts("mq-facts",[["State",q.up?"connected":q.on?q.state:"off"],["Broker",q.on?q.broker+":"+q.port:"–",q.on&&q.user?"as "+q.user:null],["Device",q.node||"–","in Home Assistant"],
+  ["Published",num(q.published),plural(q.connects||0,"connect","connects")],["Controller",qp.from==="gateway"?(qp.known?(qp.online?"online":"offline")+" (from the gateway)":"not heard lately"):!qp.on?"not polled":qp.online?"online":qp.known?"offline":"not yet polled"],
+  ["Last good poll",qp.from==="gateway"?"polling off":qp.age==null?"never":dur(qp.age)+" ago"],["Failed polls",num(qp.failed)]]);
+ /* Write access */
+ const nw=cfg?cfg.writers.length:0;
+ $("wr-say").textContent=nw?plural(nw,"entry","entries")+" may write. Everyone else may read.":"Nobody may write. Every client may read.";
+ /* Password, firmware */
+ $("pw-say").textContent=st.pw?"A web password is set. Saving settings asks for it.":"No web password is set. Set one over USB with webpass; this page can then change it.";
+ $("fw-say").textContent="Version "+st.fw+", running for "+dur(st.up)+".";
+ facts("fw-facts",[["Version",st.fw],["Up",dur(st.up)]]);
+ $("nopw").hidden=!!st.pw;
+ /* Relay */
+ const rly=st.relay||{};
+ const usb=st.usb||{};
+ $("rl-say").textContent=(!rly.control?"Not in use: the relay is never driven while relay control is off.":"The relay is "+(rly.on?"on":"off")+". It is off after every start.")+" USB power is "+(usb.on?"on":"off")+".";
+ facts("rl-facts",[["State",!rly.control?"not in use":rly.on?"on":"off",rly.control?(rly.on?"NO closed":"NC closed"):null],["Control",rly.control?"on":"off"],["Terminals","5 NO, 6 COM, 7 NC","1 A at 30 V DC"],
+  ["USB power",usb.on?"on":"off","type-A port, 5 V"]]);
+ if(cfg&&cfg.usb_power!==(usb.on?"on":"off")){cfg.usb_power=usb.on?"on":"off";const s=$("f-usbc").usb_power;if(document.activeElement!==s)s.value=cfg.usb_power}/* switched elsewhere: the select follows */
+ $("f-relay").hidden=!rly.control;/* the switch only while relay control is on */
+ /* Inputs */
+ const ins=st.inputs||[],inUse=ins.filter(x=>x.use!=="off").length;
+ $("in-say").textContent=!inUse?"Not in use: Home Assistant gets nothing from the inputs. The contacts still show below.":plural(inUse,"input","inputs")+" in use.";
+ facts("in-facts",ins.map((x,i)=>["Input "+(i+1),x.use==="off"?"not used":x.active?"active":"inactive","contact "+(x.closed?"closed":"open")+(x.use==="off"?"":", active when "+x.use)]).concat([["Terminals","3 INPUT1, 4 INPUT2","active to 1 (B-)"]]));
+ for(const f of document.querySelectorAll("form[data-post]")){
+  if(f.busy)continue;/* its POST is in flight: its buttons stay disabled */
+  for(const e of f.elements)if(e.tagName!=="BUTTON")e.disabled=!st.pw;
+  for(const b of f.querySelectorAll("button"))b.disabled=!st.pw;
+  const m=f.querySelector(".msg");if(!st.pw){m.textContent="Set a web password over USB first: webpass";m.className="msg"}else if(m.textContent.startsWith("Set a web"))m.textContent="";
+ }
+}
+function fill(){
+ if(!cfg)return;
+ const fl=$("f-line");for(const n of ["line","rs485_baud","rs485_format","rs485_timeout_ms","rs485_turn_ms"])if(document.activeElement!==fl[n])fl[n].value=cfg[n];
+ const ta=$("f-writers").writers;if(document.activeElement!==ta)ta.value=cfg.writers.join("\n");
+ const fm=$("f-mqtt");for(const n of ["mqtt_host","mqtt_port","mqtt_user","mqtt_prefix","poll","poll_s","poll_unit"])if(document.activeElement!==fm[n])fm[n].value=cfg[n];
+ $("mq-passnote").textContent=cfg.mqtt_pass_set?"Set. Leave empty to keep it.":"Not set. Leave empty for none.";
+ for(const [f,n] of [["f-relayc","relay_control"],["f-usbc","usb_power"]]){const e=$(f)[n];if(document.activeElement!==e)e.value=cfg[n]}
+ const fi=$("f-inputs");for(const n of ["input1","input2"])if(document.activeElement!==fi[n])fi[n].value=cfg[n];
+}
+
+/* ---- API ---- */
+async function get(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw new Error(r.status);return r.json()}
+async function poll(){
+ try{st=await get("api/status");if(!cfg){cfg=await get("api/settings");fill()}lastOk=Date.now();fails=0;$("offline").hidden=true}
+ catch(e){fails++;if(fails>=2)$("offline").hidden=false}
+ draw();
+}
+for(const f of document.querySelectorAll("form[data-post]"))f.addEventListener("submit",async ev=>{
+ ev.preventDefault();
+ if(f.busy)return;
+ const act=f.dataset.post==="relay",m=f.querySelector(".msg"),bs=[...f.querySelectorAll("button")],body=new URLSearchParams();
+ for(const e of f.elements)if(e.name&&e.tagName!=="BUTTON")body.append(e.name,e.name==="writers"?e.value.split(/[\s,]+/).filter(Boolean).join(", "):e.value);
+ if(ev.submitter&&ev.submitter.name)body.append(ev.submitter.name,ev.submitter.value);
+ if(f.new&&f.new.value!==f.new2.value){m.textContent="The new passwords differ.";m.className="msg bad";return}
+ f.busy=true;for(const b of bs)b.disabled=true;m.textContent=act?"Switching…":"Saving…";m.className="msg";
+ try{
+  const r=await fetch("api/"+f.dataset.post,{method:"POST",body}),j=await r.json().catch(()=>({}));
+  if(r.ok){pwMem=f.dataset.post==="password"?f.new.value:f.password.value;m.textContent=act?(j.on?"Switched on.":"Switched off."):"Saved.";m.className="msg ok";
+   if(f.dataset.post==="password")f.reset();else f.password.value="";if(f.mqtt_pass)f.mqtt_pass.value="";
+   try{if(!act){cfg=await get("api/settings");fill()}st=await get("api/status")}catch(e){/* the 5 s poll catches up */}route()}
+  else{m.textContent=j.error||((act?"Not switched (":"Not saved (")+r.status+").");m.className="msg bad";if(r.status===403||r.status===429){f.password.value="";pwMem=""}}
+ }catch(e){m.textContent=act?"No answer from the gateway: check the relay's state above.":"No answer from the gateway. Not saved.";m.className="msg bad"}
+ f.busy=false;for(const b of bs)b.disabled=false;draw();
+});
+for(const id of ["f-relay","f-usb"])$(id).addEventListener("keydown",ev=>{if(ev.key==="Enter"&&ev.target.tagName==="INPUT")ev.preventDefault()});
+addEventListener("hashchange",route);
+poll();setInterval(poll,5000);
+</script>
+</body>
+</html>

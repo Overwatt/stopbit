@@ -1,0 +1,389 @@
+# CMM366A open firmware
+
+Replacement firmware for the SmartGen CMM366A-WiFi, a small box that links a generator
+controller (here an HSC941) to WiFi. The stock firmware talks to the vendor's cloud. This
+firmware stays on the local network:
+
+- a **Modbus TCP gateway** on port 502: clients on the LAN reach the controller's Modbus RTU
+  (RS485, or RS232 by a setting), one request on the line at a time;
+- **MQTT** to your broker, with **Home Assistant discovery**: the controller's 110 values and a
+  "Controller link" show up as a "Generator" device, and the CMM's own health as a "CMM366A"
+  device;
+- a **settings page** on port 80, and a **USB console**, to set it up.
+
+Project 1 was the gateway; project 2 added MQTT with Home Assistant discovery; then a setting
+let the controller's line use the RS232 port. Updates over WiFi come later.
+The hardware findings are in [NOTES.md](NOTES.md); the design is in
+[docs/superpowers/specs/](docs/superpowers/specs/).
+
+## Safety
+
+- **Writes reach the controller only from listed addresses.** A client may write (anything but
+  function codes 1, 2, 3, 4 and 43/14) only if its IP is in the write list. With the list empty,
+  nobody may write. Others get exception 01, and the request never reaches the controller.
+- **The firmware's own Modbus requests are two reads,** FC01 coils 0 to 87 and FC03 registers
+  0x0007 to 0x0041, to `poll_unit`, and only while a broker is set and `poll` is on. Nothing
+  from MQTT can make it send anything else: it subscribes only to Home Assistant's status topic,
+  the USB power's command topic, which reaches only the USB port's 5 V, and, while
+  `relay_control` is on, the relay's command topic, which reaches only the relay.
+- **The relay (PC0) is driven only while `relay_control` is on,** and it is off after every
+  start. With `relay_control off` (the default) the firmware never drives it.
+- **The USB host port's 5 V (PC8) follows `usb_power`,** off by default. That is all the
+  firmware does with the type-A port: no USB data. The console's type-B port is a separate
+  port; PC8 doesn't power it.
+- **The inputs (PA6, PA7) are read only.** The firmware never drives them, and they change
+  nothing but what it reports: not the relay, not the controller's line.
+- **One serial port at a time.** With `line rs232`, the RS485 transceiver is held in receive and
+  the firmware never drives the RS485 bus. With `line rs485` (the default), the RS232 port is
+  never driven.
+- The WiFi password, the web password and the MQTT password are never shown, by the console or
+  the page.
+- **MQTT is plain** (no TLS): the broker's password crosses the network readable. Use a broker
+  on a network you trust.
+- A debug build (`-DFW_DEBUG=ON`) adds `modlog`, which hides passwords and client data as it
+  records the module's bytes. That relies on following the module's byte stream: if the stream
+  is damaged (a lost byte), client data, page passwords included, can be recorded as text. Use a
+  debug build on the bench only, never with passwords you care about. Its parser also keeps the
+  first 40 bytes of the module's echo of the join command (the network name and the start of
+  the WiFi password) in RAM; they are never printed.
+- The firmware wipes its copies of secrets once used: the typed line, the console's print
+  buffer, the parsed page requests, the settings copies. Some buffers keep the last traffic
+  until newer traffic overwrites it:
+  - TinyUSB's USB serial buffers, which can't be wiped (1 KB in, 4 KB out): what was last typed
+    and printed, the password `webpass new` shows once included;
+  - the module's send path (the 2 KB serial ring): the last commands, among them the join
+    command `AT+WJAP=` with the WiFi password, and the MQTT login (with its password) after
+    each connect, until about 2 KB more has gone to the module;
+  - the module's receive path (the 2 KB serial ring and the AT parser's buffer): the module's
+    echo of that join command, and the page's last requests.
+- A generator can start. Point write tests at a test device, never at a live controller.
+
+## Build
+
+Needs CMake, Ninja and the Arm GNU toolchain (15.3; `cmake/gcc-arm-none-eabi.cmake` looks in
+`toolchain/` first, then the PATH). CMSIS and TinyUSB are fetched at configure time.
+
+    cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake
+    ninja -C build                    # build/cmm366a.bin, and the bring-up console
+    tests/host.sh                     # the unit tests, on the computer (ASan, UBSan)
+
+Add `-DFW_DEBUG=ON` to the first line for a debug build: it adds the console commands `modlog`
+and `module off`, and `status` says "debug build".
+
+## Flash
+
+Over USB, with the ROM bootloader (DFU); no programmer needed.
+
+    tools/flash_dfu.sh build/cmm366a.bin
+
+It asks the running firmware to restart into the bootloader (the console's `dfu` command), then
+runs `dfu-util`, and fails if `dfu-util` does. If the firmware doesn't answer, start the
+bootloader by hand: hold the button (it is also BOOT0) and pulse NRST (pin 7) to ground. A USB
+replug alone doesn't do it: the supercap keeps the chip powered through it.
+
+**Back up first.** The first start of this firmware erases the stock settings in the EEPROM
+(stock's network, cloud and alarm settings). Save the stock flash and EEPROM before you flash.
+
+## First setup
+
+Plug in USB; the board shows up as a serial port named "CMM366A gateway".
+
+    screen $(tools/console.py --port)        # or: tools/console.py "<command>" ...
+
+1. `wifi`: the network name, then its password (not echoed). Then `save`.
+2. `webpass`: the web password (asked twice, not echoed), or `webpass new` for a random one,
+   shown once. Then `save`. Changing settings on the page needs it; `webpass off` clears it,
+   and the page then changes nothing.
+3. `set writers 192.0.2.10, 192.0.2.0/24`: who may write (addresses or subnets). Then `save`.
+4. `status` shows the board's address once it has joined. Give it a fixed address in the
+   router (DHCP reservation).
+5. Optional: `mqtt` (see [MQTT and Home Assistant](#mqtt-and-home-assistant)). Then `save`.
+
+Other commands: `status` (WiFi, the gateway's counters, the line's bytes sent and heard, the
+relay, the USB power, the inputs, MQTT, the last restart's cause), `show` (the settings, never
+the passwords), `set <name> <value>` (`writers`, `line`, `rs485_baud`, `rs485_format`,
+`rs485_timeout_ms`, `rs485_turn_ms`, `mbtcp_port`, `http_port`, `module_baud`, `mqtt_host`,
+`mqtt_port`, `mqtt_user`, `mqtt_prefix`, `poll`, `poll_s`, `poll_unit`, `relay_control`,
+`input1`, `input2`, `usb_power`), `mqtt`, `mqtt off`, `relay on`, `relay off` (see
+[The relay](#the-relay)), `save`, `factory` (erase the settings), `reset`, `dfu`, `help`.
+
+`line` chooses the controller's port: `rs485` (terminals 8 B(-), 9 A(+), 10 SCR; the default) or
+`rs232` (terminals 11 RX, 12 TX, 13 GND). The four `rs485_*` settings (speed, format, reply
+timeout, turnaround) apply to whichever port `line` chooses. A change takes effect at once; a
+request on the line at that moment gets no reply, and its client gets exception 0B. `status`
+counts the bytes sent and heard on the line: if nothing is ever heard, check the wiring.
+
+In a debug build only (see Build): `modlog`, the last 4 KB to and from the WiFi module, and
+`module off`, which cuts the module's power (the firmware should notice within about 25 s and
+restart it). `modlog` hides as it records, so the secrets never enter its memory: the WiFi
+password (in `AT+WJAP=` and the module's echo of it) and the broker's name and port (in
+`AT+CIPSTART=3,` and its echo) show as `<hidden>`, and the data to and from clients and the
+broker (the page's requests carry the web passwords, the MQTT login its password) shows only as
+`<N bytes>`. Commands and the module's answers show as they are.
+
+The gateway serves 4 Modbus TCP clients at once and closes a 5th. (The WiFi module itself
+passes on only about 5 clients per port: a 6th connects but its requests never arrive.)
+
+## The page
+
+`http://<board>/` shows the gateway's state: the Modbus TCP clients and counters, the controller
+line (its port, RS485 or RS232, and its settings), the WiFi signal, the relay and the USB
+power, the inputs. Anyone on the LAN can read it. Saving settings, switching the relay or the
+USB power, or changing the password asks for the web password; after 5 wrong ones, saving is
+refused for 60 s. The WiFi network is set over USB only, so a mistake on the page can't take the
+board off the network. The page is plain HTTP: change the password from a network you trust.
+
+The MQTT station shows the session's state, the broker, messages published, Home Assistant's
+discovery progress, the controller link and the last good poll; its settings set the broker, the
+prefix and the polling; "Read the controller" turns polling on or off. The broker password box
+is write-only: left empty, the password is kept. The status anyone can read includes the
+broker's name and the username, never the password.
+
+## MQTT and Home Assistant
+
+`mqtt` asks for the broker's host name or address, the port (Enter for 1883), the username and
+the password (not shown; Enter for none for either), and connects at once; `save` keeps it.
+`mqtt off` clears the host, port, username and password; the prefix and the polling settings
+stay. On the page, an empty broker host turns MQTT and polling off. `set` takes `mqtt_host`,
+`mqtt_port`, `mqtt_user`, `mqtt_prefix` (default `homeassistant`), `poll` (`on`, the default,
+or `off`), `poll_s` (1 to 3600, default 5) and `poll_unit` (the controller's Modbus address, 1
+to 247, default 1), but never the password.
+
+While a broker is set and `poll` is on, the CMM reads the controller every `poll_s` seconds and
+publishes, under `cmm366a/<node>` (`<node>` is `cmm366a_` and 6 hex digits from the chip's
+unique ID; it stays the same across restarts and settings resets):
+
+| Topic | Retained | Payload |
+|---|---|---|
+| `…/status` | yes | `online` once connected; the last will, `offline`, when the CMM goes |
+| `…/controller` | yes | `online`, or `offline` after 3 failed polls in a row; with `poll off`, from the gateway's traffic, and also `None` (unknown) while it hasn't heard the controller (see [Polling off](#polling-off)) |
+| `…/state` | yes | one JSON object with every value; sent when a value changes, and at least once a minute |
+| `…/cmm` | yes | one JSON object with the CMM's health, the gateway's counters and its settings; sent at once when a setting or the client count changes, and at least once a minute |
+| `…/relay` | yes | `ON` or `OFF`, while `relay_control` is on: the relay's state |
+| `…/relay/set` | (subscribed) | `ON` or `OFF`, while `relay_control` is on: switches the relay |
+| `…/usb` | yes | `ON` or `OFF`: the USB port's power |
+| `…/usb/set` | (subscribed) | `ON` or `OFF`: switches the USB port's power (unsaved) |
+| `…/input1`, `…/input2` | yes | `ON` or `OFF`, while that input is on: active or not |
+
+Discovery configs go to `<prefix>/sensor/<node>/<key>/config` (or `binary_sensor`), and the
+relay's switch to `<prefix>/switch/<node>/relay/config` while `relay_control` is on, the USB
+power's switch to `<prefix>/switch/<node>/usb/config`, and each input in use to
+`<prefix>/binary_sensor/<node>/input1/config` (or `input2`), and the CMM366A's entities to
+`<prefix>/sensor/<node>/cmm_<key>/config` (and
+`<prefix>/binary_sensor/<node>/cmm_unsaved/config`), retained, after
+every connect and whenever Home Assistant announces itself on `<prefix>/status`: about 50 KB, a
+few seconds' work. Home Assistant then shows two devices. "Generator" has 111 entities with
+polling on (one more with the relay's switch, and one for each input in use).
+The 24 core ones are enabled: the voltages, currents, frequency, power and load, the engine's
+temperature, oil pressure, speed, battery and charge voltages, hours, starts and energy, the
+common alarm, warning and shutdown, on load, and the three mode indicators (auto, manual, stop).
+The others (the rest of the controller's map) are disabled until you switch them on in Home
+Assistant; the resistances, clock, versions, phase angles and delays are diagnostic.
+
+**Controller link** is a connectivity sensor: connected while the controller answers the polls,
+disconnected after 3 failures in a row. Every other entity then shows unavailable, rather than
+a frozen value, and comes back with the next good poll.
+
+**CMM366A** is the second device, with 23 diagnostic entities about the CMM itself: the WiFi
+signal, uptime and last restart cause; the Modbus TCP clients, and the gateway's requests,
+replies, exceptions and timeouts; the line's settings, the ports, polling, the poll period and
+address, relay control, the inputs' use, how many addresses may write, and unsaved settings.
+They come from `cmm366a/<node>/cmm`, with polling on or off. They never carry the WiFi name, a
+password, the broker or an address. They turn unavailable 3 minutes after the last `…/cmm`,
+which goes out at least once a minute. The CMM366A device also has the "USB power" switch, with
+polling on or off (see [The USB port's power](#the-usb-ports-power)).
+
+`status` has one line for it, for example `mqtt: connected, discovery 135/135; published 1774,
+connects 14; controller online, last good poll 2 s ago, failed polls 0`. When it isn't
+connected it says why and when it tries again: `could not connect`, `connection closed`,
+`no answer` (the broker stopped answering pings), `login refused` (it then waits 5 minutes) or
+`waiting for WiFi`. Retries start 5 s apart and double up to 5 minutes; a successful login
+starts them over, so a broker that accepts and then drops the CMM sees it every 5 s, each time
+with the discovery configs again.
+
+Worth knowing:
+
+- **The broker's name** must be one the LAN's DNS answers, or an address. A name that doesn't
+  resolve shows as `could not connect`: the module reports it just like a refused connection.
+  `.local` (mDNS) names weren't tried.
+- **Modbus TCP and MQTT share the WiFi module.** Steady publishing costs Modbus TCP clients next
+  to nothing (measured: the median reply 1 ms slower), but the module needs a second of quiet
+  after it opens a connection, so each connect to the broker holds one Modbus reply back by
+  about 1.2 s. While the controller doesn't answer, each poll also holds the controller's line
+  for `rs485_timeout_ms`. Give Modbus clients a timeout of 2 s or more.
+- **Changing the prefix** leaves the old discovery configs retained on the broker under the old
+  prefix: clear them with an MQTT tool.
+
+### Polling off
+
+With `poll off` the CMM sends no Modbus request of its own. Use it when something else, such as
+a screen or Home Assistant's Modbus integration, reads the controller through the gateway.
+Discovery then removes the controller's 110 entities (empty configs) and clears `…/state`.
+"Controller link" stays, and follows the gateway's traffic: connected while the controller
+answers the gateway's clients, disconnected after 3 timeouts in a row, and unknown after 5
+minutes without a reply or a timeout (nobody asked). The next reply makes it connected again.
+After a restart or reconnect the link is unknown until the gateway hears the controller, so a
+retained `online` from before doesn't outlive the restart. Switching `poll` needs no reconnect;
+turning it back on re-creates the controller's entities, and Home Assistant customisations of
+them (renamed entity ids, areas) may not survive the round trip. `status` says `polling off;
+controller online (from the gateway)`, or `not heard lately`. The `status` discovery count is
+25 (plus the relay's switch and the inputs in use) instead of 135.
+
+## The relay
+
+The relay (terminals 5 NO, 6 COM, 7 NC; contacts rated 1 A at 30 V DC) can be switched from the
+page, from Home Assistant and over USB once `relay_control` is on: `set relay_control on` (then
+`save`), or the Relay and USB station on the page. With it off (the default) the firmware never
+drives the relay and refuses every command.
+
+- **Off at every start.** The relay is released after every power-up and restart, and while the
+  firmware is being updated or restarting (nothing drives it then). Its state is never saved. To
+  keep something powered through those moments, wire it through NC (6 and 7): a released relay
+  closes NC.
+- **For a battery charger,** switch a contactor's coil or the charger's enable input, not the
+  mains. Wired through NC, the switch reads "on" while charging is stopped.
+- **The page:** the Relay and USB station shows the state and has Switch on and Switch off, with
+  the web password (and the same lockout after wrong passwords as saving settings).
+- **USB:** `relay on`, `relay off`. `status` shows `relay: on (control on)`, `relay: off
+  (control on)` or `relay: not in use (control off)`.
+- **Home Assistant:** while a broker is set, a switch, "CMM relay", on the Generator device. It
+  stays usable while the controller is offline (it depends only on the CMM's own status).
+  Commands go to `cmm366a/<node>/relay/set` (exactly `ON` or `OFF`); the state comes back,
+  retained, on `cmm366a/<node>/relay`. A retained command is ignored, so a stale `ON` left on
+  the broker never switches the relay on after a restart. Anyone who may publish to that topic
+  on your broker can switch the relay. Turning `relay_control` off removes the switch.
+- A lost broker or WiFi, or the controller going offline, leaves the relay as it is.
+
+## The inputs
+
+The two dry-contact inputs, terminals 3 (INPUT1) and 4 (INPUT2), are active when connected to
+terminal 1 (B-) through a switch or a relay contact: put no voltage on them. Each has a
+setting, `input1` and `input2`:
+
+- `off` (the default): not used. Home Assistant gets nothing; the page and `status` still show
+  the contact, for checking the wiring.
+- `closed`: active while the contact is closed.
+- `open`: active while it is open.
+
+Set them with `set input1 closed` (then `save`) or on the page's Inputs station. A change of
+the contact counts once it has held for 0.1 s, so a bouncing contact changes the state once.
+
+- **USB:** `status` shows, for example, `inputs: 1 closed, active; 2 open, not used`.
+- **Home Assistant:** while a broker is set, each input in use is a binary sensor, "CMM input 1"
+  or "CMM input 2", on the Generator device, available while the CMM is (it doesn't need the
+  controller). Its state is retained on `cmm366a/<node>/input1` (or `input2`): `ON` while
+  active. Setting an input off removes its sensor. Home Assistant lets you choose how each one
+  shows (a door, a problem, power and so on) and its automations can wait with `for:`.
+
+## The USB port's power
+
+The type-A USB port can power a small device: the firmware switches its 5 V and does nothing
+else with it (no USB data). Its current limit is unknown: keep to a small device, **about 500 mA
+at most, until it is measured.** A green LED in a corner of the board, not on the panel, shows
+the power.
+
+- **The setting is the state.** `usb_power` is `off` (the default) or `on`. `set usb_power on`
+  switches the port on at once; `save` keeps it, and at every start the firmware then switches
+  the port on before it joins WiFi. Without a save, a restart brings back the saved setting.
+- **USB:** `set usb_power on`, `set usb_power off`. `status` shows `usb: power on` or
+  `usb: power off`.
+- **The page:** the "Relay and USB" station shows it and has Switch on and Switch off, with the
+  web password; like every change on the page they save the setting, so it stays after a
+  restart. The Settings under it have a "USB power" select of its own, with its own Save.
+- **Home Assistant:** while a broker is set, a switch, "USB power", on the CMM366A device,
+  whatever `poll` is. Commands go to `cmm366a/<node>/usb/set` (exactly `ON` or `OFF`); the state
+  comes back, retained, on `cmm366a/<node>/usb`. A command switches the port but isn't saved:
+  the CMM366A's "Unsaved settings" turns on, and `save` (or any save on the page) keeps it. A
+  retained command is ignored, so a stale `ON` left on the broker never switches the port on
+  after a restart. Anyone who may publish to that topic on your broker can switch the port.
+- A lost broker or WiFi leaves the port as it is.
+
+## Going back to older firmware
+
+This firmware saves settings version 7. Project 1's firmware reads version 1 only, project 2's
+versions 1 and 2, so going back to either after a `save` (a save on the page counts) loses the
+settings: after one save it finds the other slot's older save (the settings from before), but
+only if that older firmware can read the other slot: project 1 can't read a version 2 slot, so
+going back to project 1 can start from defaults even after one save here. After two or more
+saves it starts with defaults. Note the settings with `show` before you go back (it never shows
+the passwords: have those to hand), then set them again. The bring-up console
+(`build/bringup.bin`) can also dump the EEPROM: `eedump 1024`.
+
+Coming back to this firmware after saving on older firmware can bring back an older version 3
+to 7 save: the older firmware, finding no slot it can read, saves to slot A with seq 1, and
+the leftover version 3 to 7 slot has a higher seq and wins. Check `show` after coming back. A
+version 4 save brings `relay_control` back as it was; the relay still starts off. A version 5
+save brings the inputs' settings back too, a version 6 save `poll`, and a version 7 save
+`usb_power` (a saved `on` switches the port on at start).
+
+From version 3 on, firmware also reads later versions' saves (new settings are only ever added
+at the end), so going back from a later firmware keeps the settings this one knows. The RS232
+firmware (settings version 3) is one: going back to it keeps the settings, and it ignores
+`relay_control` (it never drives the relay). The relay firmware (settings version 4) is another:
+going back to it keeps the settings, and it ignores `input1` and `input2`. The firmware of
+versions 3 to 5 reads a version 6 save too: it ignores `poll` and polls again. The firmware of
+versions 3 to 6 reads a version 7 save too: it ignores `usb_power` and keeps the port off.
+
+Older firmware doesn't know the relay. If `relay_control` is on, set it off and let the CMM
+reconnect to the broker before you go back: that removes the "CMM relay" switch from Home
+Assistant. Otherwise the switch stays on the broker, shown as available but doing nothing; clear
+`<prefix>/switch/<node>/relay/config` and `cmm366a/<node>/relay` with an MQTT tool.
+
+Older firmware doesn't know the CMM366A device either. Its entities stay on the broker and
+turn unavailable 3 minutes later. Delete the CMM366A device in Home Assistant to remove them, or
+clear `<prefix>/sensor/<node>/cmm_*/config` (and `<prefix>/binary_sensor/<node>/cmm_unsaved/
+config`) and `cmm366a/<node>/cmm` with an MQTT tool.
+
+Older firmware doesn't know the inputs either. If `input1` or `input2` is on, set it off while
+the CMM is connected to the broker before you go back: its sensor goes from Home Assistant at
+once, no reconnect needed. Otherwise clear `<prefix>/binary_sensor/<node>/input1/config` (and
+`input2`'s) with an MQTT tool afterwards. Either way the last state stays retained on
+`cmm366a/<node>/input1` (and `input2`); clear it too if you want the broker clean.
+
+Older firmware doesn't know the USB power either: it keeps the port off, and the "USB power"
+switch stays on the broker, shown as available but doing nothing. Clear
+`<prefix>/switch/<node>/usb/config` and `cmm366a/<node>/usb` with an MQTT tool.
+
+## The LEDs
+
+| LED | Meaning |
+|---|---|
+| POWER/ALARM | green while running; red instead when the controller hasn't answered the last 3 requests (clients' and the MQTT polls alike) |
+| RS485 | with `line rs485`: a short flash for each reply from the controller; lit steady while POWER/ALARM is red |
+| RS232 | the same, with `line rs232` |
+| WIFI | lit once joined and serving; blinking while the module starts or joins; off with no network set |
+| LINK | lit while a Modbus TCP client is connected |
+| USB | off (not used yet; the USB port's power shows on a green LED in a corner of the board) |
+
+## Tools
+
+All Python standard library only:
+
+- `tools/console.py`: run console commands; `--wifi-from FILE` enters WiFi settings from a file
+  without printing them, and `--webpass-from FILE` likewise sets the web password (`webpass`,
+  both prompts answered from the file; it prints `<webpass>` in its place). `--mqtt-from FILE`
+  runs `mqtt` from `host=`, `port=`, `user=` and `password=` lines and prints `<mqtt>` for them.
+- `tools/mqtt_broker.py`: a small MQTT broker for tests (retained messages, last will,
+  keepalive, login), with faults on request (`--drop-after`, `--no-pingresp`, `--refuse-login`,
+  `--birth-after`); `--report FILE` checks the retained messages as Home Assistant would read
+  them and ends with a verdict. Never prints a password.
+- `tools/flash_dfu.sh`: flash over USB.
+- `tools/mbtcp.py`: a Modbus TCP client (read, write, coil, many clients, garbage); `read`
+  takes function codes 1 to 4 only.
+- `tools/rs485.py`: through a USB-RS485 adapter: listen, send, read (function codes 1 to 4
+  only), or act as a test controller (`serve`, `--writes`; `serve --hsc941` answers the two
+  polls with made-up HSC941 values and refuses everything else, writes included).
+- `tests/e2e_mqtt.c`: the firmware's own MQTT, Home Assistant and polling code, built for the
+  computer, run against `tools/mqtt_broker.py` with a fake controller.
+- `tools/privacy_grep.sh`: run before every commit; it refuses LAN addresses, MACs, home paths,
+  the WiFi credentials, the MQTT brokers' names and passwords (`secrets/mqtt`,
+  `secrets/mqtt-test`) and private names (from `secrets/`).
+
+## Licence
+
+Apache License 2.0: see [LICENSE](LICENSE).
+
+The Modbus, ACL, address and SHA-256 code and the page's design come from
+[Overwatt/stopbit](https://github.com/Overwatt/stopbit), also Apache-2.0; those files say so at
+the top. The build fetches CMSIS (Apache-2.0) and TinyUSB (MIT) at configure time; they are not
+in this repository, and the firmware binary includes parts of both under their own licences.
