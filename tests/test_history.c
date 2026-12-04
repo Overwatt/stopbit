@@ -1,4 +1,4 @@
-/* cc -DD2_BSS= -Isrc/app tests/test_history.c src/app/history.c -o /tmp/h && /tmp/h */
+/* cc -DD2_BSS= -Isrc/app -Isrc/lib tests/test_history.c src/app/history.c -o /tmp/h && /tmp/h */
 #include "history.h"
 #include "cfg.h"
 #include <assert.h>

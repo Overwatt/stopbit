@@ -1,8 +1,8 @@
 /* test_devroom.c — the room device.c packs profiles into: several of different sizes at
  * once, one's place taken by another once nobody uses it, and each still whole after the
  * others have come and gone. Own profile source; the room small, so that it runs out.
- *   cc -DD2_BSS= -DPF_ROOM=4096 -Itests/stub -Isrc/app tests/test_devroom.c src/app/device.c \
- *      src/app/modbus.c src/app/profile.c src/app/pfdecode.c src/app/cfg.c src/app/acl.c -lm */
+ *   cc -DD2_BSS= -DPF_ROOM=4096 -Itests/stub -Isrc/app -Isrc/lib tests/test_devroom.c src/app/device.c \
+ *      src/lib/modbus.c src/app/profile.c src/app/pfdecode.c src/app/cfg.c src/lib/{acl,ip4}.c -lm */
 #include "device.h"
 #include "stm32h7xx_hal.h"
 #include <assert.h>

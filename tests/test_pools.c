@@ -1,5 +1,5 @@
 /* lwIP's pools (src/net/lwipopts.h, the firmware's) hold what it opens at most (bridge.h), on each board.
- *   cc -DAPP_IMAGE -Isrc/net -Isrc/app tests/test_pools.c        (and -DBOARD_N580 for the N580) */
+ *   cc -DAPP_IMAGE -Isrc/net -Isrc/app -Isrc/lib tests/test_pools.c        (and -DBOARD_N580 for the N580) */
 #include "lwipopts.h"
 #include "bridge.h"
 #include <stdio.h>

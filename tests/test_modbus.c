@@ -1,5 +1,5 @@
-/* test_modbus.c — Modbus TCP to RTU (src/app/modbus.c) with a fake line and clock.
- *   cc -Isrc/app tests/test_modbus.c src/app/modbus.c -o /tmp/mb && /tmp/mb */
+/* test_modbus.c — Modbus TCP to RTU (src/lib/modbus.c) with a fake line and clock.
+ *   cc -Isrc/lib tests/test_modbus.c src/lib/modbus.c -o /tmp/mb && /tmp/mb */
 #include "modbus.h"
 #include <assert.h>
 #include <stdio.h>

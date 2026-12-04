@@ -161,6 +161,7 @@ function(n540_image name ldscript)
         ${CMAKE_SOURCE_DIR}/src/board/${BOARD}
         ${CMAKE_SOURCE_DIR}/src/core
         ${CMAKE_SOURCE_DIR}/src/common
+        ${CMAKE_SOURCE_DIR}/src/lib
         ${CMAKE_SOURCE_DIR}/src/app
         ${CMAKE_SOURCE_DIR}/src/http
         ${CMAKE_SOURCE_DIR}/src/net
@@ -187,6 +188,15 @@ endfunction()
 
 file(GLOB CORE_SRC   "${CMAKE_SOURCE_DIR}/src/core/stm32h7xx_it.c" "${CMAKE_SOURCE_DIR}/src/core/system_clock.c")
 file(GLOB COMMON_SRC "${CMAKE_SOURCE_DIR}/src/common/*.c")
+# src/lib: plain C shared with the CMM366A firmware (cmm366a/). sha256.c joins COMMON_SRC where
+# src/common/sha256.c used to be, so the loader links in the same order and its bytes don't move.
+list(FIND COMMON_SRC "${CMAKE_SOURCE_DIR}/src/common/slots.c" _slots)
+if(_slots EQUAL -1)
+    message(FATAL_ERROR "src/common/slots.c not found: place src/lib/sha256.c in COMMON_SRC by hand")
+endif()
+list(INSERT COMMON_SRC ${_slots} "${CMAKE_SOURCE_DIR}/src/lib/sha256.c")
+file(GLOB LIB_SRC    "${CMAKE_SOURCE_DIR}/src/lib/*.c")
+list(REMOVE_ITEM LIB_SRC "${CMAKE_SOURCE_DIR}/src/lib/sha256.c")   # in COMMON_SRC already
 file(GLOB NET_SRC    "${CMAKE_SOURCE_DIR}/src/net/*.c")
 file(GLOB HTTP_SRC   "${CMAKE_SOURCE_DIR}/src/http/*.c")
 file(GLOB LOADER_SRC "${CMAKE_SOURCE_DIR}/src/loader/*.c")
@@ -268,7 +278,7 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/profiles_gen.h
     DEPENDS ${PROFILE_TXT} ${CMAKE_SOURCE_DIR}/tools/embed_profiles.py)
 n540_image(app app_ram.ld ${LWIP_MQTT_SRC}
     ${CMAKE_BINARY_DIR}/gen/web_page.h ${CMAKE_BINARY_DIR}/gen/profiles_gen.h
-    ${APP_SRC} ${IPALIAS_SRC} ${CORE_SRC} ${COMMON_SRC} ${NET_SRC} ${HTTP_SRC} ${LWIP_SRC} ${MBEDTLS_SRC})
+    ${APP_SRC} ${LIB_SRC} ${IPALIAS_SRC} ${CORE_SRC} ${COMMON_SRC} ${NET_SRC} ${HTTP_SRC} ${LWIP_SRC} ${MBEDTLS_SRC})
 target_include_directories(app.elf SYSTEM PRIVATE ${MBEDTLS_PUBLIC})
 target_include_directories(app.elf PRIVATE ${CMAKE_SOURCE_DIR}/src/ipalias)
 target_compile_definitions(app.elf PRIVATE MBEDTLS_CONFIG_FILE="mbedtls_cfg.h" TF_PSA_CRYPTO_CONFIG_FILE="crypto_cfg.h")

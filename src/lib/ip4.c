@@ -1,4 +1,3 @@
-/* From Overwatt/stopbit (Apache-2.0). */
 #include "ip4.h"
 #include <stdio.h>
 #include <string.h>

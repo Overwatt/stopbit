@@ -1,6 +1,6 @@
 /* test_metrics.c — GET /metrics's text (src/app/metrics.c): every part fits the reply
  * buffer at its widest, and the whole is well-formed Prometheus text format 0.0.4.
- *   cc -Isrc/app tests/test_metrics.c src/app/metrics.c -o /tmp/me && /tmp/me */
+ *   cc -Isrc/app -Isrc/lib tests/test_metrics.c src/app/metrics.c -o /tmp/me && /tmp/me */
 #include "metrics.h"
 #include <assert.h>
 #include <ctype.h>

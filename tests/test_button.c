@@ -1,4 +1,4 @@
-/* cc -Isrc/app tests/test_button.c src/app/{button,cfg,acl}.c -o /tmp/b && /tmp/b */
+/* cc -Isrc/app -Isrc/lib tests/test_button.c src/app/{button,cfg}.c src/lib/{acl,ip4}.c -o /tmp/b && /tmp/b */
 #include "button.h"
 #include "cfg.h"
 #include <assert.h>

@@ -17,7 +17,7 @@ MB="-I$M/include -I$P/include -I$P/drivers/builtin/include"
 MBCFG='-DTF_PSA_CRYPTO_CONFIG_FILE="crypto_cfg.h"'
 
 $CC -g -O1 -fsanitize=address,undefined -fno-sanitize=alignment -fno-sanitize-recover=all -w \
-  '-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h"' "$MBCFG" -Isrc/app $MB \
+  '-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h"' "$MBCFG" -Isrc/app -Isrc/lib $MB \
   tests/test_roots.c src/app/roots.c "$SO"/*.o -o "$W/test_roots" || exit 1
 ASAN_OPTIONS=detect_leaks=0 "$W/test_roots" tests/roots || exit 1
 
@@ -59,7 +59,7 @@ for i in $(seq 50); do mosquitto_pub -p 11883 -t n540test/big -r -f "$W/big.bin"
 $CC -g -O1 -fsanitize=address,undefined -fno-sanitize=alignment -fno-sanitize-recover=all -w -DAXI_BSS= \
   -DWORKER_TLS_STACK=8 -DWORKER_RENEW_STACK=8 -DWORKER_MQTT_STACK=131072 \
   '-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h"' '-DTF_PSA_CRYPTO_CONFIG_FILE="crypto_cfg.h"' \
-  -Itests/mqtt_tls -I$L/include -Itests/stub -Isrc/app -I$M/include -I$P/include -I$P/drivers/builtin/include \
+  -Itests/mqtt_tls -I$L/include -Itests/stub -Isrc/app -Isrc/lib -I$M/include -I$P/include -I$P/drivers/builtin/include \
   tests/test_mqtt_tls.c src/app/mqtt_tls.c src/app/worker.c \
   $L/core/def.c $L/core/pbuf.c $L/core/mem.c $L/core/memp.c $L/core/altcp.c $L/core/altcp_alloc.c $L/core/ipv4/ip4_addr.c $L/apps/mqtt/mqtt.c \
   "$SO"/*.o -o "$W/test_mqtt_tls" || { kill $broker; exit 1; }

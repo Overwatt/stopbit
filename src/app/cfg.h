@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "acl.h"
+#include "ip4.h"            /* ip4_parse, ip4_fmt: callers find them here as before */
 
 /* Serial ports: 4 on the N540, 8 on the N580 (BOARD_N580 comes from the build).
  * Per-port bit fields below are 8 bits wide. */
@@ -144,6 +145,4 @@ size_t cfg_lines(const cfg_t *c, char *out, size_t max);
 size_t cfg_dev_lines(const cfg_t *c, int i, char *out, size_t max);
 /* "..." with escapes; returns chars written (no NUL counted). */
 size_t json_str(const char *s, char *out, size_t max);
-bool ip4_parse(const char *s, uint32_t *out);
-void ip4_fmt(uint32_t ip, char out[16]);
 #endif

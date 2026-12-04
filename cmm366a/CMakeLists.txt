@@ -78,12 +78,14 @@ add_custom_command(TARGET bringup.elf POST_BUILD
 
 # ---------------------------------------------------------------------------
 # cmm366a: the firmware (Modbus TCP gateway, settings page, console).
-# src/lib and src/app are plain C (tested on the host by tests/host.sh); src/hw is the board.
+# src/app is plain C (tested on the host by tests/host.sh); src/hw is the board. LIB is the
+# repository's src/lib: plain C shared with the gateway firmware, tested by its tests/host.sh.
 # ---------------------------------------------------------------------------
+set(LIB ${CMAKE_SOURCE_DIR}/../src/lib)
 file(GLOB FW_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/src/lib/*.c
     ${CMAKE_SOURCE_DIR}/src/app/*.c
     ${CMAKE_SOURCE_DIR}/src/hw/*.c)
+list(APPEND FW_SOURCES ${LIB}/acl.c ${LIB}/ip4.c ${LIB}/modbus.c ${LIB}/sha256.c)   # after src/hw, as before
 # The settings page, gzipped into a C array (build/gen/web_page.h).
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
@@ -99,7 +101,7 @@ add_executable(cmm366a.elf
     ${SYSTEM_C}
     ${STARTUP_S})
 target_include_directories(cmm366a.elf PRIVATE
-    src/hw src/app src/lib ${CMAKE_BINARY_DIR}/gen ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
+    src/hw src/app ${LIB} ${CMAKE_BINARY_DIR}/gen ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
 target_compile_definitions(cmm366a.elf PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2)
 option(FW_TEST_HANG "Add the console command hang, to test the watchdog (test builds only)" OFF)
 if(FW_TEST_HANG)

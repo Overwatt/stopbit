@@ -11,25 +11,22 @@ t() {   # name, then flags and sources
   if ! $CC $SAN "$@" -o "$O/$n" 2> "$O/$n.build"; then echo "$n: BUILD FAILED"; cat "$O/$n.build"; fail=1; return; fi
   if out=$(ASAN_OPTIONS=detect_leaks=0 "$O/$n" 2>&1); then echo "$n: $(echo "$out" | tail -1)"; else echo "$n: FAILED"; echo "$out" | tail -20; fail=1; fi
 }
-t modbus -Isrc/lib tests/test_modbus.c src/lib/modbus.c
-t acl    -Isrc/lib tests/test_acl.c src/lib/acl.c src/lib/ip4.c
-t sha256 -Isrc/lib tests/test_sha256.c src/lib/sha256.c
-t config -Isrc/lib -Isrc/app tests/test_config.c src/app/config.c src/lib/acl.c src/lib/ip4.c
-t at     -Isrc/lib -Isrc/app tests/test_at.c src/app/at.c src/lib/ip4.c
-t net    -Isrc/lib -Isrc/app tests/test_net.c src/app/net.c src/app/at.c src/lib/ip4.c
-t auth   -Isrc/lib -Isrc/app tests/test_auth.c src/app/auth.c src/lib/sha256.c
-t http   -Isrc/lib -Isrc/app tests/test_http.c src/app/http.c
-t modlog -Isrc/lib -Isrc/app tests/test_modlog.c src/app/modlog.c src/app/at.c src/lib/ip4.c
+t config -I../src/lib -Isrc/app tests/test_config.c src/app/config.c ../src/lib/acl.c ../src/lib/ip4.c
+t at     -I../src/lib -Isrc/app tests/test_at.c src/app/at.c ../src/lib/ip4.c
+t net    -I../src/lib -Isrc/app tests/test_net.c src/app/net.c src/app/at.c ../src/lib/ip4.c
+t auth   -I../src/lib -Isrc/app tests/test_auth.c src/app/auth.c ../src/lib/sha256.c
+t http   -I../src/lib -Isrc/app tests/test_http.c src/app/http.c
+t modlog -I../src/lib -Isrc/app tests/test_modlog.c src/app/modlog.c src/app/at.c ../src/lib/ip4.c
 t blink  -Isrc/app tests/test_blink.c src/app/blink.c
 t onoff  -Isrc/app tests/test_onoff.c src/app/onoff.c
 t relay  -Isrc/app tests/test_relay.c src/app/relay.c src/app/onoff.c
 t inputs -Isrc/app tests/test_inputs.c src/app/inputs.c
-t cmm    -Isrc/lib -Isrc/app tests/test_cmm.c src/app/cmm.c src/app/config.c src/lib/acl.c src/lib/ip4.c
-t hsc941 -Isrc/lib -Isrc/app tests/test_hsc941.c src/app/hsc941.c
-t poll   -Isrc/lib -Isrc/app tests/test_poll.c src/app/poll.c src/app/hsc941.c
-t mqtt_pkt -Isrc/lib -Isrc/app tests/test_mqtt_pkt.c src/app/mqtt_pkt.c
-t mqtt   -Isrc/lib -Isrc/app tests/test_mqtt.c src/app/mqtt.c src/app/mqtt_pkt.c
-t ha     -Isrc/lib -Isrc/app tests/test_ha.c src/app/ha.c src/app/hsc941.c src/app/mqtt.c src/app/mqtt_pkt.c src/app/relay.c src/app/onoff.c src/app/inputs.c src/app/cmm.c
+t cmm    -I../src/lib -Isrc/app tests/test_cmm.c src/app/cmm.c src/app/config.c ../src/lib/acl.c ../src/lib/ip4.c
+t hsc941 -I../src/lib -Isrc/app tests/test_hsc941.c src/app/hsc941.c
+t poll   -I../src/lib -Isrc/app tests/test_poll.c src/app/poll.c src/app/hsc941.c
+t mqtt_pkt -I../src/lib -Isrc/app tests/test_mqtt_pkt.c src/app/mqtt_pkt.c
+t mqtt   -I../src/lib -Isrc/app tests/test_mqtt.c src/app/mqtt.c src/app/mqtt_pkt.c
+t ha     -I../src/lib -Isrc/app tests/test_ha.c src/app/ha.c src/app/hsc941.c src/app/mqtt.c src/app/mqtt_pkt.c src/app/relay.c src/app/onoff.c src/app/inputs.c src/app/cmm.c
 # Safety (the spec): the CMM's own Modbus requests are poll's two reads. Only gateway.c calls
 # modbus_local, once; only main.c calls gateway_local, once (passing poll's requests). Only
 # gateway.c sends on the controller's line (uart.c defines line_write; uart.h declares it).

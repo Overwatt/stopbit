@@ -1,4 +1,4 @@
-/* modbus.c — Modbus TCP to RTU (src/app/modbus.c) driven by a script: client bytes in
+/* modbus.c — Modbus TCP to RTU (src/lib/modbus.c) driven by a script: client bytes in
  * any pieces from any of the four, bytes heard on the line, polls, time passing,
  * clients coming and going, a line with no room. What must hold throughout: a frame put
  * on the line is whole RTU with a good CRC; a reply goes only to an open client and is

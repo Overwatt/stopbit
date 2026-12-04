@@ -1,4 +1,3 @@
-/* From Overwatt/stopbit (Apache-2.0). */
 /* ip4.h — dotted IPv4 text <-> uint32_t in network byte order (as acl.c expects). */
 #ifndef IP4_H
 #define IP4_H

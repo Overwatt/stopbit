@@ -1,5 +1,5 @@
-/* cc -w -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= \
- *    tests/test_fwlib.c src/app/fwlib.c src/common/{slots,image,sha256}.c -o /tmp/fl && /tmp/fl */
+/* cc -w -Itests/stub -Isrc/app -Isrc/lib -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= \
+ *    tests/test_fwlib.c src/app/fwlib.c src/common/{slots,image}.c src/lib/sha256.c -o /tmp/fl && /tmp/fl */
 #include "fwlib.h"
 #include "fw_id.h"
 #include "sha256.h"

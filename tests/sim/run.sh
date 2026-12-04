@@ -7,7 +7,7 @@ O="${TMPDIR:-/tmp}/n540sim4.o$(echo "$CC" | tr -c "a-z0-9\n" _ | sed "s/^cc//")"
 M=build/_deps/mbedtls4-src
 P=$M/tf-psa-crypto
 CFG='-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h" -DTF_PSA_CRYPTO_CONFIG_FILE="crypto_cfg.h"'
-PUB="-Isrc/app -I$M/include -I$P/include -I$P/drivers/builtin/include"
+PUB="-Isrc/app -Isrc/lib -I$M/include -I$P/include -I$P/drivers/builtin/include"
 PRIV="-I$M/library -I$P/core -I$P/dispatch -I$P/drivers/builtin/src -I$P/extras -I$P/platform -I$P/utilities"
 FLAGS="-g -O1 -fsanitize=address -w $PUB"
 # Not zeroed at start-up, as on the board: the simulator fills this section with junk.
@@ -27,5 +27,5 @@ if [ ! -f "$O/done" ] || [ src/app/mbedtls_cfg.h -nt "$O/done" ] || [ src/app/cr
 fi
 $CC $FLAGS "$(echo $CFG | cut -d' ' -f1)" "$(echo $CFG | cut -d' ' -f2)" -DAPP_IMAGE -DFLASH_REAL -DSIM_TICK -DCLOCK_HOST -DWDT_H '-Dwdt_feed()=(void)0' "-DAXI_BSS=__attribute__((section(\"$NZ\")))" -DTLS_HEAP=180000 "-DCONN_MEM=__attribute__((section(\"$NZ\")))" -DWORKER_TLS_STACK=131072 -DWORKER_RENEW_STACK=131072 -DWORKER_MQTT_STACK=131072 ${SIM_FLAGS} \
   -Itests/sim -Itests/stub -Isrc/board/$BD -Isrc/common -Isrc/http -Isrc/net -Ibuild/gen \
-  tests/sim/sim.c tests/sim/id.c src/http/http.c src/app/fwlib.c src/app/tls.c src/app/worker.c src/app/acme.c src/app/hclient.c src/app/clock.c src/app/roots.c src/app/events.c src/app/cfg.c src/app/acl.c src/app/metrics.c \
-  src/common/slots.c src/common/image.c src/common/sha256.c "$O"/*.o -o "${TMPDIR:-/tmp}/n540sim" && exec "${TMPDIR:-/tmp}/n540sim" build/app.bin
+  tests/sim/sim.c tests/sim/id.c src/http/http.c src/app/fwlib.c src/app/tls.c src/app/worker.c src/app/acme.c src/app/hclient.c src/app/clock.c src/app/roots.c src/app/events.c src/app/cfg.c src/lib/acl.c src/lib/ip4.c src/app/metrics.c \
+  src/common/slots.c src/common/image.c src/lib/sha256.c "$O"/*.o -o "${TMPDIR:-/tmp}/n540sim" && exec "${TMPDIR:-/tmp}/n540sim" build/app.bin

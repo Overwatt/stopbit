@@ -584,20 +584,20 @@ MQTT cannot read schema 2 and would start with defaults.
 ## Tests
 
 ```sh
-cc -Isrc/app tests/test_cfg.c src/app/{cfg,acl}.c -o /tmp/t && /tmp/t   # host
+cc -Isrc/app -Isrc/lib tests/test_cfg.c src/app/cfg.c src/lib/{acl,ip4}.c -o /tmp/t && /tmp/t   # host
 cc -Isrc/app tests/test_knock.c src/app/knock.c -o /tmp/k && /tmp/k
-cc -Isrc/app tests/test_acl.c src/app/{acl,cfg}.c -o /tmp/a && /tmp/a
-cc -w -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c src/app/{bridge,cfg,acl,knock,traffic,history}.c -o /tmp/br && /tmp/br
-cc -w -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/{cfg_store,cfg,acl}.c src/common/sha256.c -o /tmp/s && /tmp/s
-cc -w -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= tests/test_fwlib.c src/app/fwlib.c src/common/{slots,image,sha256}.c -o /tmp/fl && /tmp/fl
+cc -Isrc/lib tests/test_acl.c src/lib/{acl,ip4}.c -o /tmp/a && /tmp/a
+cc -w -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app -Isrc/lib tests/test_bridge.c src/app/{bridge,cfg,knock,traffic,history}.c src/lib/{acl,ip4}.c -o /tmp/br && /tmp/br
+cc -w -Itests/stub -Isrc/app -Isrc/lib -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' tests/test_store.c src/app/{cfg_store,cfg}.c src/lib/{acl,ip4,sha256}.c -o /tmp/s && /tmp/s
+cc -w -Itests/stub -Isrc/app -Isrc/lib -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= tests/test_fwlib.c src/app/fwlib.c src/common/{slots,image}.c src/lib/sha256.c -o /tmp/fl && /tmp/fl
 tests/sim/run.sh                            # then, beside it:
 python3 tests/test_install.py 127.0.0.1:8541
-cc -DD2_BSS= -Isrc/app tests/test_cli.c src/app/{cli,cfg,acl,traffic}.c -o /tmp/c && /tmp/c
+cc -DD2_BSS= -Isrc/app -Isrc/lib tests/test_cli.c src/app/{cli,cfg,traffic}.c src/lib/{acl,ip4}.c -o /tmp/c && /tmp/c
 python3 tests/test_cli_device.py HOST       # nothing attached to the RS485 ports
 python3 tests/test_device.py HOST           # nothing attached to the RS485 ports
-cc -DD2_BSS= -Isrc/app tests/test_history.c src/app/history.c -o /tmp/h && /tmp/h
+cc -DD2_BSS= -Isrc/app -Isrc/lib tests/test_history.c src/app/history.c -o /tmp/h && /tmp/h
 cc -Isrc/app tests/test_quiet.c -o /tmp/q && /tmp/q
-cc -Isrc/app tests/test_button.c src/app/{button,cfg,acl}.c -o /tmp/b && /tmp/b
+cc -Isrc/app -Isrc/lib tests/test_button.c src/app/{button,cfg}.c src/lib/{acl,ip4}.c -o /tmp/b && /tmp/b
 python3 tests/test_http.py HOST
 python3 tests/test_net_trial.py HOST GATEWAY
 uv run --with paho-mqtt tests/test_mqtt.py HOST SSH_HOST BROKER_IP MOSQ_DIR out.json

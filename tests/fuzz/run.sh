@@ -19,15 +19,15 @@ build() {   # name, then sources and flags
 bad=0
 for t in ${*:-cfg http hclient modbus profile command}; do
   case $t in
-  cfg) build cfg -Isrc/app tests/fuzz/cfg.c src/app/cfg.c src/app/acl.c ;;
-  modbus) build modbus -Isrc/app tests/fuzz/modbus.c src/app/modbus.c ;;
-  profile) build profile -Isrc/app tests/fuzz/profile.c src/app/profile.c src/app/pfdecode.c ;;
-  command) python3 tools/embed_profiles.py "$OUT/profiles_gen.h" profiles/*.txt > /dev/null && build command -I"$OUT" -Isrc/app tests/fuzz/command.c src/app/pfwrite.c src/app/profiles.c src/app/profile.c -lm ;;
+  cfg) build cfg -Isrc/app -Isrc/lib tests/fuzz/cfg.c src/app/cfg.c src/lib/acl.c src/lib/ip4.c ;;
+  modbus) build modbus -Isrc/app -Isrc/lib tests/fuzz/modbus.c src/lib/modbus.c ;;
+  profile) build profile -Isrc/app -Isrc/lib tests/fuzz/profile.c src/app/profile.c src/app/pfdecode.c ;;
+  command) python3 tools/embed_profiles.py "$OUT/profiles_gen.h" profiles/*.txt > /dev/null && build command -I"$OUT" -Isrc/app -Isrc/lib tests/fuzz/command.c src/app/pfwrite.c src/app/profiles.c src/app/profile.c -lm ;;
   http) build http -DAPP_IMAGE -DFLASH_REAL -DWDT_H '-Dwdt_feed()=(void)0' -DAXI_BSS= -DCONN_MEM= \
-          -Itests/fuzz -Itests/sim -Itests/stub -Isrc/board/n540 -Isrc/app -Isrc/common -Isrc/http -Isrc/net \
-          tests/fuzz/http.c src/http/http.c src/app/fwlib.c src/app/cfg.c src/app/acl.c src/app/events.c src/app/metrics.c \
-          src/common/slots.c src/common/image.c src/common/sha256.c tests/sim/id.c ;;
-  hclient) build hclient -Itests/fuzz -Itests/sim -Itests/stub -Isrc/app -Isrc/common \
+          -Itests/fuzz -Itests/sim -Itests/stub -Isrc/board/n540 -Isrc/app -Isrc/lib -Isrc/common -Isrc/http -Isrc/net \
+          tests/fuzz/http.c src/http/http.c src/app/fwlib.c src/app/cfg.c src/lib/acl.c src/lib/ip4.c src/app/events.c src/app/metrics.c \
+          src/common/slots.c src/common/image.c src/lib/sha256.c tests/sim/id.c ;;
+  hclient) build hclient -Itests/fuzz -Itests/sim -Itests/stub -Isrc/app -Isrc/lib -Isrc/common \
           -Ibuild/_deps/mbedtls4-src/include -Ibuild/_deps/mbedtls4-src/tf-psa-crypto/include \
           -Ibuild/_deps/mbedtls4-src/tf-psa-crypto/drivers/builtin/include \
           '-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h"' '-DTF_PSA_CRYPTO_CONFIG_FILE="crypto_cfg.h"' \
@@ -37,8 +37,8 @@ for t in ${*:-cfg http hclient modbus profile command}; do
         if [ -f "$SO/done" ]; then
           build acme -DAPP_IMAGE -DCLOCK_HOST -DWDT_H '-Dwdt_feed()=(void)0' \
             '-DMBEDTLS_CONFIG_FILE="mbedtls_cfg.h"' '-DTF_PSA_CRYPTO_CONFIG_FILE="crypto_cfg.h"' \
-            -Itests/fuzz -Itests/sim -Itests/stub -Isrc/app -Isrc/common -I$M/include -I$P/include -I$P/drivers/builtin/include \
-            tests/fuzz/acme.c src/app/clock.c src/app/cfg.c src/app/acl.c src/common/slots.c src/common/image.c src/common/sha256.c "$SO"/*.o
+            -Itests/fuzz -Itests/sim -Itests/stub -Isrc/app -Isrc/lib -Isrc/common -I$M/include -I$P/include -I$P/drivers/builtin/include \
+            tests/fuzz/acme.c src/app/clock.c src/app/cfg.c src/lib/acl.c src/lib/ip4.c src/common/slots.c src/common/image.c src/lib/sha256.c "$SO"/*.o
         else
           echo "acme: run tests/sim/run.sh once first, with the same CC, for the crypto objects"; false
         fi ;;

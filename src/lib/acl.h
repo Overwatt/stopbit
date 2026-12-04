@@ -1,4 +1,3 @@
-/* From Overwatt/stopbit (Apache-2.0). */
 /*
  * acl.h — Who may use a port's network side: addresses or subnets, each allowed to
  * read, or to read and write. An empty list allows anyone. Pure C; tests/test_acl.c.

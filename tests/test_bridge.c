@@ -1,5 +1,5 @@
-/* cc -w -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app tests/test_bridge.c \
- *    src/app/{bridge,cfg,acl,knock,traffic,history}.c -o /tmp/br && /tmp/br
+/* cc -w -DD2= -DD2_BSS= -Itests/stub_net -Itests/stub -Isrc/app -Isrc/lib tests/test_bridge.c \
+ *    src/app/{bridge,cfg,knock,traffic,history}.c src/lib/{acl,ip4}.c -o /tmp/br && /tmp/br
  * The access list in every mode: who connects, who is heard, what reaches the line. */
 #include "bridge.h"
 #include "uart485.h"

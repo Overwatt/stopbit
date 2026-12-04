@@ -1,6 +1,6 @@
-/* cc -Isrc/app tests/test_acl.c src/app/{acl,cfg}.c -o /tmp/a && /tmp/a */
+/* cc -Isrc/lib tests/test_acl.c src/lib/{acl,ip4}.c -o /tmp/a && /tmp/a */
 #include "acl.h"
-#include "cfg.h"
+#include "ip4.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,29 +32,29 @@ int main(void)
     ok("   ", "");
     assert(acl_role(&A, ip("1.2.3.4")) == ACL_WRITE && acl_role(&A, 0) == ACL_WRITE);
 
-    ok("10.20.1.54 read", "10.20.1.54 read");
-    assert(acl_role(&A, ip("10.20.1.54")) == ACL_READ);
-    assert(acl_role(&A, ip("10.20.1.55")) == ACL_DENY && acl_role(&A, ip("54.1.75.10")) == ACL_DENY && acl_role(&A, 0) == ACL_DENY);
+    ok("198.51.101.54 read", "198.51.101.54 read");
+    assert(acl_role(&A, ip("198.51.101.54")) == ACL_READ);
+    assert(acl_role(&A, ip("198.51.101.55")) == ACL_DENY && acl_role(&A, ip("54.1.75.10")) == ACL_DENY && acl_role(&A, 0) == ACL_DENY);
 
     /* the most specific decides, in any order */
-    ok("10.20.0.0/23 read,10.20.1.9 write", "10.20.0.0/23 read, 10.20.1.9 write");
-    assert(acl_role(&A, ip("10.20.1.9")) == ACL_WRITE && acl_role(&A, ip("10.20.1.8")) == ACL_READ);
-    assert(acl_role(&A, ip("10.20.0.1")) == ACL_READ && acl_role(&A, ip("10.20.2.0")) == ACL_DENY && acl_role(&A, ip("10.74.255.255")) == ACL_DENY);
-    ok("10.20.1.9 read, 0.0.0.0/0 write", "10.20.1.9 read, 0.0.0.0/0 write");
-    assert(acl_role(&A, ip("10.20.1.9")) == ACL_READ && acl_role(&A, ip("8.8.8.8")) == ACL_WRITE);
+    ok("198.51.100.0/23 read,198.51.101.9 write", "198.51.100.0/23 read, 198.51.101.9 write");
+    assert(acl_role(&A, ip("198.51.101.9")) == ACL_WRITE && acl_role(&A, ip("198.51.101.8")) == ACL_READ);
+    assert(acl_role(&A, ip("198.51.100.1")) == ACL_READ && acl_role(&A, ip("198.51.102.0")) == ACL_DENY && acl_role(&A, ip("198.74.255.255")) == ACL_DENY);
+    ok("198.51.101.9 read, 0.0.0.0/0 write", "198.51.101.9 read, 0.0.0.0/0 write");
+    assert(acl_role(&A, ip("198.51.101.9")) == ACL_READ && acl_role(&A, ip("8.8.8.8")) == ACL_WRITE);
 
     /* host bits are dropped, so what is shown is what is matched */
-    ok("10.20.1.54/24 write", "10.20.1.0/24 write");
-    ok("10.20.1.54/32 write", "10.20.1.54 write");
+    ok("198.51.101.54/24 write", "198.51.101.0/24 write");
+    ok("198.51.101.54/32 write", "198.51.101.54 write");
     ok("200.7.7.7/1 read", "128.0.0.0/1 read");
     assert(acl_role(&A, ip("255.0.0.1")) == ACL_READ && acl_role(&A, ip("127.0.0.1")) == ACL_DENY);
     ok("  1.2.3.4   read  ,  1.2.3.0/30  write ", "1.2.3.4 read, 1.2.3.0/30 write");
 
-    static const char *B[] = { "10.0.0.1", "read", "10.0.0.1 admin", "10.0.0.1 READ", "10.0.0.1 read,", ", 10.0.0.1 read",
-        "10.0.0.1 read 10.0.0.2 read", "10.0.0.1 read,, 10.0.0.2 read", "10.0.0.256 read", "10.0.0 read", "10.0.0.1/33 read",
-        "10.0.0.1/ read", "10.0.0.1/-1 read", "10.0.0.1/024 read", "10.0.0.1/08 read", "10.0.0.1/24/8 read", "10.0.0.1/2x read", "host.local read",
-        "10.0.0.1 read, 10.0.0.1 write", "10.0.0.5/24 read, 10.0.0.9/24 write", "::1 read", "10.0.0.1read", "10.0.0.1 reads",
-        "10.0.0.1\tread", "10.0.0.1 read;10.0.0.2 read", "1111111111111111111111111111111111 read" };
+    static const char *B[] = { "192.0.2.1", "read", "192.0.2.1 admin", "192.0.2.1 READ", "192.0.2.1 read,", ", 192.0.2.1 read",
+        "192.0.2.1 read 192.0.2.2 read", "192.0.2.1 read,, 192.0.2.2 read", "192.0.2.256 read", "10.0.0 read", "192.0.2.1/33 read",
+        "192.0.2.1/ read", "192.0.2.1/-1 read", "192.0.2.1/024 read", "192.0.2.1/08 read", "192.0.2.1/24/8 read", "192.0.2.1/2x read", "host.local read",
+        "192.0.2.1 read, 192.0.2.1 write", "192.0.2.5/24 read, 192.0.2.9/24 write", "::1 read", "192.0.2.1read", "192.0.2.1 reads",
+        "192.0.2.1\tread", "192.0.2.1 read;192.0.2.2 read", "1111111111111111111111111111111111 read" };
     for (size_t i = 0; i < sizeof B / sizeof *B; i++) bad(B[i]);
 
     char t[1024] = "";
@@ -69,7 +69,7 @@ int main(void)
     assert(strlen(t) + 1 <= ACL_TEXT);
 
     acl_deny_all(&A);
-    assert(acl_valid(&A) && acl_role(&A, ip("10.20.1.54")) == ACL_DENY && acl_role(&A, 0) == ACL_DENY);
+    assert(acl_valid(&A) && acl_role(&A, ip("198.51.101.54")) == ACL_DENY && acl_role(&A, 0) == ACL_DENY);
 
     /* every role against a plain model, and junk never crashes or half-applies */
     srand(3);

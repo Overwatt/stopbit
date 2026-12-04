@@ -1,5 +1,5 @@
-/* cc -w -Itests/stub -Isrc/app -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' \
- *    tests/test_store.c src/app/{cfg_store,cfg,acl}.c src/common/sha256.c -o /tmp/s && /tmp/s */
+/* cc -w -Itests/stub -Isrc/app -Isrc/lib -Isrc/common -DWDT_H '-Dwdt_feed()=(void)0' \
+ *    tests/test_store.c src/app/{cfg_store,cfg}.c src/lib/{acl,ip4,sha256}.c -o /tmp/s && /tmp/s */
 #define SIZE2 (PORTS == 8 ? 1028 : 656)   /* the schema 2 record, see cfg_store.c */
 #include "cfg_store.h"
 #include "sha256.h"

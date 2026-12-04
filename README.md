@@ -231,8 +231,8 @@ reaches the controller only from addresses you list.
 
 It is a separate firmware for a different chip, an STM32F205 whose WiFi module does the
 networking, with its own build, tests and [hardware notes](cmm366a/NOTES.md). It came from a
-repository of its own, history included, and does not share code with the gateway firmware
-yet.
+repository of its own, history included. It shares the plain C in `src/lib` with the gateway
+firmware.
 
 ## Managing several gateways
 
@@ -247,7 +247,8 @@ src/loader/   boot, network update, slot choice
 src/app/      ports, Modbus, devices, settings, MQTT, console, API
 src/http/     web server shared by both
 src/net/      Ethernet driver, lwIP glue
-src/common/   flash, slots, watchdog, SHA-256
+src/common/   flash, slots, watchdog
+src/lib/      plain C shared with cmm366a/: Modbus, address lists, IPv4 text, SHA-256
 src/board/    the pin map
 web/          the page, one file, built into the firmware
 profiles/     device profiles, built into the firmware

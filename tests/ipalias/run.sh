@@ -21,8 +21,8 @@ t() {   # name, then flags and sources
   else echo "$n: FAILED"; echo "$out" | tail -20; fail=1; fi
 }
 t ipalias tests/ipalias/test_ipalias.c src/ipalias/ipalias.c
-t addrs -Itests/stub -Isrc/app -Isrc/net tests/ipalias/test_addrs.c src/app/addrs.c src/ipalias/ipalias.c tests/stub/events_stub.c src/app/cfg.c src/app/acl.c
+t addrs -Itests/stub -Isrc/app -Isrc/lib -Isrc/net tests/ipalias/test_addrs.c src/app/addrs.c src/ipalias/ipalias.c tests/stub/events_stub.c src/app/cfg.c src/lib/acl.c src/lib/ip4.c
 # The N580: one address per port, 7 places.
 t ipalias8 -DBOARD_N580 tests/ipalias/test_ipalias.c src/ipalias/ipalias.c
-t addrs8 -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/net tests/ipalias/test_addrs.c src/app/addrs.c src/ipalias/ipalias.c tests/stub/events_stub.c src/app/cfg.c src/app/acl.c
+t addrs8 -DBOARD_N580 -Itests/stub -Isrc/app -Isrc/lib -Isrc/net tests/ipalias/test_addrs.c src/app/addrs.c src/ipalias/ipalias.c tests/stub/events_stub.c src/app/cfg.c src/lib/acl.c src/lib/ip4.c
 exit $fail
