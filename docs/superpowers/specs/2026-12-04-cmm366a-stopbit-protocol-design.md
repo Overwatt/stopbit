@@ -58,8 +58,9 @@ This is exactly what `tools/stopbitlib.py` implements; the tests check against i
   - A new key, in `POST /api/password` (`salt=<32 hex>&key=<64 hex>`): label `"newkey\n"`.
   - The MQTT password, as a `mqtt_pass_enc=<128 hex>` line in `POST /api/config`: 64 bytes,
     zero-padded, with labels `"mqttpw0\n"` (bytes 0 to 31) and `"mqttpw1\n"` (bytes 32 to 63).
-    This matches Stopbit's `mqtt.password_enc`. The plain text must be printable, at most 63
-    bytes, and zero-padded.
+    This matches Stopbit's `mqtt.password_enc`. The plain text must be printable, 1 to 63
+    bytes, and zero-padded. The page's MQTT password box takes at most 63 characters; the
+    console still takes 64.
 
 ## The shared module, in `src/lib`
 
@@ -120,7 +121,7 @@ void pbkdf2_finish(pbkdf2_t *p, uint8_t out[32]);     /* the key; wipes *p */
 | `GET /api/config` | no | the settings as a JSON object, for the page (today's `GET /api/settings` reply) |
 | `GET /api/settings` | no | `{"text":"name=value\n…"}`: every setting the network may change, never a secret |
 | `POST /api/check` | yes | `{}`: the key is right |
-| `POST /api/config` | yes | `name=value` lines (see below); `{}` |
+| `POST /api/config` | yes | `name=value` lines (see below); `{"ok":true}`. Nothing is saved if nothing changes. |
 | `POST /api/password` | yes | `salt=…&key=…` (see above); `{}` |
 | `POST /api/relay` | yes | body `on` or `off`; `{"on":…}`, or 409 while `relay_control` is off |
 
@@ -180,15 +181,20 @@ void pbkdf2_finish(pbkdf2_t *p, uint8_t out[32]);     /* the key; wipes *p */
   - RTC backup registers BKP0R (count) and BKP1R (its complement), written at start once
     PWREN and DBP are set.
   - A mismatch means the backup domain was lost; the count then restarts at 1, and
-    `/api/status` shows `"boots_lost":true` until the next restart.
+    `/api/status` shows `"boots_lost":true` until the next restart. This includes the very
+    first start of this firmware, when nothing has been counted yet.
+  - `/api/status` also gains `"boots"`.
   - Nonces never depend on it.
 - **Privacy:** the real board's host, MAC and node id never go in the repository. Tests and docs
   use made-up ones.
 
 ### Storage
 
-- `CFG_VERSION` goes from 7 to 8.
-- `web_hash[32]` becomes `web_key[32]`: the PBKDF2 key. All zero means no web password is set.
+- `CFG_VERSION` goes from 7 to 8, and the payload grows by 32 bytes: the PBKDF2 key, `web_key`,
+  is appended after `usb_power`. All zero means no web password is set.
+- Version 7's 32 hash bytes are kept in place and written as zeros. Fields are only ever
+  appended (config.h), so version 7 firmware still reads a version 8 slot; it then sees no web
+  password, rather than a key it would misread.
 - A slot of version 7 or older loads with the salt and key cleared, and so no web password.
   Everything else in the EEPROM layout is unchanged.
 
@@ -198,7 +204,10 @@ void pbkdf2_finish(pbkdf2_t *p, uint8_t out[32]);     /* the key; wipes *p */
 - **Slices:**
   - `webpass` starts a job that the main loop advances by about 120 rounds per pass (about 5 ms;
     to be tuned with `board_us()`), between the other pollers.
-  - It prints "deriving the key…", then "done: now save".
+  - It prints "deriving the key…", then "web password set" with the time taken and the
+    longest slice.
+  - The console holds its prompt, and reads no input, until the key is done. So
+    `tools/console.py --webpass-from FILE save` saves only after the key exists.
   - A second `webpass` while one runs is refused.
 - **Wipes:** the typed password is copied into the job, because `console.c` wipes its line
   buffer after the callback. The copy is wiped once the HMAC states are made, and the job state
