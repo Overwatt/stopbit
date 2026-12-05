@@ -159,6 +159,22 @@ void board_uid(uint8_t out[12]) {
     for (int i = 0; i < 12; i++) out[i] = u[i];
 }
 
+uint32_t board_bkp_read(int i) {
+    if (i < 0 || i > 19) return 0;
+    RCC->APB1ENR |= RCC_APB1ENR_PWREN;
+    (void)RCC->APB1ENR;
+    return (&RTC->BKP0R)[i];
+}
+
+void board_bkp_write(int i, uint32_t v) {
+    if (i < 0 || i > 19) return;
+    RCC->APB1ENR |= RCC_APB1ENR_PWREN;
+    (void)RCC->APB1ENR;
+    PWR->CR |= PWR_CR_DBP;              /* the backup domain is write-protected after reset */
+    (&RTC->BKP0R)[i] = v;
+    PWR->CR &= ~PWR_CR_DBP;
+}
+
 const char *board_reset_cause(void) {
     if (reset_csr & RCC_CSR_IWDGRSTF) return "watchdog";
     if (reset_csr & RCC_CSR_WWDGRSTF) return "window watchdog";

@@ -15,6 +15,7 @@
 #include "version.h"
 #include "web.h"
 #include "auth.h"
+#include "proto.h"
 #include "rng.h"
 #include "wipe.h"
 #include "blink.h"
@@ -42,6 +43,8 @@ static mqtt_t mq;                     /* the MQTT session, over net's broker soc
 static poll_t pl;                     /* the two reads (poll.c builds them) */
 static ha_t ha;                       /* Home Assistant discovery and state */
 static char node[HA_NODE_MAX];        /* cmm366a_xxxxxx, from the chip's unique ID */
+static char host[PROTO_HOST_MAX], mac[18];   /* /status's identity, from the chip's unique ID */
+static web_ident_t ident;
 static relay_t rl;                    /* the relay's rules (relay.c): control off, off, at start */
 static cmm_state_t cs;                /* the CMM's own state for Home Assistant (cmm.c), filled every pass */
 static inputs_t inp;                  /* the inputs (inputs.c): use from the settings, the pins every pass */
@@ -282,6 +285,7 @@ static void cmd_status(int argc, char **argv) {
     console_printf("firmware %s%s, up %lud %02lu:%02lu:%02lu, last restart: %s\r\n", FW_VERSION, build,
                    (unsigned long)(s / 86400), (unsigned long)(s / 3600 % 24), (unsigned long)(s / 60 % 60),
                    (unsigned long)(s % 60), board_reset_cause());
+    console_printf("boots %lu%s\r\n", (unsigned long)ident.boots, ident.boots_lost ? " (count restarted)" : "");
     console_printf("clock: %s, core %lu MHz\r\n", board_hse_ok() ? "8 MHz crystal" : "internal RC (crystal failed)",
                    (unsigned long)(SystemCoreClock / 1000000));
     console_printf("flash used %lu KB, RAM used %lu KB (static)\r\n", (unsigned long)(flash + 1023) / 1024,
@@ -598,14 +602,22 @@ int main(void) {
     uint8_t uid[12];
     board_uid(uid);
     ha_node_id(uid, node);
+    proto_host(uid, host);
+    proto_mac(uid, mac);
     wipe(uid, sizeof uid);
+    uint32_t ba, bb;
+    ident.boots = proto_boots(board_bkp_read(0), board_bkp_read(1), &ident.boots_lost, &ba, &bb);
+    board_bkp_write(0, ba);
+    board_bkp_write(1, bb);
+    ident.host = host;
+    ident.mac = mac;
     static const mqtt_io_t mio = {mq_open, mq_send, mq_close, NULL};
     mqtt_init(&mq, &mio);
     poll_init(&pl, poll_send, NULL);
     gateway_local_handler(poll_done);
     ha_init(&ha, node, cfg.mqtt_prefix);
     mqtt_apply();
-    web_init(&net, &cfg, &mq, &pl, &ha, &rl, &inp, web_changed, relay_switch);
+    web_init(&net, &cfg, &mq, &pl, &ha, &rl, &inp, &ident, web_changed, relay_switch);
 
     RCC->AHB2ENR |= RCC_AHB2ENR_OTGFSEN;
     (void)RCC->AHB2ENR;

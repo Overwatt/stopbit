@@ -39,6 +39,11 @@ void board_watchdog_feed(void);
 
 const char *board_reset_cause(void);      /* why we last started: "watchdog", "power-on", ... */
 void board_uid(uint8_t out[12]);          /* the chip's unique ID (96 bits); private: never print it */
+/* RTC backup registers BKP0R..BKP19R (i 0 to 19; others read 0, write nothing): kept through
+ * resets, the watchdog, DFU and reflashing, and through power cuts while VBAT or the supercap
+ * holds. */
+uint32_t board_bkp_read(int i);
+void     board_bkp_write(int i, uint32_t v);
 void board_dfu(void);                     /* restart into the ROM bootloader; doesn't return */
 void board_reset(void);                   /* doesn't return */
 /* Call at the very top of main(), before anything else: completes a board_dfu() request. */

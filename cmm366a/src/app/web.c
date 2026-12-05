@@ -5,7 +5,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include "auth.h"
+#include "gate.h"
+#include "proto.h"
 #include "board.h"
 #include "gateway.h"
 #include "http.h"
@@ -33,7 +34,9 @@ static const relay_t *w_relay;
 static const inputs_t *w_inputs;
 static int (*w_relay_switch)(bool on);
 static void (*w_changed)(void);
-static auth_guard_t guard;
+static gate_t gate;
+static const web_ident_t *w_id;
+static char pbody[HTTP_REQ_MAX + 1];  /* a signed POST's body with a NUL: wiped after use */
 static uint32_t now;
 
 static struct {
@@ -125,8 +128,10 @@ static void status_json(void *ctx, char *out, size_t cap) {
     gateway_stats(&g, &ncl);
     size_t at = put(out, cap, 0, "{\"fw\":");
     at = put_str(out, cap, at, FW_VERSION);
-    at = put(out, cap, at, ",\"up\":%lu,\"pw\":%s,\"alarm\":%s,\"wifi\":{\"state\":\"%s\",\"rssi\":%d,\"ip\":",
-             (unsigned long)(board_ms() / 1000), auth_is_set(w_cfg->web_key) ? "true" : "false",
+    at = put(out, cap, at, ",\"up\":%lu,\"boots\":%lu,\"boots_lost\":%s,\"pw\":%s,\"alarm\":%s,"
+             "\"wifi\":{\"state\":\"%s\",\"rssi\":%d,\"ip\":",
+             (unsigned long)(board_ms() / 1000), (unsigned long)w_id->boots, w_id->boots_lost ? "true" : "false",
+             gate_is_set(w_cfg->web_key) ? "true" : "false",
              gateway_alarm() ? "true" : "false", wifi_state(&ns), ns.rssi);
     if (ns.ip) at = put_ip(out, cap, at, ns.ip); else at = put(out, cap, at, "null");
     at = put(out, cap, at, ",\"restarts\":%lu},\"gw\":{\"line\":\"%s\",\"requests\":%lu,\"replies\":%lu,\"exceptions\":%lu,"
@@ -176,7 +181,7 @@ static void settings_json(void *ctx, char *out, size_t cap) {
              "\"mbtcp_port\":%u,\"http_port\":%u,\"pw\":%s,\"mqtt_host\":",
              w_cfg->line == CFG_LINE_RS232 ? "rs232" : "rs485",
              (unsigned long)w_cfg->rs485_baud, FORMATS[w_cfg->rs485_format & 3], w_cfg->rs485_timeout_ms,
-             w_cfg->rs485_turn_ms, w_cfg->mbtcp_port, w_cfg->http_port, auth_is_set(w_cfg->web_key) ? "true" : "false");
+             w_cfg->rs485_turn_ms, w_cfg->mbtcp_port, w_cfg->http_port, gate_is_set(w_cfg->web_key) ? "true" : "false");
     at = put_str(out, cap, at, w_cfg->mqtt_host);
     at = put(out, cap, at, ",\"mqtt_port\":%u,\"mqtt_user\":", w_cfg->mqtt_port);
     at = put_str(out, cap, at, w_cfg->mqtt_user);
@@ -195,23 +200,6 @@ static int fail(char *out, size_t cap, int code, const char *msg) {
     return code;
 }
 
-/* The password check every POST starts with. 0: good; else the HTTP status, with out filled. */
-static int check(const http_req_t *r, char *out, size_t cap) {
-    char pw[AUTH_MAX_LEN + 2] = "";
-    http_form_get(r, "password", pw, sizeof pw);
-    auth_result_t a = auth_check(&guard, w_cfg->web_salt, w_cfg->web_key, pw, now);
-    wipe(pw, sizeof pw);
-    if (a == AUTH_GOOD) return 0;
-    if (a == AUTH_NOT_SET) return fail(out, cap, 409, "No web password is set. Set one over USB with webpass.");
-    if (a == AUTH_LOCKED) {
-        char m[80];
-        uint32_t left = (guard.locked_until - now + 999) / 1000;
-        snprintf(m, sizeof m, "Too many wrong passwords. Try again in %lu s.", (unsigned long)left);
-        return fail(out, cap, 429, m);
-    }
-    return fail(out, cap, 403, "Wrong password.");
-}
-
 static int save_and_apply(const cfg_t *t, char *out, size_t cap) {
     settings_save_t r = settings_save(t);
     if (r == SETTINGS_SAVE_UNREAD) return fail(out, cap, 500, "Not saved: the settings memory could not be read. The settings in use are unchanged.");
@@ -222,91 +210,113 @@ static int save_and_apply(const cfg_t *t, char *out, size_t cap) {
     return 200;
 }
 
-static int post_settings(void *ctx, const http_req_t *r, char *out, size_t cap) {
-    (void)ctx;
-    int c = check(r, out, cap);
-    if (c) return c;
-    static const char *const names[] = {"writers", "line", "rs485_baud", "rs485_format", "rs485_timeout_ms", "rs485_turn_ms",
-                                        "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "mqtt_prefix", "poll", "poll_s",
-                                        "poll_unit", "relay_control", "input1", "input2", "usb_power"};
-    static cfg_t t;                                     /* static: cfg_t is large for the stack */
+static bool rnd(uint8_t *d, size_t n) { return rng_bytes(d, n); }
+
+/* POST /api/config: name=value lines (cfg_apply_lines) and an optional mqtt_pass_enc line, all
+ * or nothing; saved only if something changed. */
+static int post_config(char *b, size_t len, const char *nonce, char *out, size_t cap) {
+    static cfg_t t;
+    static char pass[CFG_MQTT_PASS_MAX + 1];
+    char err[160];
+    int code;
     t = *w_cfg;
-    bool any = false;
-    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
-        char v[ACL_TEXT], err[160];
-        if (!http_form_get(r, names[i], v, sizeof v)) { wipe(v, sizeof v); continue; }
-        if (!strcmp(names[i], "mqtt_pass") && !v[0]) continue;   /* an empty box keeps the password */
-        bool ok = cfg_set(&t, names[i], v, err, sizeof err);
-        wipe(v, sizeof v);                              /* it may hold the MQTT password */
-        if (!ok) { wipe(&t, sizeof t); return fail(out, cap, 400, err); }
-        any = true;
-    }
-    if (!any) { wipe(&t, sizeof t); return fail(out, cap, 400, "Nothing to change."); }
-    int code = save_and_apply(&t, out, cap);
+    int k = proto_take_mqtt_pass(b, &len, w_cfg->web_key, nonce, pass);
+    if (k < 0) code = fail(out, cap, 400, "mqtt_pass_enc: the MQTT password must be 1 to 63 printable characters.");
+    else if (!cfg_apply_lines(&t, b, len, err, sizeof err)) code = fail(out, cap, 400, err);
+    else if (k == 1 && !cfg_set(&t, "mqtt_pass", pass, err, sizeof err)) code = fail(out, cap, 400, err);
+    else if (!memcmp(&t, w_cfg, sizeof t)) { put(out, cap, 0, "{\"ok\":true}"); code = 200; }   /* nothing to save */
+    else code = save_and_apply(&t, out, cap);
+    wipe(pass, sizeof pass);
     wipe(&t, sizeof t);                                 /* it held the WiFi and MQTT passwords */
     return code;
 }
 
-static int post_password(void *ctx, const http_req_t *r, char *out, size_t cap) {
-    (void)ctx;
-    char a[AUTH_MAX_LEN + 2] = "", b[AUTH_MAX_LEN + 2] = "";
-    http_form_get(r, "new", a, sizeof a);
-    http_form_get(r, "new2", b, sizeof b);
-    int code;
-    uint8_t salt[16];
+/* POST /api/password: salt=..&key=.., the new key under the old key's pad (proto_new_key). */
+static int post_password(const char *b, size_t len, const char *nonce, char *out, size_t cap) {
     static cfg_t t;
-    if (strcmp(a, b)) code = fail(out, cap, 400, "The new passwords differ.");
-    else if (strlen(a) < AUTH_MIN_LEN || strlen(a) > AUTH_MAX_LEN) code = fail(out, cap, 400, "A password has 8 to 64 characters.");
-    else if ((code = check(r, out, cap)) != 0) {}
-    else if (!rng_bytes(salt, sizeof salt)) code = fail(out, cap, 500, "The random number generator failed. Nothing changed.");
-    else {
-        t = *w_cfg;
-        if (!auth_make(a, salt, t.web_salt, t.web_key)) code = fail(out, cap, 400, "A password has 8 to 64 characters.");
-        else code = save_and_apply(&t, out, cap);
-        wipe(&t, sizeof t);
-    }
-    wipe(a, sizeof a);                                  /* the new web password */
-    wipe(b, sizeof b);
+    int code;
+    t = *w_cfg;
+    if (!proto_new_key(b, len, w_cfg->web_key, nonce, t.web_salt, t.web_key))
+        code = fail(out, cap, 400, "Malformed password request.");
+    else code = save_and_apply(&t, out, cap);
+    wipe(&t, sizeof t);
     return code;
 }
 
-/* POST /api/relay: state=on|off. The password first, as every POST; then the relay's rules. */
-static int post_relay(void *ctx, const http_req_t *r, char *out, size_t cap) {
-    (void)ctx;
-    int c = check(r, out, cap);
-    if (c) return c;
-    char v[8] = "";
-    http_form_get(r, "state", v, sizeof v);
-    bool on = !strcmp(v, "on");
-    if (!on && strcmp(v, "off")) return fail(out, cap, 400, "state: on or off");
+/* POST /api/relay: the body is exactly on or off; then the relay's rules (relay_control). */
+static int post_relay(const char *b, size_t len, char *out, size_t cap) {
+    bool on = len == 2 && !memcmp(b, "on", 2);
+    if (!on && !(len == 3 && !memcmp(b, "off", 3))) return fail(out, cap, 400, "on or off");
     if (!w_relay_switch || w_relay_switch(on) != RELAY_DONE) return fail(out, cap, 409, "Relay control is off.");
     put(out, cap, 0, "{\"ok\":true,\"on\":%s}", w_relay->on ? "true" : "false");
     return 200;
 }
 
-/* The old routes behind the new callbacks, until Task 7 of the protocol plan. */
-static int app_get(void *ctx, const char *path, char *out, size_t cap, bool *text)
-{
-    (void)text;
-    if (!strcmp(path, "/api/status")) { status_json(ctx, out, cap); return 200; }
-    if (!strcmp(path, "/api/settings")) { settings_json(ctx, out, cap); return 200; }
-    if (!strcmp(path, "/api/password") || !strcmp(path, "/api/relay")) return fail(out, cap, 405, "method not allowed");
+static bool is(const char *a, const char *b) { return !strcmp(a, b); }
+
+static int app_get(void *ctx, const char *path, char *out, size_t cap, bool *text) {
+    (void)ctx;
+    if (is(path, "/api/status")) { status_json(NULL, out, cap); return 200; }
+    if (is(path, "/api/config")) { settings_json(NULL, out, cap); return 200; }
+    if (is(path, "/api/settings"))
+        return proto_settings_json(w_cfg, out, cap) ? 200 : fail(out, cap, 500, "reply too large");
+    if (is(path, "/status")) {
+        net_status_t ns;
+        net_status(w_net, &ns);
+        proto_status_t s = {FW_VERSION, w_id->host, w_id->mac, ns.ip, board_ms(), w_id->boots};
+        return proto_status_json(&s, out, cap) ? 200 : fail(out, cap, 500, "reply too large");
+    }
+    if (is(path, "/nonce")) {
+        char n[33];
+        if (!gate_nonce(&gate, rnd, n)) return fail(out, cap, 503, "The random number generator failed.");
+        snprintf(out, cap, "%s\n", n);
+        *text = true;
+        return 200;
+    }
+    if (is(path, "/api/login")) { proto_login_json(gate_is_set(w_cfg->web_key), w_cfg->web_salt, out, cap); return 200; }
+    if (is(path, "/api/hardware")) { proto_hardware_json(out, cap); return 200; }
+    if (is(path, "/api/check") || is(path, "/api/password") || is(path, "/api/relay"))
+        return fail(out, cap, 405, "Use a signed POST.");
     return fail(out, cap, 404, "not found");
 }
-static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap)
-{
-    if (!strcmp(r->path, "/api/settings")) return post_settings(ctx, r, out, cap);
-    if (!strcmp(r->path, "/api/password")) return post_password(ctx, r, out, cap);
-    if (!strcmp(r->path, "/api/relay")) return post_relay(ctx, r, out, cap);
-    if (!strcmp(r->path, "/api/status")) return fail(out, cap, 405, "method not allowed");
-    return fail(out, cap, 404, "not found");
+
+static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap) {
+    (void)ctx;
+    const char *p = r->path;
+    if (!is(p, "/api/check") && !is(p, "/api/config") && !is(p, "/api/password") && !is(p, "/api/relay")) {
+        bool get_only = is(p, "/api/status") || is(p, "/api/settings") || is(p, "/status") || is(p, "/nonce") ||
+                        is(p, "/api/login") || is(p, "/api/hardware");
+        return get_only ? fail(out, cap, 405, "GET only.") : fail(out, cap, 404, "not found");
+    }
+    char nonce[33];
+    const uint8_t *b = r->buf + r->body_off;
+    gate_result_t g = gate_check(&gate, w_cfg->web_key, "POST", p, r->x_auth, r->x_body, b, r->body_len, now, nonce);
+    if (g == GATE_NOT_SET) return fail(out, cap, 409, "No web password is set. Set one over USB with webpass.");
+    if (g == GATE_LOCKED) {
+        char m[80];
+        snprintf(m, sizeof m, "Too many bad signatures. Try again in %lu s.", (unsigned long)gate_locked_s(&gate, now));
+        return fail(out, cap, 429, m);
+    }
+    if (g != GATE_GOOD) return fail(out, cap, 401, "Bad signature: sign in again.");
+    size_t len = r->body_len;
+    memcpy(pbody, b, len);
+    pbody[len] = 0;
+    int code;
+    if (is(p, "/api/check")) { put(out, cap, 0, "{\"ok\":true}"); code = 200; }
+    else if (is(p, "/api/relay")) code = post_relay(pbody, len, out, cap);
+    else if (is(p, "/api/password")) code = post_password(pbody, len, nonce, out, cap);
+    else code = post_config(pbody, len, nonce, out, cap);
+    wipe(pbody, sizeof pbody);
+    wipe(nonce, sizeof nonce);
+    return code;
 }
+
 static http_app_t app = {web_page, WEB_PAGE_LEN, app_get, app_post, NULL};
 
 /* ------------------------------------------------------------ clients -- */
 
 void web_init(net_t *net, cfg_t *cfg, const mqtt_t *mq, const poll_t *pl, const ha_t *ha, const relay_t *relay,
-              const inputs_t *inputs, void (*changed)(void), int (*relay_switch)(bool on)) {
+              const inputs_t *inputs, const web_ident_t *id, void (*changed)(void), int (*relay_switch)(bool on)) {
     w_net = net;
     w_cfg = cfg;
     w_mq = mq;
@@ -314,9 +324,10 @@ void web_init(net_t *net, cfg_t *cfg, const mqtt_t *mq, const poll_t *pl, const 
     w_ha = ha;
     w_relay = relay;
     w_inputs = inputs;
+    w_id = id;
     w_changed = changed;
     w_relay_switch = relay_switch;
-    memset(&guard, 0, sizeof guard);
+    memset(&gate, 0, sizeof gate);
     memset(wc, 0, sizeof wc);
 }
 
@@ -351,7 +362,7 @@ void web_closed(uint16_t rport) {
 
 void web_poll(uint32_t now_ms) {
     now = now_ms;
-    auth_tick(&guard, now_ms);
+    gate_tick(&gate, now_ms);
     static char out[REPLY_MAX];
     for (int i = 0; i < WEB_CLIENTS; i++) {
         if (!wc[i].used) continue;
