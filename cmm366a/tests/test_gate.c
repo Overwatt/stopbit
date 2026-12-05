@@ -74,7 +74,8 @@ int main(void)
     assert(gate_locked_s(&g, 61000) == 0 && g.fails == 0);
     assert(g.nonce[0] == 0);                               /* the lock's end drops the nonce: no replay of what was refused */
     assert(check(&g, key, MAC, 61000, used) == GATE_BAD && g.fails == 1);
-    assert(gate_nonce(&g, rnd, n));                        /* a new one (the test's random repeats, so it signs the same) */
+    int c1 = calls;
+    assert(gate_nonce(&g, rnd, n) && calls == c1 + 1);     /* a new draw (the test's random repeats, so it signs the same) */
     assert(check(&g, key, MAC, 61000, used) == GATE_GOOD);
 
     /* the lock's end across the millisecond counter's wrap */
@@ -83,7 +84,8 @@ int main(void)
     for (int i = 0; i < 5; i++) check(&g, key, wrong, 0xFFFFF000u, used);
     assert(check(&g, key, MAC, 0xFFFFF000u + 30000u, used) == GATE_LOCKED);
     assert(check(&g, key, MAC, 0xFFFFF000u + 60000u, used) == GATE_BAD && g.nonce[0] == 0);   /* checked first: the lock ends, the nonce goes */
-    assert(gate_nonce(&g, rnd, n));
+    int c2 = calls;
+    assert(gate_nonce(&g, rnd, n) && calls == c2 + 1);
     assert(check(&g, key, MAC, 0xFFFFF000u + 60000u, used) == GATE_GOOD);
     puts("gate: ok");
     return 0;

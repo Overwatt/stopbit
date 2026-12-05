@@ -606,12 +606,18 @@ of a public repo. Which firmware the module actually runs is unknown until we as
 
 - The web password is a PBKDF2-HMAC-SHA256 key (30000 rounds), kept with its salt in settings
   version 8. Every change is a signed POST; see the README's "The API".
-- `webpass` derives the key in slices of 120 rounds per main-loop pass and prints the time it
-  took and the longest slice. Fill in from the board: "<N> ms in all, longest slice <M> us".
-  Slices must stay under about 5 ms (the module's 2 KB receive ring, at 460800 baud, holds
-  about 44 ms; the watchdog can fire after 1.4 s).
-- The boot count lives in RTC backup registers BKP0R (count) and BKP1R (its complement). Fill in
-  from the board: whether it counts across `reset`, and across a power cycle with the CR2032.
+- `webpass` derives the key in slices of 30 rounds per main-loop pass and prints the time it
+  took and the longest slice. Slices must stay under about 5 ms (the module's 2 KB receive
+  ring, at 460800 baud, holds about 44 ms; the watchdog can fire after 1.4 s). Measured on the
+  board with 120-round slices: 4,612 ms in all, longest slice 18,464 us, so about 154 us a
+  round (two SHA-256 blocks, about 9,000 cycles each: src/lib/sha256.c is plain C at -Os). Hence
+  30 rounds a slice: 4,640 ms in all, longest slice 4,635 us.
+- The boot count lives in RTC backup registers BKP0R (count) and BKP1R (its complement). On the
+  board: the first boot after flashing says "count restarted" (the old firmware never wrote
+  them); then it counts across `reset` and across a USB DFU flash (the ROM bootloader leaves
+  them alone), and the flag clears. Not yet tried: a power cycle with the CR2032.
+- tools/protocol_check.py against the board: all ok (reads, the three refusals, a signed save
+  of poll_s and back). The page: sign-in and a signed save work.
 - `/status`'s `mac` is made from the chip's unique ID; the module's own MAC was never read.
 
 ## Still unknown

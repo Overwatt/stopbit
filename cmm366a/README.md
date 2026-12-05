@@ -132,7 +132,8 @@ power, the inputs. Anyone on the LAN can read it. To change anything, sign in on
 with the web password: the browser turns it into a key (PBKDF2, 30,000 rounds, with the
 board's salt) and signs each change with that key. The password never crosses the network,
 and neither does the key; a new password is sent as its key, encrypted under the current
-one. After 5 bad signatures, changes are refused for 60 s. The WiFi network, the module's
+one. After 5 bad signatures, changes are refused for 60 s; when that ends, the nonce is
+replaced, so nothing signed before can be replayed. The WiFi network, the module's
 speed and the two ports are set over USB only, so a mistake on the page can't take the board
 off the network. The page is plain HTTP. Against someone who only listens, the password never
 crosses the network and nothing can be changed without the key; what you read and the settings

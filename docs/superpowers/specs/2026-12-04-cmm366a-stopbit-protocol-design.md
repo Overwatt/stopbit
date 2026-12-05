@@ -165,6 +165,8 @@ void pbkdf2_finish(pbkdf2_t *p, uint8_t out[32]);     /* the key; wipes *p */
   - While locked, a signed request gets 429 without any HMAC being computed.
   - A good signature resets the count.
   - The nonce is not used up by a refused request.
+  - When a lock ends, the nonce is dropped, so a request refused during the lock can't be
+    replayed after it; the next `GET /nonce` makes a new one.
 - **Wipes, kept:** request buffers are wiped after use and on close, because a config body may
   hold the encrypted MQTT password and a password body the encrypted key. The settings copy,
   the pads and the decrypted values are wiped once used.
@@ -240,9 +242,10 @@ void pbkdf2_finish(pbkdf2_t *p, uint8_t out[32]);     /* the key; wipes *p */
   - 401: the sign-in is no longer valid, and the page asks again.
   - 429: too many tries, wait a minute.
   - 400: the unit's reason.
-- **Retry:** a request is signed with a fresh nonce each time. On a 401 it is retried once with
-  a new nonce before the key is called wrong, as the Manager does: the unit's one nonce can be
-  taken by another client.
+- **Retry:** a request is signed with a fresh nonce each time. On a 401 the page fetches
+  `/nonce` again. If the nonce changed, another client took it, and the request is retried once
+  with the new one. If it is the same, the key is wrong, and the page asks for the password
+  again: one bad signature per wrong password, not two.
 - **Size:** the page grows by about 3 KB (gzip). That is not a problem for flash; a bigger page
   holds a web slot a little longer.
 

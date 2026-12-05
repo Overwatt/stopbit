@@ -458,7 +458,7 @@ static void cmd_mqtt(int argc, char **argv) {
  * (PBKDF2, GATE_ROUNDS rounds) is derived a slice per main-loop pass, so the watchdog, the
  * module's UART and the gateway's clients are served meanwhile; the console holds its prompt
  * until it is done. The page's sign-in derives the same key from the same password and salt. */
-#define WEBPASS_SLICE 120               /* rounds per pass: about 5 ms on the board (see NOTES) */
+#define WEBPASS_SLICE 30                /* rounds per pass: about 154 us a round on the board, so about 4.6 ms (see NOTES) */
 static struct {
     bool     on, show;
     pbkdf2_t p;
@@ -477,7 +477,7 @@ static void webpass_begin(const char *pw, bool show) {
     if (show) snprintf(wp.shown, sizeof wp.shown, "%s", pw);
     wp.t0 = board_ms();
     wp.worst_us = 0;
-    console_printf("deriving the key (a second or two)...\r\n");
+    console_printf("deriving the key (about 5 s)...\r\n");
     console_hold();
 }
 

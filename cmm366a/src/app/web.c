@@ -233,7 +233,8 @@ static int post_config(char *b, size_t len, const char *nonce, char *out, size_t
     return code;
 }
 
-/* POST /api/password: salt=..&key=.., the new key under the old key's pad (proto_new_key). */
+/* POST /api/password: salt=.. and key=.. on two lines (Stopbit's form; "&" between them is taken
+ * too), the new key under the old key's pad (proto_new_key). */
 static int post_password(const char *b, size_t len, const char *nonce, char *out, size_t cap) {
     static cfg_t t;
     int code;
