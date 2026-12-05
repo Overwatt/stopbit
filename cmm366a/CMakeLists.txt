@@ -85,7 +85,7 @@ set(LIB ${CMAKE_SOURCE_DIR}/../src/lib)
 file(GLOB FW_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/src/app/*.c
     ${CMAKE_SOURCE_DIR}/src/hw/*.c)
-list(APPEND FW_SOURCES ${LIB}/acl.c ${LIB}/ip4.c ${LIB}/modbus.c ${LIB}/sha256.c)   # after src/hw, as before
+list(APPEND FW_SOURCES ${LIB}/acl.c ${LIB}/ip4.c ${LIB}/modbus.c ${LIB}/sha256.c ${LIB}/signreq.c)   # after src/hw, as before
 # The settings page, gzipped into a C array (build/gen/web_page.h).
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h

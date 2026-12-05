@@ -15,6 +15,7 @@ t config -I../src/lib -Isrc/app tests/test_config.c src/app/config.c ../src/lib/
 t at     -I../src/lib -Isrc/app tests/test_at.c src/app/at.c ../src/lib/ip4.c
 t net    -I../src/lib -Isrc/app tests/test_net.c src/app/net.c src/app/at.c ../src/lib/ip4.c
 t auth   -I../src/lib -Isrc/app tests/test_auth.c src/app/auth.c ../src/lib/sha256.c
+t gate   -I../src/lib -Isrc/app tests/test_gate.c src/app/gate.c ../src/lib/signreq.c ../src/lib/sha256.c
 t http   -I../src/lib -Isrc/app tests/test_http.c src/app/http.c
 t modlog -I../src/lib -Isrc/app tests/test_modlog.c src/app/modlog.c src/app/at.c ../src/lib/ip4.c
 t blink  -Isrc/app tests/test_blink.c src/app/blink.c
