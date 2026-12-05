@@ -195,8 +195,10 @@ if(_slots EQUAL -1)
     message(FATAL_ERROR "src/common/slots.c not found: place src/lib/sha256.c in COMMON_SRC by hand")
 endif()
 list(INSERT COMMON_SRC ${_slots} "${CMAKE_SOURCE_DIR}/src/lib/sha256.c")
-file(GLOB LIB_SRC    "${CMAKE_SOURCE_DIR}/src/lib/*.c")
-list(REMOVE_ITEM LIB_SRC "${CMAKE_SOURCE_DIR}/src/lib/sha256.c")   # in COMMON_SRC already
+# The gateway's share of src/lib, named one by one: src/lib also holds code only the CMM366A uses
+# (signreq.c, pbkdf2.c), and this build keeps unused functions. sha256.c is in COMMON_SRC.
+set(LIB_SRC ${CMAKE_SOURCE_DIR}/src/lib/acl.c ${CMAKE_SOURCE_DIR}/src/lib/ip4.c
+            ${CMAKE_SOURCE_DIR}/src/lib/modbus.c)
 file(GLOB NET_SRC    "${CMAKE_SOURCE_DIR}/src/net/*.c")
 file(GLOB HTTP_SRC   "${CMAKE_SOURCE_DIR}/src/http/*.c")
 file(GLOB LOADER_SRC "${CMAKE_SOURCE_DIR}/src/loader/*.c")

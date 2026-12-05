@@ -28,6 +28,7 @@ t history -DD2_BSS= -Isrc/app tests/test_history.c src/app/history.c
 t knock   -Isrc/app tests/test_knock.c src/app/knock.c
 t modbus  tests/test_modbus.c src/lib/modbus.c
 t sha256  tests/test_sha256.c src/lib/sha256.c
+t signreq tests/test_signreq.c src/lib/signreq.c src/lib/sha256.c
 t profile -Isrc/app tests/test_profile.c src/app/profile.c
 t pfdecode -Isrc/app tests/test_pfdecode.c src/app/pfdecode.c src/app/profile.c -lm
 t pfwrite -Isrc/app tests/test_pfwrite.c src/app/pfwrite.c src/app/profile.c -lm
