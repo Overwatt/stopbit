@@ -51,6 +51,12 @@ static struct {
     char     ev[200000]; size_t evn;   /* "<ms> power 1", baud, data, closed */
     uint8_t  sent[16384]; size_t sentn;/* payload bytes */
     int      overlap;                  /* net wrote while a reply was still unread */
+    /* servers 1 and 2 (NOTES, "The servers across boots and restarts"): the port listening now and
+     * the one saved for the next power-up (0: stopped). At power-up the module starts the saved
+     * ones itself; AT+CIPSTART on a running one is ERROR. dead: the next n starts answer OK but
+     * leave nothing listening (the 502 drop). */
+    uint16_t listen[3], saved[3];
+    int      dead[3];
 } F;
 static net_t net;
 static uint32_t now;
@@ -107,20 +113,56 @@ static bool fits(const char *pat, const char *line)
     size_t k = strlen(pat);
     return pat[k - 1] == '*' ? !strncmp(line, pat, k - 1) : !strcmp(line, pat);
 }
+/* "AT+CIPSTART=<1|2>,tcp_server,<port>": its id and port, else 0. */
+static unsigned srv_start(const char *line, unsigned *port)
+{
+    unsigned id, p; char c;
+    if (sscanf(line, "AT+CIPSTART=%u,tcp_server,%u%c", &id, &p, &c) != 2 || (id != 1 && id != 2)) return 0;
+    *port = p;
+    return id;
+}
+/* The servers' answers: start, stop (no rport), status. NULL: not one of these. */
+static const char *servers(const char *line)
+{
+    static char b[96];
+    unsigned id, p; char c;
+    if ((id = srv_start(line, &p))) {
+        if (F.listen[id]) return ERR;
+        F.saved[id] = (uint16_t)p;
+        if (F.dead[id] > 0) F.dead[id]--;
+        else F.listen[id] = (uint16_t)p;
+        return OK;
+    }
+    if (sscanf(line, "AT+CIPSTOP=%u%c", &id, &c) == 1 && (id == 1 || id == 2)) {
+        F.listen[id] = F.saved[id] = 0;
+        return OK;
+    }
+    if (sscanf(line, "AT+CIPSTATUS=%u%c", &id, &c) == 1 && (id == 1 || id == 2)) {
+        if (!F.listen[id]) return "\r\n+CIPSTATUS:tcp_server,close\r\n" OK;
+        snprintf(b, sizeof b, "\r\n+CIPSTATUS:tcp_server,0\r\n0.0.0.0,0,%u\r\n" OK, F.listen[id]);
+        return b;
+    }
+    return NULL;
+}
 static void answer(const char *line)
 {
     const rule_t *r = 0;
+    const char *m = 0;
     for (int i = 0; i < F.nover && !r; i++) {
         rule_t *o = &F.over[i];
         if (o->uses < 0 || !fits(o->cmd, line)) continue;
         r = o;
         if (o->uses > 0 && --o->uses == 0) o->uses = -1;
     }
-    for (const rule_t *h = healthy; h->cmd && !r; h++) if (fits(h->cmd, line)) r = h;
+    unsigned sid, sp;
+    if (r && r->reply && !strcmp(r->reply, OK) && (sid = srv_start(line, &sp)))   /* a rule's OK starts it too */
+        F.listen[sid] = F.saved[sid] = (uint16_t)sp;
+    if (!r) m = servers(line);
+    for (const rule_t *h = healthy; h->cmd && !r && !m; h++) if (fits(h->cmd, line)) r = h;
     if (r && !r->reply) return;
     if (r && r->delay) { F.holding = F.stalled = true; F.stall_until = now + r->delay; F.keep = sizeof F.stall; }
     say(line); say("\r");                                    /* the echo */
-    say(r ? r->reply : ERR);
+    say(m ? m : r ? r->reply : ERR);
     F.holding = false;
     if (!r) return;
     if (!strncmp(line, "AT+UART=", 8) && !F.keeps_speed) F.next_speed = (uint32_t)strtoul(line + 8, 0, 10);
@@ -180,6 +222,7 @@ static void f_power(void *ctx, bool on)
     ev("power %d", on);
     F.on = on; F.outn = 0; F.mn = 0; F.payload = 0; F.stalled = false; F.stalln = 0; F.heldn = 0;
     if (on) F.speed = F.next_speed;
+    for (int id = 1; id <= 2; id++) F.listen[id] = on ? F.saved[id] : 0;   /* the saved ones start by themselves */
 }
 static void f_baud(void *ctx, uint32_t b) { (void)ctx; ev("baud %u", (unsigned)b); F.uart = b; }
 static void f_data(void *ctx, int kind, uint16_t rport, uint32_t ip, const uint8_t *d, size_t n)
@@ -364,7 +407,7 @@ static uint8_t big[8192];
 
 #define START_CMDS "AT|AT+WEVENT=ON|AT+CIPEVENT=ON|AT+CIPRECVCFG=1|AT+CIPAUTOCONN=0|AT|AT+CIPSTOP=0|AT|" \
     "AT+MQTTAUTOSTART=0|AT+WJAP=TESTNET,TESTKEY|AT|AT+WJAPS|AT+WJAPIP?|AT+WJAP?|"                  \
-    "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTART=2,tcp_server,80|AT"
+    "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2"
 
 /* ---- 1. start: power, probing, setup, joining, servers ---- */
 static void t_start(void)
@@ -376,9 +419,11 @@ static void t_start(void)
     CHECK(F.ncmd == 0 && st().state == NET_POWERING);
     run(1);
     CHECK(F.ncmd == 1 && F.cmd_t[0] == 1500 && st().state == NET_PROBING);
-    until_up(6000);
+    until_up(10000);
     EXPECT(cmds(0), START_CMDS);
-    CHECK(quiet_ok() && now - T0 == 5513);           /* five stalling commands: 1 s after each */
+    /* five stalling commands, 1 s after each; then each server's status 2 s after its start's OK */
+    CHECK(quiet_ok() && now - T0 == 8515);
+    CHECK(F.cmd_t[16] - F.cmd_t[14] == 2001 && F.cmd_t[19] - F.cmd_t[17] == 2001);
     net_status_t s = st();
     CHECK(s.state == NET_UP && s.ip == ip("192.0.2.128") && s.rssi == -55 && !s.no_ssid && s.clients == 0);
     CHECK(s.restarts == 0 && s.cmd_errors == 0 && s.send_errors == 0 && s.dropped == 0 && F.overlap == 0);
@@ -403,7 +448,7 @@ static void t_probe_speed(void)
     CHECK(evtime("power 0", 1) == 4502);
     run(1000);
     CHECK(evtime("baud 115200", 2) == 5502 && evtime("power 1", 2) == 5502);
-    until_up(8000);
+    until_up(10000);
     EXPECT(cmds(12), START_CMDS);                      /* the module now answers at 115200 */
     net_status_t s = st();
     CHECK(s.restarts == 0 && s.cmd_errors == 0 && F.uart == 115200 && F.overlap == 0);
@@ -415,7 +460,7 @@ static void t_probe_speed(void)
     CHECK(exact("AT") == 11 && evtime("baud 115200", 1) == 4500);
     run(2);
     EXPECT(cmds(10), "AT|AT+UART=460800,8,1,NONE,NONE");
-    until_up(8000);
+    until_up(10000);
     CHECK(F.uart == 460800 && st().restarts == 0 && count("AT+UART") == 1);
 }
 
@@ -506,22 +551,24 @@ static void t_settle(void)
     start("TESTNET", 115200);
     until_up(10000);
     int i = find("AT+CIPSTART=1,tcp_server,502");
-    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT|AT|AT+CIPSTART=2,tcp_server,80|AT");
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT|AT|AT+CIPSTATUS=1|AT+CIPSTART=2,tcp_server,80|AT|"
+                    "AT+CIPSTATUS=2");
     CHECK(F.cmd_t[i + 2] - F.cmd_t[i + 1] == 300 && F.cmd_t[i + 3] - F.cmd_t[i + 2] == 300);
-    CHECK(F.cmd_t[i + 4] - F.cmd_t[i] > 1001 && F.cmd_t[i + 4] - F.cmd_t[i] < 1010);   /* 1 s after the (paced) OK */
-    CHECK(st().cmd_errors == 0 && F.overlap == 0);
+    CHECK(F.cmd_t[i + 4] - F.cmd_t[i] > 2001 && F.cmd_t[i + 4] - F.cmd_t[i] < 2010);   /* 2 s after the (paced) OK */
+    CHECK(st().cmd_errors == 0 && F.overlap == 0 && quiet_ok());
 
-    /* a longer stall: the module keeps 16 bytes (5 probes and an 'A'), so the next command
-     * comes out garbled and fails once; the probe answers don't get mistaken for it */
+    /* a longer stall: the module keeps 16 bytes (5 probes and an 'A'), so the next command (the
+     * status) comes out garbled and fails once; it is asked again, not taken as a dead server, and
+     * the probe answers don't get mistaken for it */
     reset(115200);
     F.rate = 11;
     rule("AT+CIPSTART=1*", OK, 0, 1, 1700);
     start("TESTNET", 115200);
     until_up(15000);
     i = find("AT+CIPSTART=1,tcp_server,502");
-    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT|AT|AT|AT|AT|AT+CIPSTART=2,tcp_server,80|AT|"
-                    "AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80|AT");
-    CHECK(st().cmd_errors == 1 && F.overlap == 0);
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT|AT|AT|AT|AT|AT+CIPSTATUS=1|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
+    CHECK(st().cmd_errors == 1 && st().restarts == 0 && F.overlap == 0 && exact("AT+CIPSTOP=1") == 0);
 
     /* no OK in the 5 s settle window: off at once (fix 2.6) */
     up();
@@ -543,7 +590,7 @@ static void t_setup_variants(void)
     until_up(10000);
     EXPECT(cmds(0), "AT|AT+WEVENT=ON|AT+CIPEVENT=ON|AT+CIPRECVCFG=1|AT+CIPAUTOCONN=0|AT|AT+CIPAUTOCONN=0,0|AT|"
                     "AT+CIPSTOP=0|AT|AT+MQTTAUTOSTART=0|AT+WJAP=TESTNET,TESTKEY|AT|AT+WJAPS|AT+WJAPIP?|"
-                    "AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTART=2,tcp_server,80|AT");
+                    "AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
     CHECK(st().cmd_errors == 0 && quiet_ok());
 }
 
@@ -555,8 +602,8 @@ static void t_join(void)
     start("TESTNET", 115200);
     until_up(15000);
     int i = find("AT+WJAPS");
-    EXPECT(cmds(i), "AT+WJAPS|AT+WJAPS|AT+WJAPS|AT+WJAPIP?|AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|"
-                    "AT+CIPSTART=2,tcp_server,80|AT");
+    EXPECT(cmds(i), "AT+WJAPS|AT+WJAPS|AT+WJAPS|AT+WJAPIP?|AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
     CHECK(F.cmd_t[i + 1] - F.cmd_t[i] == 2000 && F.cmd_t[i + 2] - F.cmd_t[i + 1] == 2000);
 
     reset(115200);
@@ -585,8 +632,8 @@ static void t_join(void)
     start("TESTNET", 115200);
     until_up(15000);
     i = find("AT+WJAPIP?");
-    EXPECT(cmds(i), "AT+WJAPIP?|AT+WJAPIP?|AT+WJAPIP?|AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|"
-                    "AT+CIPSTART=2,tcp_server,80|AT");
+    EXPECT(cmds(i), "AT+WJAPIP?|AT+WJAPIP?|AT+WJAPIP?|AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
     CHECK(F.cmd_t[i + 1] - F.cmd_t[i] == 2000 && F.cmd_t[i + 2] - F.cmd_t[i + 1] == 2000);
     CHECK(st().ip == ip("192.0.2.128") && st().cmd_errors == 0);
 
@@ -599,25 +646,30 @@ static void t_join(void)
     CHECK(count("AT+WJAPIP?") == 30 && count("AT+CIPSTART") == 0);
 }
 
-/* ---- 6: servers: CIPSTART ERROR → CIPSTOP=<id>, one retry, then restart; no sends before UP ---- */
+/* ---- 6: servers: CIPSTART ERROR and nothing listening → CIPSTOP=<id>, one retry, then restart;
+ * no sends before UP ---- */
 static void t_servers(void)
 {
     reset(115200);
     rule("AT+CIPSTART=2*", ERR, 0, 1, 0);
     start("TESTNET", 115200);
-    until_up(10000);
+    until_up(15000);
     int i = find("AT+CIPSTART=2,tcp_server,80");
-    EXPECT(cmds(i), "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80|AT");
+    EXPECT(cmds(i), "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2|AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80|AT|"
+                    "AT+CIPSTATUS=2");
     CHECK(st().cmd_errors == 1 && st().restarts == 0);
-    /* the board's case: CIPSTOP=2 OK, AT OK, then CIPSTART=2 only 1 s after that OK */
-    CHECK(F.cmd_t[i + 4] - F.cmd_t[i + 2] == 1001 && F.cmd_t[i + 3] - F.cmd_t[i + 2] == 1 && quiet_ok());
+    /* the status at once after the ERROR (1 s quiet); CIPSTOP=2 OK, AT OK, then CIPSTART=2 1 s
+     * after that OK */
+    CHECK(F.cmd_t[i + 2] - F.cmd_t[i] == 1001);
+    CHECK(F.cmd_t[i + 5] - F.cmd_t[i + 3] == 1001 && F.cmd_t[i + 4] - F.cmd_t[i + 3] == 1 && quiet_ok());
 
     reset(115200);
     rule("AT+CIPSTART=2*", ERR, 0, 2, 0);
     start("TESTNET", 115200);
     for (int k = 0; k < 15000 && !evcount("power 0"); k++) run(1);
     i = find("AT+CIPSTART=2,tcp_server,80");
-    EXPECT(cmds(i), "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80");
+    EXPECT(cmds(i), "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2|AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80|AT|"
+                    "AT+CIPSTATUS=2");
     CHECK(evcount("power 0") == 1 && st().restarts == 1 && st().state == NET_RESTART);
 
     /* a Modbus client of server 1 while server 2 is still opening: its reply waits for UP */
@@ -632,11 +684,120 @@ static void t_servers(void)
     CHECK(net_send(&net, 40001, (const uint8_t *)"0123456789A", 11));
     run(2000);
     CHECK(count("AT+CIPSEND") == 0);
-    until_up(2000);
+    until_up(4000);
     run(1005);
     i = find("AT+CIPSTART=2,tcp_server,80");
-    EXPECT(cmds(i), "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSEND=1,40001,11|P11");
+    EXPECT(cmds(i), "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2|AT+CIPSEND=1,40001,11|P11");
     CHECK(st().cmd_errors == 0 && !memcmp(F.sent, "0123456789A", 11));
+}
+
+/* ---- 6b: the module started the servers itself (saved running at the last boot). Kept as they
+ * are when AT+CIPSTATUS shows them listening on the right port: no stop and start, whose window
+ * left 502 dead (NOTES). On another port they are stopped and started on the right one. ---- */
+static void t_servers_kept(void)
+{
+    reset(115200);
+    F.saved[1] = 502; F.saved[2] = 80;
+    start("TESTNET", 115200);
+    until_up(15000);
+    int i = find("AT+CIPSTART=1,tcp_server,502");
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
+    CHECK(exact("AT+CIPSTOP=1") == 0 && exact("AT+CIPSTOP=2") == 0);
+    CHECK(st().cmd_errors == 0 && st().restarts == 0 && quiet_ok());
+
+    /* the board's form with clients: a line per client, "<ip>,<rport>,<local port>"; a client's
+     * CONNECTED between them is still an event */
+    reset(115200);
+    F.saved[1] = 502; F.saved[2] = 80;
+    rule("AT+CIPSTATUS=1", "\r\n+CIPSTATUS:tcp_server,2\r\n192.0.2.19,40001,502\r\n"
+                           "\r\n+CIPEVENT:CLIENT,CONNECTED,192.0.2.21,40003\r\n192.0.2.20,40002,502\r\n" OK, 0, 1, 0);
+    start("TESTNET", 115200);
+    until_up(15000);
+    CHECK(exact("AT+CIPSTOP=1") == 0 && st().cmd_errors == 0 && st().clients == 1);
+
+    reset(115200);
+    F.saved[1] = 1502;                                /* the port setting changed since */
+    start("TESTNET", 115200);
+    until_up(15000);
+    i = find("AT+CIPSTART=1,tcp_server,502");
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT+CIPSTOP=1|AT|"
+                    "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
+    CHECK(F.listen[1] == 502 && st().cmd_errors == 1 && st().restarts == 0 && quiet_ok());
+}
+
+/* ---- 6c: a start that answers OK with nothing listening (CIPSTATUS close 2 s after the OK) is
+ * stopped and started once more; a second one restarts the module, which then starts the server
+ * itself (saved by the start that answered OK) ---- */
+static void t_servers_dead(void)
+{
+    reset(115200);
+    F.dead[1] = 1;
+    start("TESTNET", 115200);
+    until_up(15000);
+    int i = find("AT+CIPSTART=1,tcp_server,502");
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT+CIPSTOP=1|AT|"
+                    "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
+    CHECK(F.cmd_t[i + 2] - F.cmd_t[i] == 2001);       /* the check: 2 s after the start's OK */
+    CHECK(F.listen[1] == 502 && st().cmd_errors == 1 && st().restarts == 0 && quiet_ok());
+
+    reset(115200);
+    F.dead[1] = 2;
+    start("TESTNET", 115200);
+    for (int k = 0; k < 20000 && !evcount("power 0"); k++) run(1);
+    CHECK(evcount("power 0") == 1 && st().restarts == 1 && st().state == NET_RESTART);
+    clear();
+    until_up(20000);
+    i = find("AT+CIPSTART=1,tcp_server,502");
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
+    CHECK(F.listen[1] == 502 && F.listen[2] == 80 && st().restarts == 1);
+}
+
+/* ---- 7b: UP: both servers' status after each AT+WJAP? (60 s). One not listening on its port:
+ * the module restarts (a fault), and its own start brings the server back. A status answered
+ * ERROR is only a command error. ---- */
+static void t_up_check(void)
+{
+    up();
+    run(61000);
+    EXPECT(cmds(0), "AT|AT+WJAP?|AT+CIPSTATUS=1|AT+CIPSTATUS=2");
+    CHECK(st().restarts == 0 && st().cmd_errors == 0);
+
+    rule("AT+CIPSTATUS=1", ERR, 0, 1, 0);
+    run(60000);
+    CHECK(st().restarts == 0 && st().cmd_errors == 1 && st().state == NET_UP);
+
+    F.listen[1] = 0;                                   /* 502 dies by itself */
+    run(60000);
+    CHECK(evcount("power 0") == 1 && st().restarts == 1 && st().cmd_errors == 2);
+    until_up(20000);
+    CHECK(F.listen[1] == 502 && exact("AT+CIPSTOP=1") == 0);
+
+    /* A276 drops a command now and then (no echo, no answer): a status unanswered for 2 s is
+     * probed with AT, not a module restart; a module that doesn't answer the probe either is */
+    up();
+    rule("AT+CIPSTATUS=1", SILENT, 0, 1, 0);
+    run(60000 + 2000 + 10);
+    EXPECT(cmds(0), "AT|AT+WJAP?|AT+CIPSTATUS=1|AT|AT+CIPSTATUS=2");
+    CHECK(F.cmd_t[3] - F.cmd_t[2] == 2000 && evcount("power 0") == 0 && st().cmd_errors == 1);
+    rule("AT+CIPSTATUS=1", SILENT, 0, 1, 0);
+    for (int k = 0; k < 70000 && exact("AT+CIPSTATUS=1") < 2; k++) run(1);
+    long t = (long)F.cmd_t[F.ncmd - 1];                /* the dropped status */
+    rule("AT", SILENT, 0, 0, 0);                       /* and from now the module is deaf */
+    run(2000 + 5000 + 10);
+    CHECK(evtime("power 0", 1) == t + 2000 + 5000 && st().restarts == 1);
+
+    /* ... and while opening, the status is asked again */
+    reset(115200);
+    F.saved[1] = 502;
+    rule("AT+CIPSTATUS=1", SILENT, 0, 1, 0);
+    start("TESTNET", 115200);
+    until_up(20000);
+    int i = find("AT+CIPSTART=1,tcp_server,502");
+    EXPECT(cmds(i), "AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|AT|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
+    CHECK(st().restarts == 0 && st().cmd_errors == 1 && exact("AT+CIPSTOP=1") == 0);
 }
 
 /* ---- 7: UP: WJAP? every 60 s, AT after 30 s quiet; a dead module → restart, clients closed ---- */
@@ -646,9 +807,10 @@ static void t_up(void)
     uint32_t u = now - T0 - 1000;                      /* UP came then */
     rule("AT+WJAP?", "\r\n+WJAP:TESTNET,0,11,-61\r\n" OK, 0, 0, 0);
     run(61000);
-    EXPECT(cmds(0), "AT|AT+WJAP?");
-    /* the last module bytes were the settle probe's OK, 1 ms into UP */
-    CHECK(F.cmd_t[0] == u + 1 + 30000 && F.cmd_t[1] == u + 60000 && st().rssi == -61);
+    EXPECT(cmds(0), "AT|AT+WJAP?|AT+CIPSTATUS=1|AT+CIPSTATUS=2");
+    /* the last module bytes were server 2's status, which made it UP; the servers' status after WJAP? */
+    CHECK(F.cmd_t[0] == u + 30000 && F.cmd_t[1] == u + 60000 && st().rssi == -61);
+    CHECK(F.cmd_t[2] == u + 60001 && F.cmd_t[3] == u + 60002 && st().cmd_errors == 0);
 
     /* fix 2.6: a module that stops answering is off 5 s after the command it doesn't answer; with
      * no traffic that is the keepalive, 30 s after its last bytes */
@@ -1103,7 +1265,7 @@ static void t_quiet(void)
     rule_late("AT", OK, 1, 50);
     until_up(5000);
     int i = find("AT+CIPSTOP=2");
-    EXPECT(cmds(i), "AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80|AT");
+    EXPECT(cmds(i), "AT+CIPSTOP=2|AT|AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
     CHECK(F.cmd_t[i + 2] == F.cmd_t[i] + 1 + 1000 && quiet_ok());
 
     reset(460800);                                     /* AT+UART answered ERROR: WEVENT 1 s after it */
@@ -1165,8 +1327,8 @@ static void t_station_down(void)
     CHECK(st().clients == 0);
     uint32_t d = now - T0 - 1;
     until_up(10000);
-    EXPECT(cmds(0), "AT+WJAPS|AT+WJAPS|AT+WJAPS|AT+WJAPIP?|AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|"
-                    "AT+CIPSTART=2,tcp_server,80|AT");
+    EXPECT(cmds(0), "AT+WJAPS|AT+WJAPS|AT+WJAPS|AT+WJAPIP?|AT+WJAP?|AT+CIPSTART=1,tcp_server,502|AT|AT+CIPSTATUS=1|"
+                    "AT+CIPSTART=2,tcp_server,80|AT|AT+CIPSTATUS=2");
     CHECK(F.cmd_t[0] == d + 2000 && F.cmd_t[2] == d + 6000 && st().ip == ip("192.0.2.128"));
 }
 
@@ -1513,6 +1675,9 @@ int main(void)
     t_settle();
     t_setup_variants();
     t_join();
+    t_servers_kept();
+    t_servers_dead();
+    t_up_check();
     t_servers();
     t_up();
     t_clients();

@@ -211,7 +211,8 @@ The raw log is in the gitignored dumps/module-spike/.
   - **A client's data can arrive before its CONNECTED event.**
 - **Data:** `\r\n+CIPEVENT:SOCKET,0,<rport>,<len>,<len raw bytes>\r\n`. The bytes may hold
   `\r\n`, so count them; don't look for line ends. **The id is always 0** (for clients of
-  server 1 and of server 2 alike), so it doesn't name the server either.
+  server 1 and of server 2 alike), so it doesn't name the server either. (A276 differs: see
+  "The servers across boots and restarts".)
   - The firmware tells Modbus TCP from HTTP by the first bytes. A Modbus TCP header has protocol
     id 0 at offsets 2-3; an HTTP request starts with a method in letters.
 - **Sending:** `AT+CIPSEND=<server id>,<rport>,<len>\r`. The module answers `>`; then send exactly
@@ -221,6 +222,7 @@ The raw log is in the gitignored dumps/module-spike/.
   - The manual's `<len>.<data>` form fails: the module ends the line at the first `\r`.
   - Sending fewer bytes than promised gives ERROR after about 2 s.
 - **Closing one client:** `AT+CIPSTOP=<server id>,<rport>`; the client sees the connection close.
+  It answers OK even for a client that server doesn't have (2026-12-05, below).
 - **At most 8 clients connected at once.** A 9th and 10th were accepted by TCP and then reset;
   only 8 CONNECTED events came.
 - A client's remote port is its only handle, so two hosts using the same source port at once
@@ -241,9 +243,96 @@ Seen later that night with our own firmware driving the module (`net`):
   build's `modlog` hides it as it records (and keeps client data only as its length, since the
   page's requests carry the web passwords); nothing else may log the module's bytes.
 
-### Updating the module's firmware (tried 2026-12-03, not done)
+### The servers across boots and restarts (A247 and A276), tested 2026-12-05
 
-- **The module runs `at_basic_A247`** (asked again 2026-12-03; `AT+WFVER` answers ERROR).
+Tested by the Smartgen session from the bring-up console with Mac clients (and the user's Modbus
+screen polling 502), on A247 and again on A276 after the update. The raw logs are kept outside
+the repo.
+
+- **The module remembers each server across power cycles.** `AT+CIPSTART=<id>,…` saves it as
+  started, `AT+CIPSTOP=<id>` as stopped. About 1 s after `STATION_UP` (3 to 6 s after power-up)
+  the module starts every server saved as started, on its saved port, and it does so again after
+  a rejoin. It never restarts a stopped server by itself (502 stayed closed for 60 s).
+- **`AT+CIPAUTOCONN` doesn't control this.** `AT+CIPAUTOCONN=<id>` is the query form
+  (`+CIPAUTOCONN:<0|1>`); `AT+CIPAUTOCONN?` answers ERROR. Ids 1 and 2 read 1, ids 0 and 3 read 0
+  (the firmware set those). `AT+CIPAUTOCONN=1,0` on a running server answers OK and changes
+  nothing at runtime, and the server still started by itself after a power cycle; `AT+CIPSTART`
+  doesn't set it back to 1. Id 3 (a `tcp_client`) also connected 0.1 s after `STATION_UP` while
+  it read 0.
+- **`AT+CIPSTART` on a running server answers ERROR**, so after a boot or a rejoin the
+  firmware's own start usually fails.
+- **`AT+CIPSTATUS=<id>`:** `+CIPSTATUS:tcp_server,<clients>`, then a line per client
+  `<client ip>,<rport>,<local port>`, or with no clients the one line `0.0.0.0,0,<local port>`;
+  `+CIPSTATUS:tcp_server,close` (no second line) once it is stopped. The same whoever started
+  the server, so the local port can always be checked.
+- **Id 1 addresses the clients of a server the module started itself:** `AT+CIPSEND=1,<rport>,…`
+  and `AT+CIPSTOP=1,<rport>` work on them. On A276 their data comes as `SOCKET,0,<rport>`, and
+  that of a server started with `AT+CIPSTART` as `SOCKET,1,<rport>`; the firmware reads only the
+  rport.
+- **Client stops answer OK whatever the rport.** `AT+CIPSTOP=<id>,<rport>` closes the client only
+  if it is a live client of that server. A dead rport, a made-up one, or a client of the other
+  server is left alone, and the answer is still OK, so it can't tell which server a client
+  belongs to.
+  - A stop that closes a live client also saves its server as stopped for the next boot (the
+    server keeps listening until then). The firmware closes every page client this way, so
+    server 2 was saved as stopped at each debug-build boot.
+  - A276 only: a stop for a client the Mac had closed 1.5 s before saved the server as stopped
+    too (the module may still have counted it live). On A247 the same test didn't.
+- **Stopping and restarting a running server can leave nothing listening (the 502 drop).** The
+  module accepts connections for a moment after `AT+CIPSTOP=<id>` answers OK. If a client gets
+  in then and stays connected, the next `AT+CIPSTART` answers OK but nothing listens: 502 refuses
+  every connection and `AT+CIPSTATUS` shows `close` by 1.5 s after the start's OK, while that
+  client stays connected. On the bench: 4 of 7 restarts with a held client went dead; 5 of 5
+  with clients that connected and closed at once were fine; a stop and start with no client in
+  the window brought 502 back 4 of 4. On the board (debug build, A276, three resets): reset 1 had
+  502 saved as stopped, so the firmware's start was a first start and worked; resets 2 and 3
+  found 502 started by the module, so the firmware stopped and restarted it, and on reset 3 the
+  screen reconnected in the window and 502 stayed dead with the firmware seeing nothing wrong
+  (command errors 1, restarts 0). The release build's two dead boots on A247 fit this but
+  weren't logged.
+- **So the firmware no longer stops a server it finds running** (`net.c`, SERVERS): after each
+  `AT+CIPSTART` it asks `AT+CIPSTATUS` (at once after an ERROR, 2 s after an OK) and keeps the
+  server if it listens on the right port. Only a server that isn't listening, or listens on
+  another port (the setting changed), is stopped and started, and the second failure restarts
+  the module. While UP, both servers' status follows every `AT+WJAP?` (60 s); one not listening
+  restarts the module, whose own start brings it back.
+- **A276 now and then doesn't answer a command at all** (no echo, no answer); the next one
+  works. Any other command unanswered for 5 s still restarts the module, but a status query
+  unanswered for 2 s is followed by an `AT` probe and asked again, so the checks above don't
+  add restarts; silence to the probe too is a restart.
+- Not tried: real WiFi drops, and how soon after a dead start `close` first shows.
+
+### Updating the module's firmware (done 2026-12-05: A247 to A276)
+
+Done by the Smartgen session with the user. The module now runs `at_basic_A276`.
+
+- **Wiring:** the EMC3290's debug UART. A 3.3 V USB-serial adapter (CH343): its RX on pad 21
+  (PA7, LOG_TX), its TX on pad 22 (PA8, LOG_RX), GND to the board's GND. The board powers the
+  module (bring-up build, `out PB0 1`). The probes need pressure to get through the coating.
+- **Download mode:** PA7 held low at power-up by a 1 kΩ across the adapter's RX and GND pins,
+  then `out PB0 0`, `out PB0 1`. The ROM prints `#Flash Download Start`, then 0x15 bytes, at
+  115200. The adapter's TX lead can feed power into the module while it is off, so download mode
+  only worked reliably with that lead re-seated; disconnect it before the module is switched off
+  for good.
+- **Tool:** `upload_image_tool.cpp` from xidameng/ameba_bw16_autoflash, built on macOS, with
+  Realtek's `imgtool_flashloader_amebad.bin`. MXCHIP's A276 whole-flash image was split into
+  0x0000-0x2000 (KM0 boot), 0x4000-0x6000 (KM4 boot) and 0x6000-0x22D000 (the application and
+  the RF test firmware). Joined again, the pieces are byte-identical to the image; 0x2000-0x4000
+  is blank in it and was left alone.
+- **Patch:** the tool writes each 1 KB frame with one `write()` on a non-blocking port, and on
+  macOS only part of it went out: it failed at the loader's first block (`error for response
+  char 0x06`) at 460800 and at 115200. It now loops until the whole frame is written, then calls
+  `tcdrain()`. The run then took 1 min 52 s at 460800.
+- **Checked:** the tool's checksum of all three regions ("ok"); `AT+FWVER?` gives
+  `at_basic_A276`; the MAC is unchanged (compared by hash); the module kept its saved WiFi,
+  servers and UART speed (460800). There is no way back to A247: there is no image of it, and the
+  tool can't read flash.
+- **Changes seen on A276:** `AT+WMAC` answers ERROR (use `AT+WMAC?`); the debug log is short at
+  boot and silent while running. The server behaviour is in the subsection above.
+
+Tried 2026-12-03, before that:
+
+- **The module ran `at_basic_A247`** (asked again 2026-12-03; `AT+WFVER` answers ERROR).
 - **The user's update, A276** (MXCHIP's files, kept out of the repo): four images named
   `application.at_combo@emc3290[@release].{all,ota}.bin`. Inside, the version string is
   `at_basic_A276`, so it is the same family despite "combo". The `.ota.bin` files start with
@@ -260,8 +349,8 @@ Seen later that night with our own firmware driving the module (`net`):
   and `/OTA` taking `application/ota-stream`), apparently only in EasyLink/SoftAP setup mode.
 - **The STM32's USART2 is the module's AT UART, not its boot-log UART:** nothing arrives at
   115200 when the module powers up. So the module's ROM download mode can't be reached through
-  the board; it needs wires to the module's own pins (not yet identified) and a Realtek or
-  MXCHIP flasher with the `.all.bin`.
+  the board; it needs wires to the module's own pins (found 2026-12-05: see above) and a
+  Realtek or MXCHIP flasher with the `.all.bin`.
 
 ## The broker socket (id 3), tested 2026-12-03
 
@@ -622,8 +711,9 @@ of a public repo. Which firmware the module actually runs is unknown until we as
 
 ## Still unknown
 
-- Whether the module keeps its TCP servers across a WiFi drop (`STATION_DOWN` then `UP`).
-  The firmware restarts them to be safe.
+- Whether the module keeps its TCP servers across a WiFi drop (`STATION_DOWN` then `UP`). After
+  the firmware's own `AT+WJAP=` rejoin, it closes them and starts the saved ones again by itself
+  (2026-12-05); a real drop wasn't tried.
 - Whether `AT+WJAP=<ssid>,` (empty key) joins an open network.
 - What the LINK port carries; whether a real Modbus device works on the RS232 port (none on
   hand).

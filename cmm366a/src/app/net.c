@@ -17,7 +17,12 @@
 #define SETTLE_MS        5000       /* probing after a command that can stall the module */
 #define QUIET_MS         1000       /* ... and, for a server-level one (not a client's CIPSTOP), no
                                        other command until this long after its answer */
+#define VERIFY_MS        2000       /* a server's status this long after its start's OK: a start that
+                                       left nothing listening shows "close" by 1.5 s (NOTES) */
 #define CMD_MS           5000       /* a command or send with no answer this long: restart at once */
+#define STATUS_MS        2000       /* ... but an AT+CIPSTATUS this long: probed, and asked again (A276
+                                       drops a command now and then, NOTES); silence to the probe too
+                                       is a restart */
 #define WJAP_MS          15000      /* ... AT+WJAP= this long */
 #define FAILS_MAX        3          /* commands answered ERROR in a row → restart */
 #define OFF_MS           1000
@@ -42,7 +47,7 @@ _Static_assert(NET_TXBUF - REC <= 0xFFFF, "a record's length is 16 bits");
 
 /* What is in flight. */
 enum { C_NONE, C_PROBE, C_SETUP, C_UART, C_AUTOCONN, C_WJAP, C_WJAPS, C_WJAPIP, C_RSSI,
-       C_START, C_STOPSRV, C_STOPCLI, C_KEEPALIVE, C_SEND, C_BAUTO, C_BSTART, C_BSTOP };
+       C_START, C_STATUS, C_STOPSRV, C_STOPCLI, C_KEEPALIVE, C_SEND, C_BAUTO, C_BSTART, C_BSTOP };
 enum { R_NONE, R_OK, R_ERROR };
 /* SETUP steps; S_UART only when the module answered at the other speed. */
 enum { S_UART, S_WEVENT, S_CIPEVENT, S_RECVCFG, S_AUTOCONN, S_AUTOCONN_SET, S_STOP0, S_MQTT, S_END };
@@ -52,8 +57,13 @@ static const char *const SETUP_CMD[S_END] = {
 };
 /* JOINING steps. */
 enum { J_IDLE, J_WJAP, J_POLL, J_IP, J_RSSI };
-/* SERVERS steps: start 1, (stop 1), start 2, (stop 2). */
-enum { V_START1, V_STOP1, V_START2, V_STOP2, V_END };
+/* SERVERS steps, for server 1 then 2. Start it; then its status (at once if the start answered
+ * ERROR, 2 s after an OK). Listening on its port: done. The module starts the servers saved as
+ * running by itself at power-up and after a rejoin, so the start's ERROR is the usual case, and
+ * the server is kept: a stop and start lets a client in between and can leave nothing listening
+ * (NOTES, "The servers across boots and restarts"). Not listening, or on another port: stop it
+ * and start again; the second time, restart the module. */
+enum { V_START, V_STATUS, V_STOP };
 
 /* ------------------------------------------------------------------ commands -- */
 
@@ -77,13 +87,14 @@ static void command(net_t *n, uint8_t c, const char *fmt, ...)
     if (k > (int)sizeof b - 2) k = (int)sizeof b - 2;
     n->settle_after = stalls(b);
     n->err_ok = !strncmp(b, "AT+CIPSTOP", 10) || !strncmp(b, "AT+MQTTAUTOSTART", 16) ||   /* the module may say no */
+                c == C_START ||                   /* already running: its status decides */
                 c == C_BAUTO || c == C_BSTART;    /* the broker failing never restarts the module */
     b[k++] = '\r';
     n->io.write(n->io.ctx, (const uint8_t *)b, (size_t)k);   /* if refused: no answer, a restart */
     wipe(b, sizeof b);                                         /* AT+WJAP= holds the WiFi password */
     n->cmd = c; n->result = R_NONE; n->got = false; n->prompted = false;
     n->t_cmd = n->now;
-    n->cmd_ms = c == C_WJAP ? WJAP_MS : c == C_BSTART ? BROKER_START_MS : CMD_MS;
+    n->cmd_ms = c == C_WJAP ? WJAP_MS : c == C_BSTART ? BROKER_START_MS : c == C_STATUS ? STATUS_MS : CMD_MS;
 }
 
 /* AT until OK, PROBE_MS apart. A stalled module may answer several probes at once, so after the
@@ -309,7 +320,7 @@ static void module_off(net_t *n, bool fault)
     broker_lost(n, NET_BFAIL_CLOSED, false);          /* the module is off: id 3 is gone */
     n->b_auto = false;
     rx_reset(n);
-    n->ip = 0; n->rssi = 0;
+    n->ip = 0; n->rssi = 0; n->checks = 0;
     n->state = NET_RESTART;
     n->t_state = n->now;
     n->off_ms = ms;
@@ -365,6 +376,34 @@ static void stop_done(net_t *n, int r)
     if (++n->stops[i].tries >= 2) { stop_remove(n, i); n->cmd_errors++; }
 }
 
+static uint16_t srv_port(const net_t *n, unsigned id) { return id == 1 ? n->mb_port : n->http_port; }
+
+/* A server's AT+CIPSTATUS was answered. SERVERS: listening on its port, it is open (the next
+ * server, or UP); not listening, or on another port, stop it and start again; no status (an
+ * ERROR, or no status line), ask again. The second failure for a server restarts the module.
+ * UP: not listening on its port is a fault (the module restarts, and starts the server by itself
+ * as it comes up); no status proves nothing. */
+static void status_done(net_t *n, int r)
+{
+    bool told = r == R_OK && n->got;
+    bool ours = told && n->s_listen && n->s_port == srv_port(n, n->s_id);
+    if (r == R_OK && !ours) n->cmd_errors++;                           /* an ERROR is counted already */
+    if (n->state == NET_UP) {
+        if (told && !ours) module_off(n, true);
+        return;
+    }
+    if (n->state != NET_SERVERS) return;
+    if (ours) {
+        n->tries = 0;
+        n->step = V_START;
+        if (++n->srv > 2) { n->state = NET_UP; n->t_up = n->t_poll = n->now; n->checks = 0; }
+        return;
+    }
+    if (n->tries++) module_off(n, true);
+    else if (told) n->step = V_STOP;
+    else n->t_srv = n->now;                                             /* ask again */
+}
+
 /* The command in flight has its answer (no answer in time: see net_poll). */
 static void done(net_t *n, int r)
 {
@@ -401,20 +440,19 @@ static void done(net_t *n, int r)
         break;
     case C_RSSI:
         if (ok && n->state == NET_JOINING && n->step == J_RSSI) {
-            n->state = NET_SERVERS; n->step = V_START1; n->tries = 0;
+            n->state = NET_SERVERS; n->srv = 1; n->step = V_START; n->tries = 0;
         }
         break;
-    case C_START:
+    case C_START:                     /* OK or ERROR (already running): its status decides */
         if (n->state != NET_SERVERS) break;
-        if (ok) {
-            n->tries = 0;
-            n->step += 2;
-            if (n->step == V_END) { n->state = NET_UP; n->t_up = n->t_poll = n->now; }
-        } else if (n->tries++ == 0) n->step++;                         /* stop it, start again */
-        else module_off(n, true);
+        n->step = V_STATUS;
+        n->t_srv = r == R_OK ? n->now + VERIFY_MS : n->now;
+        break;
+    case C_STATUS:
+        status_done(n, r);
         break;
     case C_STOPSRV:
-        if (n->state == NET_SERVERS) n->step--;
+        if (n->state == NET_SERVERS) n->step = V_START;
         break;
     case C_STOPCLI:
         stop_done(n, r);
@@ -493,13 +531,26 @@ static void join_next(net_t *n)
     }
 }
 
+static void status_ask(net_t *n, unsigned id)
+{
+    n->s_id = (uint8_t)id; n->s_listen = false; n->s_port = 0;
+    command(n, C_STATUS, "AT+CIPSTATUS=%u", id);
+}
+
 static void servers_next(net_t *n)
 {
-    unsigned id = n->step < V_START2 ? 1 : 2;
-    if (n->step == V_START1 || n->step == V_START2)
-        command(n, C_START, "AT+CIPSTART=%u,tcp_server,%u", id, (unsigned)(id == 1 ? n->mb_port : n->http_port));
-    else
+    unsigned id = n->srv;
+    switch (n->step) {
+    case V_START:
+        command(n, C_START, "AT+CIPSTART=%u,tcp_server,%u", id, (unsigned)srv_port(n, id));
+        break;
+    case V_STATUS:
+        if ((int32_t)(n->now - n->t_srv) >= 0) status_ask(n, id);
+        break;
+    default:
         command(n, C_STOPSRV, "AT+CIPSTOP=%u", id);
+        break;
+    }
 }
 
 static void send_piece(net_t *n)
@@ -547,7 +598,12 @@ static void up_next(net_t *n)
         command(n, C_STOPCLI, "AT+CIPSTOP=%u,%u", (unsigned)n->stops[0].id, (unsigned)n->stops[0].rport);
     } else if (n->now - n->t_poll >= RSSI_MS) {
         n->t_poll = n->now;
+        n->checks = 3;                                               /* then both servers' status */
         command(n, C_RSSI, "AT+WJAP?");
+    } else if (n->checks) {
+        unsigned id = n->checks & 1 ? 1 : 2;
+        n->checks &= (uint8_t)~id;
+        status_ask(n, id);
     } else if (n->now - n->t_rx >= IDLE_MS) {
         command(n, C_KEEPALIVE, "AT");
     } else if (!client_queued(n) && broker_next(n)) {   /* Modbus replies never wait behind MQTT (spec) */
@@ -609,6 +665,27 @@ static int8_t rssi_of(const char *s)
     return end != v + 1 && !*end && x >= -128 && x <= 0 ? (int8_t)x : 0;
 }
 
+/* "tcp_server,<clients>": a listening server (not "tcp_server,close", not another kind). */
+static bool clients_of(const char *s)
+{
+    static const char K[] = "tcp_server,";
+    if (strncmp(s, K, sizeof K - 1)) return false;
+    s += sizeof K - 1;
+    if (!*s) return false;
+    for (; *s; s++) if (*s < '0' || *s > '9') return false;
+    return true;
+}
+
+/* "<ip>,<rport>,<local port>": the local port, 0 if the line isn't one. */
+static uint16_t last_port(const char *s)
+{
+    const char *v = strrchr(s, ',');
+    char *end;
+    if (!v || v == s || !strchr(s, ',') || strchr(s, ',') == v) return 0;
+    unsigned long p = strtoul(v + 1, &end, 10);
+    return end != v + 1 && !*end && p <= 65535 ? (uint16_t)p : 0;
+}
+
 static void reply_line(net_t *n, const char *s)
 {
     if (n->result != R_NONE) return;
@@ -624,6 +701,15 @@ static void reply_line(net_t *n, const char *s)
         break;
     case C_RSSI:
         if (!strncmp(s, "+WJAP:", 6)) n->rssi = rssi_of(s + 6);
+        break;
+    case C_STATUS:                    /* "+CIPSTATUS:tcp_server,<clients>|close", then a line per
+                                         client "<ip>,<rport>,<local port>" (none: "0.0.0.0,0,<port>") */
+        if (!strncmp(s, "+CIPSTATUS:", 11)) {
+            n->got = true;
+            n->s_listen = clients_of(s + 11);
+        } else if (n->got && n->s_listen) {
+            n->s_port = last_port(s);
+        }
         break;
     default:
         break;
@@ -809,7 +895,12 @@ void net_poll(net_t *n, uint32_t now_ms)
         if (n->result != R_NONE) done(n, n->result);
         else if (now_ms - n->t_cmd >= n->cmd_ms) {           /* no answer in time: restart at once */
             n->cmd_errors++;
-            module_off(n, true);
+            if (n->cmd != C_STATUS) module_off(n, true);
+            else {                                           /* a dropped query: probe, then as an ERROR */
+                n->cmd = C_NONE;
+                n->settle = true;
+                status_done(n, R_ERROR);
+            }
         }
     }
     if (n->state == NET_RESTART || n->state == NET_PROBING) return;

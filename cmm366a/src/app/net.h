@@ -95,6 +95,7 @@ struct net {
     uint32_t module_baud;
     int      state;
     uint8_t  step;               /* where SETUP, JOINING or SERVERS is */
+    uint8_t  srv;                /* SERVERS: the server being opened (1: Modbus, 2: HTTP) */
     uint32_t now, t_state;       /* t_state: when the state (or its wait) began */
     uint32_t off_ms;             /* RESTART: how long the module stays off */
     uint32_t backoff_ms;         /* off time at the next fault restart */
@@ -102,7 +103,13 @@ struct net {
     uint32_t baud;               /* USART2 now */
     uint8_t  probe_fails;        /* power-up: AT probes unanswered */
     bool     uart_tried;         /* AT+UART sent for this module_baud */
-    uint8_t  tries;              /* SERVERS: CIPSTART failures for this server */
+    uint8_t  tries;              /* SERVERS: failed starts for this server */
+    uint32_t t_srv;              /* SERVERS: when its status may be asked (2 s after a start's OK) */
+    /* AT+CIPSTATUS=<s_id>: "+CIPSTATUS:tcp_server,<clients>" (listening) and its local port */
+    uint8_t  s_id;
+    bool     s_listen;
+    uint16_t s_port;
+    uint8_t  checks;             /* UP: servers whose status is due (bit 0: 1, bit 1: 2) */
     bool     changed;            /* net_configure changed something: restart */
     /* the one command or send in flight */
     uint8_t  cmd;                /* what (net.c's C_ codes); 0 = none */
