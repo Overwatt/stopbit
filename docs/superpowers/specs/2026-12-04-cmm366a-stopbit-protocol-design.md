@@ -55,7 +55,7 @@ This is exactly what `tools/stopbitlib.py` implements; the tests check against i
   - Both headers are required. The body hash is checked against the body before the request is
     acted on.
 - **Secrets in a body** are XORed with pads, each pad being HMAC-SHA256(key, label ‖ nonce):
-  - A new key, in `POST /api/password` (`salt=<32 hex>&key=<64 hex>`): label `"newkey\n"`.
+  - A new key, in `POST /api/password` (`salt=<32 hex>\nkey=<64 hex>`): label `"newkey\n"`.
   - The MQTT password, as a `mqtt_pass_enc=<128 hex>` line in `POST /api/config`: 64 bytes,
     zero-padded, with labels `"mqttpw0\n"` (bytes 0 to 31) and `"mqttpw1\n"` (bytes 32 to 63).
     This matches Stopbit's `mqtt.password_enc`. The plain text must be printable, 1 to 63
@@ -122,7 +122,7 @@ void pbkdf2_finish(pbkdf2_t *p, uint8_t out[32]);     /* the key; wipes *p */
 | `GET /api/settings` | no | `{"text":"name=value\n…"}`: every setting the network may change, never a secret |
 | `POST /api/check` | yes | `{}`: the key is right |
 | `POST /api/config` | yes | `name=value` lines (see below); `{"ok":true}`. Nothing is saved if nothing changes. |
-| `POST /api/password` | yes | `salt=…&key=…` (see above); `{}` |
+| `POST /api/password` | yes | `salt=…\nkey=…` (see above); `{}` |
 | `POST /api/relay` | yes | body `on` or `off`; `{"on":…}`, or 409 while `relay_control` is off |
 
 - **Errors:** 400 (bad lines; the body names the line and why), 401 (a missing or bad

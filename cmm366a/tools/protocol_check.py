@@ -8,7 +8,7 @@ request; a reused nonce, then a good request: at most two bad signatures in a ro
 the lock's five), then a round trip. The only change is poll_s, moved by one and put back,
 even if a check fails midway; if putting it back fails, the script says which value to restore.
 """
-import json, os, sys
+import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
 import stopbitlib as sb  # noqa: E402
 
@@ -46,9 +46,11 @@ def main():
     pw = password(sys.argv[2])
 
     st = d.get_json("/status")
-    check("/status names a CMM366A", st.get("mode") == "app" and st.get("board") == "cmm366a"
-          and st.get("running_slot") == 0 and isinstance(st.get("boots"), int)
-          and str(st.get("host", "")).startswith("cmm366a-") and str(st.get("mac", "")).startswith("02:"), json.dumps(st))
+    good = {"mode": st.get("mode") == "app", "board": st.get("board") == "cmm366a",
+            "running_slot": st.get("running_slot") == 0, "boots": isinstance(st.get("boots"), int),
+            "host": str(st.get("host", "")).startswith("cmm366a-"), "mac": str(st.get("mac", "")).startswith("02:")}
+    # only the names of the wrong fields: /status carries the board's real host and MAC
+    check("/status names a CMM366A", all(good.values()), "wrong or missing: " + ", ".join(k for k in good if not good[k]))
     lg = d.get_json("/api/login")
     check("/api/login: a password is set, a salt, no update key", lg.get("password_set") is True
           and len(lg.get("salt", "")) == 32 and lg.get("update_key") is False)

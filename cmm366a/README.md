@@ -42,7 +42,7 @@ The hardware findings are in [NOTES.md](NOTES.md); the design is in
   on a network you trust.
 - A debug build (`-DFW_DEBUG=ON`) adds `modlog`, which hides passwords and client data as it
   records the module's bytes. That relies on following the module's byte stream: if the stream
-  is damaged (a lost byte), client data, page passwords included, can be recorded as text. Use a
+  is damaged (a lost byte), client data, page requests included, can be recorded as text. Use a
   debug build on the bench only, never with passwords you care about. Its parser also keeps the
   first 40 bytes of the module's echo of the join command (the network name and the start of
   the WiFi password) in RAM; they are never printed.
@@ -162,7 +162,7 @@ are open; every change is a POST signed with the web key.
 | `GET /api/settings` | no | `{"text": …}`: the settings the network may change, as `name=value` lines, never a secret |
 | `POST /api/check` | yes | `{"ok":true}` if the key is right |
 | `POST /api/config` | yes | `name=value` lines, all or nothing; an optional `mqtt_pass_enc=` line |
-| `POST /api/password` | yes | `salt=<32 hex>&key=<64 hex>`: the new key under the current key's pad |
+| `POST /api/password` | yes | `salt=<32 hex>\nkey=<64 hex>`: the new key under the current key's pad |
 | `POST /api/relay` | yes | `on` or `off` (needs `relay_control on`) |
 
 A signed request carries `X-Body-SHA256` (hex SHA-256 of the body) and `X-Auth` (hex
