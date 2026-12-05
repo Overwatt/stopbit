@@ -89,11 +89,14 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
  <p class="brand"><b>CMM366A</b><span>Modbus gateway</span></p>
  <span class="grow"></span>
  <p class="meta"><span id="dip">Connecting…</span><span class="up" id="dup"></span></p>
- <button id="theme" class="ib" type="button"></button>
+ <button id="signout" type="button" hidden>Sign out</button> <button id="theme" class="ib" type="button"></button>
 </div></header>
 <div class="notes">
  <div id="offline" class="note bad" role="alert" hidden><p id="offtext">The gateway is not responding. Retrying…</p></div>
  <div id="nopw" class="note warn" hidden><p>No web password is set, so settings cannot be saved here. Connect a computer to the USB port and run <code>webpass</code> in the console.</p></div>
+ <div id="signin" class="note warn" hidden><form id="f-signin"><p>Sign in to change settings. The password stays in this browser: the page sends only signatures made with the key it derives.</p>
+  <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
+  <div class="acts"><button class="primary">Sign in</button><p class="msg" role="status"></p></div></form></div>
 </div>
 <div class="app">
 <aside><div class="vd"><h1 id="verdict" aria-live="polite">Connecting…</h1><p id="vsub"></p></div><nav id="list" aria-label="Stations"></nav></aside>
@@ -112,7 +115,6 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
     <label>Reply timeout, ms<input name="rs485_timeout_ms" type="number" min="50" max="5000" required></label>
     <label>Turnaround, ms<input name="rs485_turn_ms" type="number" min="0" max="1000" required></label>
    </div>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form></section>
  <section id="s-wifi" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>WiFi</h2><p class="say" id="wf-say"></p></div>
   <dl class="facts" id="wf-facts"></dl>
@@ -124,30 +126,25 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
     <label>Broker host name or address<input name="mqtt_host" maxlength="64" spellcheck="false" autocomplete="off"><span class="sub">Empty turns MQTT and polling off.</span></label>
     <label>Port<input name="mqtt_port" type="number" min="1" max="65535" required></label>
     <label>Username<input name="mqtt_user" maxlength="64" spellcheck="false" autocomplete="off"><span class="sub">Empty for none.</span></label>
-    <label>Broker password<input name="mqtt_pass" type="password" maxlength="64" autocomplete="new-password"><span class="sub" id="mq-passnote">Leave empty to keep it.</span></label>
+    <label>Broker password<input name="mqtt_pass" type="password" maxlength="63" autocomplete="new-password"><span class="sub" id="mq-passnote">Leave empty to keep it.</span></label>
     <label>Discovery prefix<input name="mqtt_prefix" maxlength="32" spellcheck="false" required></label>
     <label>Read the controller<select name="poll"><option value="on">Yes, every poll period</option><option value="off">No: other clients read it through the gateway</option></select><span class="sub">No: Home Assistant gets the CMM366A and a link from the gateway's traffic.</span></label>
     <label>Poll every, s<input name="poll_s" type="number" min="1" max="3600" required></label>
     <label>Controller unit<input name="poll_unit" type="number" min="1" max="247" required></label>
    </div>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
   <p class="hint">While a broker is set, the gateway reads the controller (two reads, nothing else) and publishes what it reads, with Home Assistant discovery. With "Read the controller" at No, it sends no reads of its own: Home Assistant gets the CMM366A device (health, counters, settings) and a controller link judged from other clients' requests. Nothing from MQTT reaches the controller. MQTT is not encrypted here: use a broker on a network you trust.</p></section>
  <section id="s-relay" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Relay and USB power</h2><p class="say" id="rl-say"></p></div>
   <dl class="facts" id="rl-facts"></dl>
   <form id="f-relay" data-post="relay" hidden><h3>Switch</h3>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary" name="state" value="on">Switch on</button><button name="state" value="off">Switch off</button><p class="msg" role="status"></p></div></form>
   <form id="f-usb" data-post="settings"><h3>USB power</h3>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary" name="usb_power" value="on">Switch on</button><button name="usb_power" value="off">Switch off</button><p class="msg" role="status"></p></div></form>
   <h3>Settings</h3><form id="f-relayc" data-post="settings">
    <div class="grid-f"><label>Relay control<select name="relay_control"><option value="off">Off: never driven</option><option value="on">On: switched here, in Home Assistant and over USB</option></select></label></div>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
   <form id="f-usbc" data-post="settings">
    <div class="grid-f"><label>USB power<select name="usb_power"><option value="off">Off</option><option value="on">On</option></select></label></div>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
   <p class="hint">Terminals 5 NO, 6 COM, 7 NC, rated 1 A at 30 V DC: switch a contactor's coil or a charger's enable input, not mains. The relay is off after every start and during a firmware update; wire a charger through NC to keep it charging then.</p>
   <p class="hint">The type-A USB port gives 5 V to a small device: about 500 mA at most until it is measured. Switch on and Switch off save the setting, so the port comes back as it was after a restart. Home Assistant shows it as "USB power" on the CMM366A device.</p></section>
@@ -158,23 +155,20 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
     <label>Input 1 (terminal 3)<select name="input1"><option value="off">Not used</option><option value="closed">Active when closed (connected to B-)</option><option value="open">Active when open</option></select></label>
     <label>Input 2 (terminal 4)<select name="input2"><option value="off">Not used</option><option value="closed">Active when closed (connected to B-)</option><option value="open">Active when open</option></select></label>
    </div>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form>
   <p class="hint">Dry contacts: connect terminal 3 or 4 to terminal 1 (B-) through a switch or a relay contact, with no voltage of its own. An input in use shows in Home Assistant as "CMM input 1" or "CMM input 2". A change counts once it has held for 0.1 s.</p></section>
  <section id="s-writers" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Write access</h2><p class="say" id="wr-say"></p></div>
   <form id="f-writers" data-post="settings">
    <div class="grid-f"><label class="wide">Addresses and subnets that may write, one per line<textarea name="writers" rows="6" placeholder="192.0.2.10&#10;192.0.2.0/24" spellcheck="false"></textarea><span class="sub">At most 8. With the list empty, nobody may write. Everyone may read.</span></label></div>
-   <div class="grid-f"><label>Web password<input name="password" type="password" autocomplete="current-password" required></label></div>
    <div class="acts"><button class="primary">Save</button><p class="msg" role="status"></p></div></form></section>
  <section id="s-password" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Password</h2><p class="say" id="pw-say"></p></div>
   <form id="f-pass" data-post="password">
    <div class="grid-f">
-    <label>Current password<input name="password" type="password" autocomplete="current-password" required></label>
     <label>New password<input name="new" type="password" autocomplete="new-password" minlength="8" maxlength="64" required></label>
     <label>Repeat new password<input name="new2" type="password" autocomplete="new-password" required></label>
    </div>
    <div class="acts"><button class="primary">Change password</button><p class="msg" role="status"></p></div></form>
-  <p class="hint">8 to 64 characters. After 5 wrong passwords, saving is refused for 60 seconds. This page is not encrypted, so change the password from a network you trust.</p></section>
+  <p class="hint">8 to 64 characters. The new password never leaves this browser: the page sends the key made from it, encrypted under the current one. After 5 bad signatures, changes are refused for 60 seconds.</p></section>
  <section id="s-firmware" hidden><div class="top"><a class="back" href="#list">All stations</a><h2>Firmware</h2><p class="say" id="fw-say"></p></div>
   <dl class="facts" id="fw-facts"></dl>
   <p class="hint">Updates go over USB for now: <code>dfu</code> in the console, then <code>dfu-util</code>.</p></section>
@@ -182,6 +176,46 @@ code{font:.875em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 </div>
 <script>
 "use strict";
+/* crypto: begin */
+/* SHA-256, HMAC and PBKDF2 in plain JS (crypto.subtle needs HTTPS), the same as
+   Stopbit's page; tests/page_crypto.mjs checks them against tools/stopbitlib.py */
+const K=new Uint32Array(64),IV=new Uint32Array(8);
+{let n=0;for(let p=2;n<64;p++){let q=1;for(let d=2;d*d<=p;d++)if(p%d===0){q=0;break}
+ if(!q)continue;const f=x=>(x-Math.floor(x))*4294967296;if(n<8)IV[n]=f(Math.sqrt(p));K[n++]=f(Math.cbrt(p))}}
+const W=new Uint32Array(64);
+function block(h,d,o){let i;for(i=0;i<16;i++)W[i]=d[o+4*i]<<24|d[o+4*i+1]<<16|d[o+4*i+2]<<8|d[o+4*i+3];
+ for(;i<64;i++){const a=W[i-15],b=W[i-2];W[i]=W[i-16]+W[i-7]+((a>>>7|a<<25)^(a>>>18|a<<14)^a>>>3)+((b>>>17|b<<15)^(b>>>19|b<<13)^b>>>10)}
+ let [a,b,c,e,f,g,j,k]=h;
+ for(i=0;i<64;i++){const t=k+((f>>>6|f<<26)^(f>>>11|f<<21)^(f>>>25|f<<7))+(f&g^~f&j)+K[i]+W[i]|0,
+  u=((a>>>2|a<<30)^(a>>>13|a<<19)^(a>>>22|a<<10))+(a&b^a&c^b&c)|0;k=j;j=g;g=f;f=e+t|0;e=c;c=b;b=a;a=t+u|0}
+ h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=e;h[4]+=f;h[5]+=g;h[6]+=j;h[7]+=k}
+function sha(m){const n=m.length,d=new Uint8Array((n+72>>6)<<6);d.set(m);d[n]=128;
+ new DataView(d.buffer).setUint32(d.length-4,n*8);const h=IV.slice();for(let o=0;o<d.length;o+=64)block(h,d,o);
+ const r=new Uint8Array(32),v=new DataView(r.buffer);h.forEach((x,i)=>v.setUint32(4*i,x));return r}
+const cat=(a,b)=>{const r=new Uint8Array(a.length+b.length);r.set(a);r.set(b,a.length);return r},
+ utf=s=>new TextEncoder().encode(s),hex=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""),
+ unhex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
+function hmac(key,msg){if(key.length>64)key=sha(key);const k=new Uint8Array(64);k.set(key);
+ return sha(cat(k.map(x=>x^0x5c),sha(cat(k.map(x=>x^0x36),msg))))}
+function pbkdf2(pw,salt,n){let u=hmac(pw,cat(salt,Uint8Array.of(0,0,0,1)));const r=u.slice();
+ for(let i=1;i<n;i++){u=hmac(pw,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
+const ROUNDS=30000; /* tools/stopbitlib.py's PBKDF2_ROUNDS, the firmware's GATE_ROUNDS */
+/* crypto: end */
+/* ---- the web key: derived once per visit from the password and the unit's salt, kept in this
+   tab's sessionStorage until Sign out or the tab closes; the password itself is never kept ---- */
+let key=null;
+try{const k=sessionStorage.getItem("cmmkey");if(k&&/^[0-9a-f]{64}$/.test(k))key=unhex(k)}catch(e){}
+function setKey(k){key=k;try{k?sessionStorage.setItem("cmmkey",hex(k)):sessionStorage.removeItem("cmmkey")}catch(e){}if(st)draw()}
+const pad=(label,n)=>hmac(key,utf(label+n));
+/* A signed POST (Stopbit's protocol): X-Body-SHA256 over the body, X-Auth over the nonce, the
+   method, the path and that hash. body(nonce) makes the body, so a secret is padded for the
+   nonce it goes with. A 401 is tried once more with a fresh nonce: the unit has one nonce, and
+   another client (the Manager, another tab) may have used it. */
+async function signed(path,body){
+ for(let i=0;;i++){
+  const n=(await (await fetch("/nonce",{cache:"no-store"})).text()).trim(),b=utf(body(n)),h=hex(sha(b));
+  const r=await fetch(path,{method:"POST",body:b,headers:{"X-Body-SHA256":h,"X-Auth":hex(hmac(key,utf(n+"\nPOST "+path+"\n"+h)))}});
+  if(r.status!==401||i)return r}}
 const $=id=>document.getElementById(id);
 {const S='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">',
  T={auto:["Auto (follows the system)",S+'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor"/></svg>'],
@@ -205,7 +239,7 @@ const plural=(n,one,many)=>n+" "+(n===1?one:many);
 function facts(id,rows){$(id).replaceChildren(...rows.map(([t,v,sub])=>el("div",null,el("dt",null,t),el("dd",null,v,sub?el("span",{class:"sub"},sub):null))))}
 
 /* ---- state ---- */
-let st=null,cfg=null,lastOk=0,fails=0,pwMem="";
+let st=null,cfg=null,lastOk=0,fails=0;
 const ORDER=[["Gateway",["modbus","rs485","wifi","mqtt","relay","inputs"]],["Settings",["writers","password","firmware"]]];
 const NAMES={modbus:"Modbus TCP",rs485:"Controller line",wifi:"WiFi",mqtt:"MQTT",relay:"Relay and USB",inputs:"Inputs",writers:"Write access",password:"Password",firmware:"Firmware"};
 const WIFI={up:"connected",joining:"joining",starting:"starting",restarting:"restarting",off:"off",unset:"no network set"};
@@ -232,7 +266,6 @@ function route(){
  const c=current();document.body.dataset.view=c?"sheet":"list";
  for(const k in NAMES)$("s-"+k).hidden=k!==(c||"modbus");
  for(const a of $("list").querySelectorAll("a"))a.toggleAttribute("aria-current",a.dataset.k===(c||"modbus"));
- if(pwMem)for(const i of document.querySelectorAll('input[name=password]'))if(!i.value)i.value=pwMem;
 }
 function draw(){
  const S=stations(),stale=fails>=2;document.body.classList.toggle("stale",stale);
@@ -278,7 +311,7 @@ function draw(){
  const nw=cfg?cfg.writers.length:0;
  $("wr-say").textContent=nw?plural(nw,"entry","entries")+" may write. Everyone else may read.":"Nobody may write. Every client may read.";
  /* Password, firmware */
- $("pw-say").textContent=st.pw?"A web password is set. Saving settings asks for it.":"No web password is set. Set one over USB with webpass; this page can then change it.";
+ $("pw-say").textContent=st.pw?"A web password is set. Sign in once per visit to change settings.":"No web password is set. Set one over USB with webpass; this page can then change it.";
  $("fw-say").textContent="Version "+st.fw+", running for "+dur(st.up)+".";
  facts("fw-facts",[["Version",st.fw],["Up",dur(st.up)]]);
  $("nopw").hidden=!!st.pw;
@@ -294,11 +327,13 @@ function draw(){
  const ins=st.inputs||[],inUse=ins.filter(x=>x.use!=="off").length;
  $("in-say").textContent=!inUse?"Not in use: Home Assistant gets nothing from the inputs. The contacts still show below.":plural(inUse,"input","inputs")+" in use.";
  facts("in-facts",ins.map((x,i)=>["Input "+(i+1),x.use==="off"?"not used":x.active?"active":"inactive","contact "+(x.closed?"closed":"open")+(x.use==="off"?"":", active when "+x.use)]).concat([["Terminals","3 INPUT1, 4 INPUT2","active to 1 (B-)"]]));
+ $("signin").hidden=!st.pw||!!key;$("signout").hidden=!key;
  for(const f of document.querySelectorAll("form[data-post]")){
   if(f.busy)continue;/* its POST is in flight: its buttons stay disabled */
-  for(const e of f.elements)if(e.tagName!=="BUTTON")e.disabled=!st.pw;
-  for(const b of f.querySelectorAll("button"))b.disabled=!st.pw;
-  const m=f.querySelector(".msg");if(!st.pw){m.textContent="Set a web password over USB first: webpass";m.className="msg"}else if(m.textContent.startsWith("Set a web"))m.textContent="";
+  const can=!!st.pw&&!!key;
+  for(const e of f.elements)e.disabled=!can;
+  const m=f.querySelector(".msg"),why=!st.pw?"Set a web password over USB first: webpass":!key?"Sign in above to change settings.":"";
+  if(why){m.textContent=why;m.className="msg"}else if(m.textContent.startsWith("Set a web")||m.textContent.startsWith("Sign in above"))m.textContent="";
  }
 }
 function fill(){
@@ -314,26 +349,60 @@ function fill(){
 /* ---- API ---- */
 async function get(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw new Error(r.status);return r.json()}
 async function poll(){
- try{st=await get("api/status");if(!cfg){cfg=await get("api/settings");fill()}lastOk=Date.now();fails=0;$("offline").hidden=true}
+ try{st=await get("api/status");if(!cfg){cfg=await get("api/config");fill()}lastOk=Date.now();fails=0;$("offline").hidden=true}
  catch(e){fails++;if(fails>=2)$("offline").hidden=false}
  draw();
 }
+const paint=()=>new Promise(r=>setTimeout(r,30));/* let a message show before 30,000 rounds */
+$("f-signin").addEventListener("submit",async ev=>{
+ ev.preventDefault();const f=ev.target,m=f.querySelector(".msg"),b=f.querySelector("button");
+ b.disabled=true;m.textContent="Signing in…";m.className="msg";
+ try{
+  const lg=await get("api/login");
+  if(!lg.password_set){m.textContent="No web password is set: use webpass over USB.";m.className="msg bad"}
+  else{await paint();const k=pbkdf2(utf(f.password.value),unhex(lg.salt),ROUNDS);f.password.value="";
+   key=k;const r=await signed("/api/check",()=>"");
+   if(r.ok){m.textContent="";setKey(k)}
+   else{key=null;m.textContent=r.status===429?"Too many tries: wait a minute.":"Wrong password.";m.className="msg bad"}}
+ }catch(e){key=null;m.textContent="No answer from the gateway.";m.className="msg bad"}
+ f.password.value="";b.disabled=false;
+});
+$("signout").addEventListener("click",()=>setKey(null));
 for(const f of document.querySelectorAll("form[data-post]"))f.addEventListener("submit",async ev=>{
  ev.preventDefault();
- if(f.busy)return;
- const act=f.dataset.post==="relay",m=f.querySelector(".msg"),bs=[...f.querySelectorAll("button")],body=new URLSearchParams();
- for(const e of f.elements)if(e.name&&e.tagName!=="BUTTON")body.append(e.name,e.name==="writers"?e.value.split(/[\s,]+/).filter(Boolean).join(", "):e.value);
- if(ev.submitter&&ev.submitter.name)body.append(ev.submitter.name,ev.submitter.value);
- if(f.new&&f.new.value!==f.new2.value){m.textContent="The new passwords differ.";m.className="msg bad";return}
+ if(f.busy||!key)return;
+ const kind=f.dataset.post,act=kind==="relay",m=f.querySelector(".msg"),bs=[...f.querySelectorAll("button")];
+ let path="/api/config",make;
+ if(act){const v=ev.submitter&&ev.submitter.value;path="/api/relay";make=()=>v}
+ else if(kind==="password"){
+  const a=f.new.value;
+  if(a!==f.new2.value){m.textContent="The new passwords differ.";m.className="msg bad";return}
+  if(a.length<8||a.length>64){m.textContent="A password has 8 to 64 characters.";m.className="msg bad";return}
+  m.textContent="Deriving the new key…";m.className="msg";await paint();
+  const salt=crypto.getRandomValues(new Uint8Array(16)),nk=pbkdf2(utf(a),salt,ROUNDS);f.nk=nk;path="/api/password";
+  make=n=>{const p=pad("newkey\n",n);return "salt="+hex(salt)+"&key="+hex(nk.map((x,i)=>x^p[i]))}}
+ else{
+  const lines=[];
+  for(const e of f.elements){if(!e.name||e.tagName==="BUTTON"||e.name==="mqtt_pass")continue;
+   lines.push(e.name+"="+(e.name==="writers"?e.value.split(/[\s,]+/).filter(Boolean).join(", "):e.value))}
+  if(ev.submitter&&ev.submitter.name)lines.push(ev.submitter.name+"="+ev.submitter.value);
+  const mp=f.mqtt_pass?f.mqtt_pass.value:"";
+  if(mp&&(mp.length>63||/[^\x20-\x7e]/.test(mp))){m.textContent="The MQTT password: 1 to 63 printable characters.";m.className="msg bad";return}
+  make=n=>{const l=lines.slice();
+   if(mp){const b=new Uint8Array(64);b.set(utf(mp));const p=cat(pad("mqttpw0\n",n),pad("mqttpw1\n",n));l.push("mqtt_pass_enc="+hex(b.map((x,i)=>x^p[i])))}
+   return l.join("\n")}}
  f.busy=true;for(const b of bs)b.disabled=true;m.textContent=act?"Switching…":"Saving…";m.className="msg";
  try{
-  const r=await fetch("api/"+f.dataset.post,{method:"POST",body}),j=await r.json().catch(()=>({}));
-  if(r.ok){pwMem=f.dataset.post==="password"?f.new.value:f.password.value;m.textContent=act?(j.on?"Switched on.":"Switched off."):"Saved.";m.className="msg ok";
-   if(f.dataset.post==="password")f.reset();else f.password.value="";if(f.mqtt_pass)f.mqtt_pass.value="";
-   try{if(!act){cfg=await get("api/settings");fill()}st=await get("api/status")}catch(e){/* the 5 s poll catches up */}route()}
-  else{m.textContent=j.error||((act?"Not switched (":"Not saved (")+r.status+").");m.className="msg bad";if(r.status===403||r.status===429){f.password.value="";pwMem=""}}
+  const r=await signed(path,make),j=await r.json().catch(()=>({}));
+  if(r.ok){m.textContent=act?(j.on?"Switched on.":"Switched off."):kind==="password"?"Password changed.":"Saved.";m.className="msg ok";
+   if(kind==="password"){setKey(f.nk);f.reset()}
+   if(f.mqtt_pass)f.mqtt_pass.value="";
+   try{if(!act){cfg=await get("api/config");fill()}st=await get("api/status")}catch(e){/* the 5 s poll catches up */}route()}
+  else{if(r.status===401)setKey(null);
+   m.textContent=r.status===401?"Your sign-in is no longer valid: sign in again.":r.status===429?"Too many tries: wait a minute.":(j.error||((act?"Not switched (":"Not saved (")+r.status+")."));
+   m.className="msg bad"}
  }catch(e){m.textContent=act?"No answer from the gateway: check the relay's state above.":"No answer from the gateway. Not saved.";m.className="msg bad"}
- f.busy=false;for(const b of bs)b.disabled=false;draw();
+ delete f.nk;f.busy=false;draw();
 });
 for(const id of ["f-relay","f-usb"])$(id).addEventListener("keydown",ev=>{if(ev.key==="Enter"&&ev.target.tagName==="INPUT")ev.preventDefault()});
 addEventListener("hashchange",route);

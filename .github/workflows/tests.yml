@@ -54,6 +54,8 @@ jobs:
           for i, js in enumerate(re.findall(r"<script>(.*?)</script>", page, re.S)):
               pathlib.Path(f"{i}.page.js").write_text(js)'
           for f in *.page.js; do node --check "$f"; done
+      - name: The page's crypto
+        run: node tests/page_crypto.mjs
   manager-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
