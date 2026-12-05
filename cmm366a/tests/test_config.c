@@ -11,7 +11,7 @@ static cfg_t sample(void)
     strcpy(c.wifi_ssid, "plant-net");
     strcpy(c.wifi_pass, "hunter2hunter2");
     for (int i = 0; i < 16; i++) c.web_salt[i] = (uint8_t)(i + 1);
-    for (int i = 0; i < 32; i++) c.web_hash[i] = (uint8_t)(0xA0 + i);
+    for (int i = 0; i < 32; i++) c.web_key[i] = (uint8_t)(0xA0 + i);
     char e[64];
     assert(cfg_set(&c, "writers", "192.0.2.10, 198.51.100.0/24", e, sizeof e));
     c.rs485_baud = 19200; c.rs485_format = CFG_8E1; c.rs485_timeout_ms = 321; c.rs485_turn_ms = 7;
@@ -32,7 +32,7 @@ static cfg_t sample(void)
 static int same(const cfg_t *a, const cfg_t *b)
 {
     return !memcmp(a->wifi_ssid, b->wifi_ssid, sizeof a->wifi_ssid) && !memcmp(a->wifi_pass, b->wifi_pass, sizeof a->wifi_pass) &&
-        !memcmp(a->web_salt, b->web_salt, 16) && !memcmp(a->web_hash, b->web_hash, 32) &&
+        !memcmp(a->web_salt, b->web_salt, 16) && !memcmp(a->web_key, b->web_key, 32) &&
         a->writers.n == b->writers.n && !memcmp(a->writers.e, b->writers.e, sizeof a->writers.e) &&
         a->rs485_baud == b->rs485_baud && a->rs485_format == b->rs485_format &&
         a->rs485_timeout_ms == b->rs485_timeout_ms && a->rs485_turn_ms == b->rs485_turn_ms &&
@@ -52,7 +52,7 @@ static void test_defaults(void)
     assert(cfg_valid(&c));
     assert(c.wifi_ssid[0] == 0 && c.wifi_pass[0] == 0);
     uint8_t z[32] = {0};
-    assert(!memcmp(c.web_hash, z, 32));
+    assert(!memcmp(c.web_key, z, 32));
     assert(c.writers.n == 0);
     assert(c.rs485_baud == 9600 && c.rs485_format == CFG_8N1 && c.rs485_timeout_ms == 1000 && c.rs485_turn_ms == 0);
     assert(c.mbtcp_port == 502 && c.http_port == 80 && c.module_baud == 115200);
@@ -235,7 +235,7 @@ static void test_show(void)
     assert(strstr(k.all, "wifi_ssid plant-net\n"));
     assert(strstr(k.all, "wifi_pass set\n") && strstr(k.all, "web_password set\n"));
     assert(!strstr(k.all, "hunter2"));
-    uint8_t h[32]; memcpy(h, c.web_hash, 32);
+    uint8_t h[32]; memcpy(h, c.web_key, 32);
     for (int i = 0; i + 4 <= 32; i++) assert(!memmem(k.all, strlen(k.all), h + i, 4));
     cfg_defaults(&c); k.all[0] = 0; cfg_show(&c, grab, &k);
     assert(strstr(k.all, "wifi_pass not set\n") && strstr(k.all, "web_password not set\n"));
@@ -283,8 +283,8 @@ static void test_v1(void)
     assert(!strcmp(w, "192.0.2.10, 192.0.2.0/24"));
     assert(c.rs485_baud == 19200 && c.rs485_format == CFG_8E1 && c.rs485_timeout_ms == 500 && c.rs485_turn_ms == 2);
     assert(c.mbtcp_port == 502 && c.http_port == 80 && c.module_baud == 460800);
-    for (int i = 0; i < 32; i++) assert(c.web_hash[i] == i + 1);
-    for (int i = 0; i < 16; i++) assert(c.web_salt[i] == 0xA0 + i);
+    for (int i = 0; i < 32; i++) assert(c.web_key[i] == 0);   /* version 7 and older: no web password */
+    for (int i = 0; i < 16; i++) assert(c.web_salt[i] == 0);
     /* the MQTT settings at their defaults */
     assert(c.mqtt_host[0] == 0 && c.mqtt_port == 1883 && c.mqtt_user[0] == 0 && c.mqtt_pass[0] == 0);
     assert(!strcmp(c.mqtt_prefix, "homeassistant") && c.poll_s == 5 && c.poll_unit == 1);
@@ -293,9 +293,9 @@ static void test_v1(void)
     assert(c.input1 == CFG_INPUT_OFF && c.input2 == CFG_INPUT_OFF);   /* ... nor the inputs */
     assert(c.poll == CFG_POLL_ON);                          /* ... and polling on */
     assert(c.usb_power == CFG_USB_OFF);                     /* ... and the USB port off */
-    /* the next save writes version 7 (payload 454 = 0x1C6), which reads back the same */
+    /* the next save writes version 8 (payload 486 = 0x1E6), which reads back the same */
     cfg_encode(&c, 8, t);
-    assert(t[4] == 7 && t[5] == 0 && t[6] == 0xC6 && t[7] == 0x01);
+    assert(t[4] == 8 && t[5] == 0 && t[6] == 0xE6 && t[7] == 0x01);
     assert(cfg_decode(t, &d, &s2) && s2 == 8 && same(&c, &d));
     /* the newer save wins, whichever version */
     assert(cfg_pick(s, t, &d, &s2) == 1 && s2 == 8);
@@ -304,15 +304,19 @@ static void test_v1(void)
 
 static void test_versions(void)
 {
-    cfg_t c = sample(), d, e6, e5, e4, e3, e2; uint32_t seq;
+    cfg_t c = sample(), d, e7, e6, e5, e4, e3, e2; uint32_t seq;
     uint8_t s[CFG_SLOT_SIZE], t[CFG_SLOT_SIZE];
     cfg_encode(&c, 3, s);
-    assert(s[4] == 7 && s[5] == 0 && s[6] == 0xC6 && s[7] == 0x01);   /* version 7, payload 454 */
+    assert(s[4] == 8 && s[5] == 0 && s[6] == 0xE6 && s[7] == 0x01);   /* version 8, payload 486 */
     assert(cfg_decode(s, &d, &seq) && same(&c, &d) && d.line == CFG_LINE_RS232 && d.relay_control == CFG_RELAY_ON);
     assert(d.input1 == CFG_INPUT_CLOSED && d.input2 == CFG_INPUT_OPEN && d.poll == CFG_POLL_OFF && d.usb_power == CFG_USB_ON);
-    memcpy(t, s, sizeof t); reseal(t, 7, 454); assert(cfg_decode(t, &d, &seq));   /* reseal itself is right */
+    memcpy(t, s, sizeof t); reseal(t, 8, 486); assert(cfg_decode(t, &d, &seq) && same(&c, &d));   /* reseal itself is right */
+    /* a version 7 slot: every field, but no web password (the key came with version 8) */
+    e7 = c; memset(e7.web_salt, 0, 16); memset(e7.web_key, 0, 32);
+    memcpy(t, s, sizeof t); reseal(t, 7, 454); assert(cfg_decode(t, &d, &seq) && same(&e7, &d));
+    memcpy(t, s, sizeof t); reseal(t, 7, 486); assert(cfg_decode(t, &d, &seq) && same(&e7, &d));
     /* a version 6 slot (the polling-off firmware): every field but usb_power, which reads as off */
-    e6 = c; e6.usb_power = CFG_USB_OFF;
+    e6 = e7; e6.usb_power = CFG_USB_OFF;
     memcpy(t, s, sizeof t); reseal(t, 6, 453); assert(cfg_decode(t, &d, &seq) && same(&e6, &d));
     /* a version 6 slot with more bytes: still version 6, so usb_power isn't read */
     memcpy(t, s, sizeof t); reseal(t, 6, 454); assert(cfg_decode(t, &d, &seq) && same(&e6, &d));
@@ -332,7 +336,7 @@ static void test_versions(void)
     e2 = e3; e2.line = CFG_LINE_RS485;
     memcpy(t, s, sizeof t); reseal(t, 2, 448); assert(cfg_decode(t, &d, &seq) && same(&e2, &d));
     /* a later version ("version 8"): more bytes after usb_power, read for the fields this firmware knows */
-    memcpy(t, s, sizeof t); memset(t + 12 + 454, 0x5A, 40); reseal(t, 8, 454 + 40);
+    memcpy(t, s, sizeof t); memset(t + 12 + 486, 0x5A, 40); reseal(t, 9, 486 + 40);
     assert(cfg_decode(t, &d, &seq) && same(&c, &d));
     memcpy(t, s, sizeof t); reseal(t, 9, CFG_SLOT_SIZE - 16);                     /* the longest that fits */
     assert(cfg_decode(t, &d, &seq) && same(&c, &d));
@@ -340,7 +344,8 @@ static void test_versions(void)
     memcpy(t, s, sizeof t); t[6] = (uint8_t)(CFG_SLOT_SIZE - 15); t[7] = (uint8_t)((CFG_SLOT_SIZE - 15) >> 8);
     assert(!cfg_decode(t, &d, &seq));
     memcpy(t, s, sizeof t); reseal(t, 7, 453); assert(!cfg_decode(t, &d, &seq));  /* v7 without usb_power */
-    memcpy(t, s, sizeof t); reseal(t, 8, 453); assert(!cfg_decode(t, &d, &seq));  /* later, but short */
+    memcpy(t, s, sizeof t); reseal(t, 8, 485); assert(!cfg_decode(t, &d, &seq));  /* v8 without the whole key */
+    memcpy(t, s, sizeof t); reseal(t, 9, 485); assert(!cfg_decode(t, &d, &seq));  /* later, but short */
     memcpy(t, s, sizeof t); reseal(t, 6, 452); assert(!cfg_decode(t, &d, &seq));  /* v6 without poll */
     memcpy(t, s, sizeof t); reseal(t, 5, 451); assert(!cfg_decode(t, &d, &seq));  /* v5 without input2 */
     memcpy(t, s, sizeof t); reseal(t, 4, 449); assert(!cfg_decode(t, &d, &seq));  /* v4 without relay_control */
@@ -530,12 +535,89 @@ static void test_mqtt_show(void)
     assert(strstr(k.all, "mqtt_user none\n") && strstr(k.all, "mqtt_prefix homeassistant\n"));
 }
 
+/* Version 8 keeps version 7's hash bytes (offset 12 + 33 + 65 + 16 = 126) at zero, so older
+ * firmware sees no web password; the key itself comes after usb_power. */
+static void test_v8_key(void)
+{
+    cfg_t c = sample(), d; uint32_t seq;
+    uint8_t s[CFG_SLOT_SIZE];
+    cfg_encode(&c, 1, s);
+    for (int i = 0; i < 32; i++) assert(s[126 + i] == 0);
+    for (int i = 0; i < 32; i++) assert(s[12 + 454 + i] == 0xA0 + i);
+    assert(cfg_decode(s, &d, &seq) && !memcmp(d.web_key, c.web_key, 32) && !memcmp(d.web_salt, c.web_salt, 16));
+}
+
+static void test_lines(void)
+{
+    static char out[1024];
+    char err[160];
+    cfg_t c; cfg_defaults(&c);
+    size_t n = cfg_lines(&c, out, sizeof out);
+    assert(n == strlen(out));
+    assert(!strcmp(out, "writers=none\nline=rs485\nrs485_baud=9600\nrs485_format=8N1\nrs485_timeout_ms=1000\n"
+                        "rs485_turn_ms=0\nmqtt_host=\nmqtt_port=1883\nmqtt_user=\nmqtt_prefix=homeassistant\n"
+                        "poll=on\npoll_s=5\npoll_unit=1\nrelay_control=off\ninput1=off\ninput2=off\nusb_power=off\n"));
+    assert(cfg_lines(&c, out, 20) == 0);                    /* too small: 0, never cut */
+
+    /* the network names, in order */
+    static const char *const want[] = {"writers", "line", "rs485_baud", "rs485_format", "rs485_timeout_ms",
+        "rs485_turn_ms", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_prefix", "poll", "poll_s", "poll_unit",
+        "relay_control", "input1", "input2", "usb_power"};
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) assert(!strcmp(CFG_NET_NAMES[i], want[i]));
+    assert(CFG_NET_NAMES[sizeof want / sizeof want[0]] == NULL);
+
+    /* a sample's lines, applied to the defaults, give the sample's network settings; applied to
+     * the sample itself they change nothing */
+    cfg_t s = sample(), d; cfg_defaults(&d);
+    static char a[1024], b[1024];
+    n = cfg_lines(&s, a, sizeof a);
+    assert(n && cfg_apply_lines(&d, a, n, err, sizeof err));
+    cfg_lines(&d, b, sizeof b);
+    assert(!strcmp(a, b));
+    cfg_t s2 = s;
+    assert(cfg_apply_lines(&s2, a, n, err, sizeof err) && same(&s, &s2));
+
+    /* blank lines, comments and CRLF are fine */
+    const char *ok = "# a comment\r\n\r\npoll_s=30\r\nusb_power=on";
+    cfg_defaults(&d);
+    assert(cfg_apply_lines(&d, ok, strlen(ok), err, sizeof err) && d.poll_s == 30 && d.usb_power == CFG_USB_ON);
+
+    /* all or nothing: a bad line anywhere changes nothing */
+    static const char *const bad[] = {
+        "poll_s=30\nrs485_baud=1234",                       /* a bad value */
+        "poll_s=30\nwifi_ssid=x",                           /* USB only */
+        "poll_s=30\nwifi_pass=x", "poll_s=30\nmodule_baud=115200", "poll_s=30\nhttp_port=81",
+        "poll_s=30\nmbtcp_port=503", "poll_s=30\nmqtt_pass=x", "poll_s=30\nmqtt_pass_enc=00",
+        "poll_s=30\nweb_key=00",
+        "poll_s=30\npoll_s=31",                             /* given twice */
+        "poll_s=30\nnonsense",                              /* not name=value */
+        "poll_s=30\n=5",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        cfg_defaults(&d); cfg_t before = d;
+        err[0] = 0;
+        assert(!cfg_apply_lines(&d, bad[i], strlen(bad[i]), err, sizeof err));
+        assert(same(&before, &d) && !strncmp(err, "line 2", 6));
+    }
+    /* a value longer than any setting's */
+    static char lng[400];
+    memset(lng, 'x', sizeof lng - 1);
+    memcpy(lng, "mqtt_host=", 10);
+    cfg_defaults(&d);
+    assert(!cfg_apply_lines(&d, lng, strlen(lng), err, sizeof err) && !strncmp(err, "line 1", 6));
+    /* the body need not end in a NUL: only len counts */
+    const char *two = "poll_s=40\npoll_s=41";
+    cfg_defaults(&d);
+    assert(cfg_apply_lines(&d, two, 9, err, sizeof err) && d.poll_s == 40);
+}
+
 int main(void)
 {
     test_defaults(); test_crc(); test_roundtrip(); test_flip(); test_pick(); test_save_slot();
     test_set(); test_no_stale_tail(); test_valid(); test_show();
     test_v1(); test_versions(); test_mqtt_set(); test_mqtt_show(); test_line(); test_relay_control(); test_inputs(); test_poll();
     test_usb_power();
+    test_v8_key(); test_lines();
     puts("OK");
     return 0;
 }

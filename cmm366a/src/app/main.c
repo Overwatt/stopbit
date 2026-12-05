@@ -455,7 +455,7 @@ static char pw_first[AUTH_MAX_LEN + 1];
 static bool webpass_set(const char *pw) {
     uint8_t salt[16];
     if (!rng_bytes(salt, sizeof salt)) { console_printf("the random number generator failed; nothing changed\r\n"); return false; }
-    if (!auth_make(pw, salt, cfg.web_salt, cfg.web_hash)) { console_printf("a password has %d to %d characters\r\n", AUTH_MIN_LEN, AUTH_MAX_LEN); return false; }
+    if (!auth_make(pw, salt, cfg.web_salt, cfg.web_key)) { console_printf("a password has %d to %d characters\r\n", AUTH_MIN_LEN, AUTH_MAX_LEN); return false; }
     dirty = true;
     console_printf("web password set (type save to keep it after a restart)\r\n");
     return true;
@@ -488,7 +488,7 @@ static void cmd_webpass(int argc, char **argv) {
     }
     if (argc >= 2 && !strcmp(argv[1], "off")) {
         memset(cfg.web_salt, 0, sizeof cfg.web_salt);
-        memset(cfg.web_hash, 0, sizeof cfg.web_hash);
+        memset(cfg.web_key, 0, sizeof cfg.web_key);
         dirty = true;
         console_printf("web password cleared: the page can't change anything until one is set (type save to keep this)\r\n");
         return;

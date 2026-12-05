@@ -15,12 +15,14 @@
 #define CFG_PREFIX_MAX    32
 #define CFG_SLOT_SIZE     1024
 #define CFG_MAGIC         0x434D4D31u      /* "CMM1" */
-#define CFG_VERSION       7                /* written; versions 1 (project 1), 2 (project 2),
+#define CFG_VERSION       8                /* written; versions 1 (project 1), 2 (project 2),
                                               3 (the RS232 option), 4 (the relay), 5 (the
-                                              inputs) and 6 (polling off) are read too, and
-                                              any later version: from 3 on, fields are only
-                                              ever appended, and existing ones keep their
-                                              meaning and valid values */
+                                              inputs), 6 (polling off) and 7 (the USB power)
+                                              are read too, and any later version: from 3 on,
+                                              fields are only ever appended, and existing ones
+                                              keep their meaning and valid values. 8: the web
+                                              key (PBKDF2), after usb_power; version 7's hash
+                                              bytes stay, written as zero */
 enum { CFG_8N1, CFG_8E1, CFG_8O1, CFG_8N2 };
 enum { CFG_LINE_RS485, CFG_LINE_RS232 };   /* the same numbers as uart.h's LINE_RS485, LINE_RS232 */
 enum { CFG_RELAY_OFF, CFG_RELAY_ON };      /* relay_control */
@@ -32,7 +34,9 @@ typedef struct {
     char     wifi_ssid[CFG_SSID_MAX + 1];
     char     wifi_pass[CFG_PASS_MAX + 1];
     uint8_t  web_salt[16];
-    uint8_t  web_hash[32];          /* all zero: no web password set */
+    uint8_t  web_key[32];           /* PBKDF2-HMAC-SHA256(web password, web_salt, 30000 rounds):
+                                       signed requests are checked with it (src/lib/signreq);
+                                       all zero: no web password set */
     acl_t    writers;               /* entries all have write=1; n == 0: nobody may write */
     uint32_t rs485_baud;            /* 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200 */
     uint8_t  rs485_format;          /* CFG_8N1 .. CFG_8N2 */
@@ -94,6 +98,19 @@ bool     cfg_set(cfg_t *c, const char *name, const char *value, char *err, size_
 /* One "name value" line per setting for display, never wifi_pass, mqtt_pass or the web hash
  * (the passwords show as "set" or "not set"; the web password likewise as "web_password"). */
 void     cfg_show(const cfg_t *c, void (*line)(void *ctx, const char *text), void *ctx);
+/* The settings the network may change (POST /api/config), in GET /api/settings' order;
+ * NULL-terminated. Never wifi_*, module_baud, http_port, mbtcp_port or a password. */
+extern const char *const CFG_NET_NAMES[];
+/* Those settings as "name=value\n" lines, values as cfg_set takes them, so cfg_apply_lines
+ * takes the text back unchanged. Never a secret. The length, or 0 if out (cap, with its NUL)
+ * is too small. */
+size_t   cfg_lines(const cfg_t *c, char *out, size_t cap);
+/* "name=value" lines from the network (body need not end in a NUL; len counts). Every line is
+ * checked against a copy of *c, and *c changes only if all are good and the result is valid.
+ * Blank lines, CR before LF, and lines starting with '#' are fine. A name not in
+ * CFG_NET_NAMES, or given twice, is an error. On error err says "line N: ..." and *c is
+ * unchanged. */
+bool     cfg_apply_lines(cfg_t *c, const char *body, size_t len, char *err, size_t errlen);
 /* writers as text: "192.0.2.10, 192.0.2.0/24" (no role words), or "" when empty. */
 void     cfg_writers_text(const cfg_t *c, char out[ACL_TEXT]);
 #endif

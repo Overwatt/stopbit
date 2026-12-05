@@ -11,6 +11,7 @@
 #define PAYLOAD_V5  (PAYLOAD_V4 + 2)
 #define PAYLOAD_V6  (PAYLOAD_V5 + 1)
 #define PAYLOAD_V7  (PAYLOAD_V6 + 1)
+#define PAYLOAD_V8  (PAYLOAD_V7 + 32)
 #define HDR_LEN     12
 _Static_assert(PAYLOAD_V1 == 215, "project 1's slots");
 _Static_assert(PAYLOAD_V2 == 448, "project 2's slots");
@@ -18,7 +19,9 @@ _Static_assert(PAYLOAD_V3 == 449, "the RS232 option's slots");
 _Static_assert(PAYLOAD_V4 == 450, "the relay's slots");
 _Static_assert(PAYLOAD_V5 == 452, "the inputs' slots");
 _Static_assert(PAYLOAD_V6 == 453, "polling off's slots");
-_Static_assert(HDR_LEN + PAYLOAD_V7 + 4 <= CFG_SLOT_SIZE, "a version 7 slot fits");
+_Static_assert(PAYLOAD_V7 == 454, "the USB power's slots");
+_Static_assert(HDR_LEN + PAYLOAD_V8 + 4 <= CFG_SLOT_SIZE, "a version 8 slot fits");
+static const uint8_t ZERO32[32];    /* version 7's web hash, as version 8 writes it */
 
 static const uint32_t bauds[] = { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200 };
 static const char *const formats[] = { "8N1", "8E1", "8O1", "8N2" };
@@ -149,11 +152,11 @@ void cfg_encode(const cfg_t *c, uint32_t seq, uint8_t out[CFG_SLOT_SIZE])
 {
     memset(out, 0xFF, CFG_SLOT_SIZE);
     uint8_t *p = out;
-    p = put_u32(p, CFG_MAGIC); p = put_u16(p, CFG_VERSION); p = put_u16(p, PAYLOAD_V7); p = put_u32(p, seq);
+    p = put_u32(p, CFG_MAGIC); p = put_u16(p, CFG_VERSION); p = put_u16(p, PAYLOAD_V8); p = put_u32(p, seq);
     p = put_str(p, c->wifi_ssid, sizeof c->wifi_ssid);
     p = put_str(p, c->wifi_pass, sizeof c->wifi_pass);
     p = put_bytes(p, c->web_salt, sizeof c->web_salt);
-    p = put_bytes(p, c->web_hash, sizeof c->web_hash);
+    p = put_bytes(p, ZERO32, sizeof ZERO32);      /* older firmware: no web password */
     p = put_u32(p, c->writers.n);
     for (int i = 0; i < ACL_MAX; i++) {
         p = put_u32(p, c->writers.e[i].ip); p = put_u8(p, c->writers.e[i].bits); p = put_u8(p, c->writers.e[i].write);
@@ -171,7 +174,8 @@ void cfg_encode(const cfg_t *c, uint32_t seq, uint8_t out[CFG_SLOT_SIZE])
     p = put_u8(p, c->input1); p = put_u8(p, c->input2);
     p = put_u8(p, c->poll);
     p = put_u8(p, c->usb_power);
-    put_u32(p, cfg_crc32(out, HDR_LEN + PAYLOAD_V7));
+    p = put_bytes(p, c->web_key, sizeof c->web_key);
+    put_u32(p, cfg_crc32(out, HDR_LEN + PAYLOAD_V8));
 }
 
 bool cfg_decode(const uint8_t in[CFG_SLOT_SIZE], cfg_t *c, uint32_t *seq)
@@ -185,7 +189,7 @@ bool cfg_decode(const uint8_t in[CFG_SLOT_SIZE], cfg_t *c, uint32_t *seq)
      * rest ignored, as long as its CRC lies within the slot. */
     if (!((ver == 1 && len == PAYLOAD_V1) || (ver == 2 && len == PAYLOAD_V2) ||
           (ver >= 3 && len >= (ver == 3 ? PAYLOAD_V3 : ver == 4 ? PAYLOAD_V4 : ver == 5 ? PAYLOAD_V5 :
-                               ver == 6 ? PAYLOAD_V6 : PAYLOAD_V7) &&
+                               ver == 6 ? PAYLOAD_V6 : ver == 7 ? PAYLOAD_V7 : PAYLOAD_V8) &&
            HDR_LEN + (size_t)len + 4 <= CFG_SLOT_SIZE))) return false;
     uint32_t s = get_u32(&p);
     const uint8_t *q = in + HDR_LEN + len;
@@ -195,7 +199,9 @@ bool cfg_decode(const uint8_t in[CFG_SLOT_SIZE], cfg_t *c, uint32_t *seq)
     get_bytes(&p, t.wifi_ssid, sizeof t.wifi_ssid);
     get_bytes(&p, t.wifi_pass, sizeof t.wifi_pass);
     get_bytes(&p, t.web_salt, sizeof t.web_salt);
-    get_bytes(&p, t.web_hash, sizeof t.web_hash);
+    uint8_t old_hash[32];
+    get_bytes(&p, old_hash, sizeof old_hash);   /* version 7's web hash: never a key */
+    wipe(old_hash, sizeof old_hash);
     t.writers.n = get_u32(&p);
     for (int i = 0; i < ACL_MAX; i++) {
         t.writers.e[i].ip = get_u32(&p); t.writers.e[i].bits = get_u8(&p); t.writers.e[i].write = get_u8(&p);
@@ -216,6 +222,8 @@ bool cfg_decode(const uint8_t in[CFG_SLOT_SIZE], cfg_t *c, uint32_t *seq)
     if (ver >= 5) { t.input1 = get_u8(&p); t.input2 = get_u8(&p); }
     if (ver >= 6) t.poll = get_u8(&p);
     if (ver >= 7) t.usb_power = get_u8(&p);
+    if (ver >= 8) get_bytes(&p, t.web_key, sizeof t.web_key);
+    else memset(t.web_salt, 0, sizeof t.web_salt);   /* the key stays zero: no web password */
     bool ok = cfg_valid(&t);
     if (ok) { *c = t; *seq = s; }
     wipe(&t, sizeof t);                 /* it held the WiFi and MQTT passwords */
@@ -458,7 +466,7 @@ void cfg_show(const cfg_t *c, void (*line)(void *ctx, const char *text), void *c
     snprintf(b, sizeof b, "module_baud %lu", (unsigned long)c->module_baud); line(ctx, b);
     snprintf(b, sizeof b, "wifi_ssid %s", c->wifi_ssid); line(ctx, b);
     snprintf(b, sizeof b, "wifi_pass %s", c->wifi_pass[0] ? "set" : "not set"); line(ctx, b);
-    snprintf(b, sizeof b, "web_password %s", memcmp(c->web_hash, zero, 32) ? "set" : "not set"); line(ctx, b);
+    snprintf(b, sizeof b, "web_password %s", memcmp(c->web_key, zero, 32) ? "set" : "not set"); line(ctx, b);
     snprintf(b, sizeof b, "mqtt_host %s", c->mqtt_host[0] ? c->mqtt_host : "none (MQTT off)"); line(ctx, b);
     snprintf(b, sizeof b, "mqtt_port %u", c->mqtt_port); line(ctx, b);
     snprintf(b, sizeof b, "mqtt_user %s", c->mqtt_user[0] ? c->mqtt_user : "none"); line(ctx, b);
@@ -467,4 +475,78 @@ void cfg_show(const cfg_t *c, void (*line)(void *ctx, const char *text), void *c
     snprintf(b, sizeof b, "poll %s", c->poll < 2 ? polls[c->poll] : "?"); line(ctx, b);
     snprintf(b, sizeof b, "poll_s %u", c->poll_s); line(ctx, b);
     snprintf(b, sizeof b, "poll_unit %u", c->poll_unit); line(ctx, b);
+}
+
+const char *const CFG_NET_NAMES[] = {"writers", "line", "rs485_baud", "rs485_format", "rs485_timeout_ms",
+    "rs485_turn_ms", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_prefix", "poll", "poll_s", "poll_unit",
+    "relay_control", "input1", "input2", "usb_power", NULL};
+
+size_t cfg_lines(const cfg_t *c, char *out, size_t cap)
+{
+    char w[ACL_TEXT];
+    cfg_writers_text(c, w);
+    int n = snprintf(out, cap,
+        "writers=%s\nline=%s\nrs485_baud=%lu\nrs485_format=%s\nrs485_timeout_ms=%u\nrs485_turn_ms=%u\n"
+        "mqtt_host=%s\nmqtt_port=%u\nmqtt_user=%s\nmqtt_prefix=%s\npoll=%s\npoll_s=%u\npoll_unit=%u\n"
+        "relay_control=%s\ninput1=%s\ninput2=%s\nusb_power=%s\n",
+        w[0] ? w : "none", c->line < 2 ? lines[c->line] : "?", (unsigned long)c->rs485_baud,
+        c->rs485_format < 4 ? formats[c->rs485_format] : "?", c->rs485_timeout_ms, c->rs485_turn_ms,
+        c->mqtt_host, c->mqtt_port, c->mqtt_user, c->mqtt_prefix, c->poll < 2 ? polls[c->poll] : "?",
+        c->poll_s, c->poll_unit, c->relay_control < 2 ? relays[c->relay_control] : "?",
+        c->input1 < 3 ? input_uses[c->input1] : "?", c->input2 < 3 ? input_uses[c->input2] : "?",
+        c->usb_power < 2 ? usbs[c->usb_power] : "?");
+    return n > 0 && (size_t)n < cap ? (size_t)n : 0;
+}
+
+bool cfg_apply_lines(cfg_t *c, const char *body, size_t len, char *err, size_t errlen)
+{
+    static cfg_t t;                     /* static: cfg_t is large for the stack */
+    char name[24], value[ACL_TEXT], e2[160];
+    uint32_t seen = 0;
+    size_t pos = 0;
+    int ln = 0;
+    bool ok = true;
+    t = *c;
+    while (ok && pos < len) {
+        size_t e = pos;
+        while (e < len && body[e] != '\n') e++;
+        const char *l = body + pos;
+        size_t n = e - pos;
+        pos = e + 1;
+        ln++;
+        if (n && l[n - 1] == '\r') n--;
+        if (n == 0 || l[0] == '#') continue;
+        size_t q = 0;
+        while (q < n && l[q] != '=') q++;
+        if (q == n || q == 0 || q >= sizeof name || n - q - 1 >= sizeof value) {
+            snprintf(err, errlen, "line %d: not name=value (or too long)", ln);
+            ok = false;
+            break;
+        }
+        memcpy(name, l, q); name[q] = 0;
+        memcpy(value, l + q + 1, n - q - 1); value[n - q - 1] = 0;
+        int k = 0;
+        while (CFG_NET_NAMES[k] && strcmp(CFG_NET_NAMES[k], name)) k++;
+        if (!CFG_NET_NAMES[k]) {
+            snprintf(err, errlen, "line %d: %s can't be set over the network", ln, name);
+            ok = false;
+        } else if (seen & (1u << k)) {
+            snprintf(err, errlen, "line %d: %s is given twice", ln, name);
+            ok = false;
+        } else {
+            seen |= 1u << k;
+            if (!cfg_set(&t, name, value, e2, sizeof e2)) {
+                snprintf(err, errlen, "line %d: %s", ln, e2);
+                ok = false;
+            }
+        }
+        wipe(value, sizeof value);
+    }
+    if (ok && !cfg_valid(&t)) {
+        snprintf(err, errlen, "line %d: the settings don't fit together", ln);
+        ok = false;
+    }
+    if (ok) *c = t;
+    wipe(&t, sizeof t);                 /* it held the WiFi and MQTT passwords */
+    return ok;
 }

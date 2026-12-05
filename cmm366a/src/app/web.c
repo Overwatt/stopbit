@@ -126,7 +126,7 @@ static void status_json(void *ctx, char *out, size_t cap) {
     size_t at = put(out, cap, 0, "{\"fw\":");
     at = put_str(out, cap, at, FW_VERSION);
     at = put(out, cap, at, ",\"up\":%lu,\"pw\":%s,\"alarm\":%s,\"wifi\":{\"state\":\"%s\",\"rssi\":%d,\"ip\":",
-             (unsigned long)(board_ms() / 1000), auth_is_set(w_cfg->web_hash) ? "true" : "false",
+             (unsigned long)(board_ms() / 1000), auth_is_set(w_cfg->web_key) ? "true" : "false",
              gateway_alarm() ? "true" : "false", wifi_state(&ns), ns.rssi);
     if (ns.ip) at = put_ip(out, cap, at, ns.ip); else at = put(out, cap, at, "null");
     at = put(out, cap, at, ",\"restarts\":%lu},\"gw\":{\"line\":\"%s\",\"requests\":%lu,\"replies\":%lu,\"exceptions\":%lu,"
@@ -176,7 +176,7 @@ static void settings_json(void *ctx, char *out, size_t cap) {
              "\"mbtcp_port\":%u,\"http_port\":%u,\"pw\":%s,\"mqtt_host\":",
              w_cfg->line == CFG_LINE_RS232 ? "rs232" : "rs485",
              (unsigned long)w_cfg->rs485_baud, FORMATS[w_cfg->rs485_format & 3], w_cfg->rs485_timeout_ms,
-             w_cfg->rs485_turn_ms, w_cfg->mbtcp_port, w_cfg->http_port, auth_is_set(w_cfg->web_hash) ? "true" : "false");
+             w_cfg->rs485_turn_ms, w_cfg->mbtcp_port, w_cfg->http_port, auth_is_set(w_cfg->web_key) ? "true" : "false");
     at = put_str(out, cap, at, w_cfg->mqtt_host);
     at = put(out, cap, at, ",\"mqtt_port\":%u,\"mqtt_user\":", w_cfg->mqtt_port);
     at = put_str(out, cap, at, w_cfg->mqtt_user);
@@ -199,7 +199,7 @@ static int fail(char *out, size_t cap, int code, const char *msg) {
 static int check(const http_req_t *r, char *out, size_t cap) {
     char pw[AUTH_MAX_LEN + 2] = "";
     http_form_get(r, "password", pw, sizeof pw);
-    auth_result_t a = auth_check(&guard, w_cfg->web_salt, w_cfg->web_hash, pw, now);
+    auth_result_t a = auth_check(&guard, w_cfg->web_salt, w_cfg->web_key, pw, now);
     wipe(pw, sizeof pw);
     if (a == AUTH_GOOD) return 0;
     if (a == AUTH_NOT_SET) return fail(out, cap, 409, "No web password is set. Set one over USB with webpass.");
@@ -261,7 +261,7 @@ static int post_password(void *ctx, const http_req_t *r, char *out, size_t cap) 
     else if (!rng_bytes(salt, sizeof salt)) code = fail(out, cap, 500, "The random number generator failed. Nothing changed.");
     else {
         t = *w_cfg;
-        if (!auth_make(a, salt, t.web_salt, t.web_hash)) code = fail(out, cap, 400, "A password has 8 to 64 characters.");
+        if (!auth_make(a, salt, t.web_salt, t.web_key)) code = fail(out, cap, 400, "A password has 8 to 64 characters.");
         else code = save_and_apply(&t, out, cap);
         wipe(&t, sizeof t);
     }
