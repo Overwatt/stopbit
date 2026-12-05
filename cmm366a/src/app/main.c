@@ -14,7 +14,8 @@
 #include "ip4.h"
 #include "version.h"
 #include "web.h"
-#include "auth.h"
+#include "gate.h"
+#include "pbkdf2.h"
 #include "proto.h"
 #include "rng.h"
 #include "wipe.h"
@@ -453,31 +454,65 @@ static void cmd_mqtt(int argc, char **argv) {
     console_ask("Broker host name or address: ", false, mqtt_host_done);
 }
 
-/* webpass: asked twice, never echoed; webpass new: 16 random characters, shown once. */
-static char pw_first[AUTH_MAX_LEN + 1];
-/* False (and the reason printed) if it wasn't set: then the old password, if any, stays. */
-static bool webpass_set(const char *pw) {
-    uint8_t salt[16];
-    if (!rng_bytes(salt, sizeof salt)) { console_printf("the random number generator failed; nothing changed\r\n"); return false; }
-    if (!auth_make(pw, salt, cfg.web_salt, cfg.web_key)) { console_printf("a password has %d to %d characters\r\n", AUTH_MIN_LEN, AUTH_MAX_LEN); return false; }
-    dirty = true;
-    console_printf("web password set (type save to keep it after a restart)\r\n");
-    return true;
+/* webpass: asked twice, never echoed; webpass new: 16 random characters, shown once. The key
+ * (PBKDF2, GATE_ROUNDS rounds) is derived a slice per main-loop pass, so the watchdog, the
+ * module's UART and the gateway's clients are served meanwhile; the console holds its prompt
+ * until it is done. The page's sign-in derives the same key from the same password and salt. */
+#define WEBPASS_SLICE 120               /* rounds per pass: about 5 ms on the board (see NOTES) */
+static struct {
+    bool     on, show;
+    pbkdf2_t p;
+    uint8_t  salt[16];
+    char     shown[17];                 /* webpass new's password, printed when done */
+    uint32_t t0, worst_us;
+} wp;
+static char pw_first[GATE_PW_MAX + 1];
+
+static void webpass_begin(const char *pw, bool show) {
+    if (wp.on) { console_printf("a web password is already being set\r\n"); return; }
+    if (!rng_bytes(wp.salt, sizeof wp.salt)) { console_printf("the random number generator failed; nothing changed\r\n"); return; }
+    pbkdf2_start(&wp.p, (const uint8_t *)pw, strlen(pw), wp.salt, sizeof wp.salt, GATE_ROUNDS);
+    wp.on = true;
+    wp.show = show;
+    if (show) snprintf(wp.shown, sizeof wp.shown, "%s", pw);
+    wp.t0 = board_ms();
+    wp.worst_us = 0;
+    console_printf("deriving the key (a second or two)...\r\n");
+    console_hold();
 }
+
+static void webpass_step(void) {
+    if (!wp.on) return;
+    uint32_t t = board_us();
+    bool done = pbkdf2_step(&wp.p, WEBPASS_SLICE);
+    uint32_t d = board_us() - t;
+    if (d > wp.worst_us) wp.worst_us = d;
+    if (!done) return;
+    pbkdf2_finish(&wp.p, cfg.web_key);
+    memcpy(cfg.web_salt, wp.salt, sizeof cfg.web_salt);
+    dirty = true;
+    if (wp.show) console_printf("the new web password (shown only now): %s\r\n", wp.shown);
+    console_printf("web password set in %lu ms, longest slice %lu us (type save to keep it after a restart)\r\n",
+                   (unsigned long)(board_ms() - wp.t0), (unsigned long)wp.worst_us);
+    wipe(&wp, sizeof wp);
+    console_release();
+}
+
 static void webpass_second(const char *line) {
     if (!line) console_printf("cancelled\r\n");
     else if (strcmp(line, pw_first)) console_printf("the two differ; nothing changed\r\n");
-    else webpass_set(line);
+    else webpass_begin(line, false);
     wipe(pw_first, sizeof pw_first);
 }
 static void webpass_first(const char *line) {
     if (!line) { console_printf("cancelled\r\n"); return; }
     size_t n = strlen(line);
-    if (n < AUTH_MIN_LEN || n > AUTH_MAX_LEN) { console_printf("a password has %d to %d characters\r\n", AUTH_MIN_LEN, AUTH_MAX_LEN); return; }
+    if (n < GATE_PW_MIN || n > GATE_PW_MAX) { console_printf("a password has %d to %d characters\r\n", GATE_PW_MIN, GATE_PW_MAX); return; }
     memcpy(pw_first, line, n + 1);
     console_ask("Again: ", true, webpass_second);
 }
 static void cmd_webpass(int argc, char **argv) {
+    if (wp.on) { console_printf("a web password is already being set\r\n"); return; }
     if (argc >= 2 && !strcmp(argv[1], "new")) {
         static const char set[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";   /* no 0/O, 1/l/I */
         uint8_t r[16];
@@ -485,7 +520,7 @@ static void cmd_webpass(int argc, char **argv) {
         if (!rng_bytes(r, sizeof r)) { wipe(r, sizeof r); console_printf("the random number generator failed; nothing changed\r\n"); return; }
         for (int i = 0; i < 16; i++) pw[i] = set[r[i] % (sizeof set - 1)];
         pw[16] = 0;
-        if (webpass_set(pw)) console_printf("the new web password (shown only now): %s\r\n", pw);
+        webpass_begin(pw, true);
         wipe(pw, sizeof pw);
         wipe(r, sizeof r);
         return;
@@ -652,6 +687,7 @@ int main(void) {
         ha_tick(&ha, &mq, &pl, &rl, &inp, &cs, board_ms());  /* at most one message, sent by mqtt_poll */
         mqtt_poll(&mq, board_ms(), ns.state == NET_UP);
         web_poll(board_ms());
+        webpass_step();                     /* a slice of webpass's key, if one is being derived */
         leds(board_ms());
         tud_task();
         console_poll();

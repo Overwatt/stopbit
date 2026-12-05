@@ -14,6 +14,7 @@ static char line[200];
 static size_t len;
 static bool ask_hidden;
 static void (*ask_done)(const char *line);
+static bool held;
 
 void console_write(const char *s, size_t n) {
     uint32_t t0 = board_ms();
@@ -83,8 +84,15 @@ void console_init(const console_cmd_t *cmds, size_t n) {
     app_n = n;
 }
 
+void console_hold(void) { held = true; }
+void console_release(void) {
+    if (!held) return;
+    held = false;
+    console_printf("> ");
+}
+
 void console_poll(void) {
-    while (tud_cdc_available()) {
+    while (!held && tud_cdc_available()) {          /* held: input waits in the USB buffer */
         char ch;
         tud_cdc_read(&ch, 1);
         if (ch == 0x03 && ask_done) {                     /* Ctrl-C ends a prompt */
@@ -94,7 +102,7 @@ void console_poll(void) {
             len = 0;
             console_printf("^C\r\n");
             done(NULL);
-            if (!ask_done) console_printf("> ");
+            if (!ask_done && !held) console_printf("> ");
             continue;
         }
         if (ch == '\r' || ch == '\n') {
@@ -110,7 +118,7 @@ void console_poll(void) {
             }
             wipe(line, sizeof line);                  /* no password stays behind */
             len = 0;
-            if (!ask_done) console_printf("> ");
+            if (!ask_done && !held) console_printf("> ");
         } else if (ch == 0x7F || ch == 0x08) {
             if (len) { line[--len] = 0; console_printf("\b \b"); }
         } else if (len < sizeof line - 1 && ch >= 0x20) {

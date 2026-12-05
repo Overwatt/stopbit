@@ -18,5 +18,10 @@ void console_write(const char *s, size_t n);
 /* Ask for one line; `done` gets it (NULL if Ctrl-C). hidden: typed characters show as '*'.
  * The answer buffer is wiped after `done` returns. */
 void console_ask(const char *prompt, bool hidden, void (*done)(const char *line));
+/* From a command, or a prompt's done(): hold the prompt until console_release(), and read no
+ * input meanwhile (it waits in the USB buffer). For work that finishes on later main-loop
+ * passes, so that a script waiting for the prompt waits for the work. */
+void console_hold(void);
+void console_release(void);
 
 #endif
