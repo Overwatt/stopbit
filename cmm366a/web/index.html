@@ -206,16 +206,21 @@ const ROUNDS=30000; /* tools/stopbitlib.py's PBKDF2_ROUNDS, the firmware's GATE_
 let key=null;
 try{const k=sessionStorage.getItem("cmmkey");if(k&&/^[0-9a-f]{64}$/.test(k))key=unhex(k)}catch(e){}
 function setKey(k){key=k;try{k?sessionStorage.setItem("cmmkey",hex(k)):sessionStorage.removeItem("cmmkey")}catch(e){}if(st)draw()}
-const pad=(label,n)=>hmac(key,utf(label+n));
+const pad=(label,n,k=key)=>hmac(k,utf(label+n));
 /* A signed POST (Stopbit's protocol): X-Body-SHA256 over the body, X-Auth over the nonce, the
-   method, the path and that hash. body(nonce) makes the body, so a secret is padded for the
-   nonce it goes with. A 401 is tried once more with a fresh nonce: the unit has one nonce, and
-   another client (the Manager, another tab) may have used it. */
-async function signed(path,body){
+   method, the path and that hash. body(nonce,key) makes the body, so a secret is padded for the
+   nonce it goes with. After a 401 the nonce is fetched again: unchanged, the key is wrong (no
+   second bad signature is sent); changed, another client (the Manager, another tab) used it,
+   and the request is tried once more. */
+async function signed(path,body,k=key){
+ const nonce=async()=>{const r=await fetch("/nonce",{cache:"no-store"}),t=(await r.text()).trim();
+  if(!r.ok||!/^[0-9a-f]{32}$/.test(t))throw new Error("nonce");return t};
+ let n=await nonce();
  for(let i=0;;i++){
-  const n=(await (await fetch("/nonce",{cache:"no-store"})).text()).trim(),b=utf(body(n)),h=hex(sha(b));
-  const r=await fetch(path,{method:"POST",body:b,headers:{"X-Body-SHA256":h,"X-Auth":hex(hmac(key,utf(n+"\nPOST "+path+"\n"+h)))}});
-  if(r.status!==401||i)return r}}
+  const b=utf(body(n,k)),h=hex(sha(b));
+  const r=await fetch(path,{method:"POST",body:b,headers:{"X-Body-SHA256":h,"X-Auth":hex(hmac(k,utf(n+"\nPOST "+path+"\n"+h)))}});
+  if(r.status!==401||i)return r;
+  const n2=await nonce();if(n2===n)return r;n=n2}}
 const $=id=>document.getElementById(id);
 {const S='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">',
  T={auto:["Auto (follows the system)",S+'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor"/></svg>'],
@@ -361,10 +366,10 @@ $("f-signin").addEventListener("submit",async ev=>{
   const lg=await get("api/login");
   if(!lg.password_set){m.textContent="No web password is set: use webpass over USB.";m.className="msg bad"}
   else{await paint();const k=pbkdf2(utf(f.password.value),unhex(lg.salt),ROUNDS);f.password.value="";
-   key=k;const r=await signed("/api/check",()=>"");
+   const r=await signed("/api/check",()=>"",k);
    if(r.ok){m.textContent="";setKey(k)}
-   else{key=null;m.textContent=r.status===429?"Too many tries: wait a minute.":"Wrong password.";m.className="msg bad"}}
- }catch(e){key=null;m.textContent="No answer from the gateway.";m.className="msg bad"}
+   else{m.textContent=r.status===401?"Wrong password.":r.status===429?"Too many tries: wait a minute.":r.status===409?"No web password is set: use webpass over USB.":"The gateway couldn't check the password ("+r.status+").";m.className="msg bad"}}
+ }catch(e){m.textContent="No answer from the gateway.";m.className="msg bad"}
  f.password.value="";b.disabled=false;
 });
 $("signout").addEventListener("click",()=>setKey(null));
@@ -378,9 +383,10 @@ for(const f of document.querySelectorAll("form[data-post]"))f.addEventListener("
   const a=f.new.value;
   if(a!==f.new2.value){m.textContent="The new passwords differ.";m.className="msg bad";return}
   if(a.length<8||a.length>64){m.textContent="A password has 8 to 64 characters.";m.className="msg bad";return}
+  f.busy=true;for(const b of bs)b.disabled=true;
   m.textContent="Deriving the new key…";m.className="msg";await paint();
   const salt=crypto.getRandomValues(new Uint8Array(16)),nk=pbkdf2(utf(a),salt,ROUNDS);f.nk=nk;path="/api/password";
-  make=n=>{const p=pad("newkey\n",n);return "salt="+hex(salt)+"&key="+hex(nk.map((x,i)=>x^p[i]))}}
+  make=(n,k)=>{const p=pad("newkey\n",n,k);return "salt="+hex(salt)+"\nkey="+hex(nk.map((x,i)=>x^p[i]))}}
  else{
   const lines=[];
   for(const e of f.elements){if(!e.name||e.tagName==="BUTTON"||e.name==="mqtt_pass")continue;
@@ -388,8 +394,8 @@ for(const f of document.querySelectorAll("form[data-post]"))f.addEventListener("
   if(ev.submitter&&ev.submitter.name)lines.push(ev.submitter.name+"="+ev.submitter.value);
   const mp=f.mqtt_pass?f.mqtt_pass.value:"";
   if(mp&&(mp.length>63||/[^\x20-\x7e]/.test(mp))){m.textContent="The MQTT password: 1 to 63 printable characters.";m.className="msg bad";return}
-  make=n=>{const l=lines.slice();
-   if(mp){const b=new Uint8Array(64);b.set(utf(mp));const p=cat(pad("mqttpw0\n",n),pad("mqttpw1\n",n));l.push("mqtt_pass_enc="+hex(b.map((x,i)=>x^p[i])))}
+  make=(n,k)=>{const l=lines.slice();
+   if(mp){const b=new Uint8Array(64);b.set(utf(mp));const p=cat(pad("mqttpw0\n",n,k),pad("mqttpw1\n",n,k));l.push("mqtt_pass_enc="+hex(b.map((x,i)=>x^p[i])))}
    return l.join("\n")}}
  f.busy=true;for(const b of bs)b.disabled=true;m.textContent=act?"Switching…":"Saving…";m.className="msg";
  try{
