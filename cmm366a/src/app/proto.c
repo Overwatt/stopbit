@@ -136,7 +136,8 @@ bool proto_new_key(const char *body, size_t len, const uint8_t key[32], const ch
 {
     char s[33], k[65];
     uint8_t pad[32], acc = 0;
-    if (len != 5 + 32 + 5 + 64 || memcmp(body, "salt=", 5) || memcmp(body + 37, "&key=", 5)) return false;
+    if (len != 5 + 32 + 5 + 64 || memcmp(body, "salt=", 5) ||
+        (body[37] != '&' && body[37] != '\n') || memcmp(body + 38, "key=", 4)) return false;
     memcpy(s, body + 5, 32); s[32] = 0;
     memcpy(k, body + 42, 64); k[64] = 0;
     bool ok = signreq_unhex(s, salt_out, 16) && signreq_unhex(k, key_out, 32);

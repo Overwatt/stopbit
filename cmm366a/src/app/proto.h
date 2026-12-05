@@ -38,7 +38,8 @@ size_t proto_settings_json(const cfg_t *c, char *out, size_t cap);   /* {"text":
  * malformed, or not 1 to 63 printable characters followed by zeros. */
 int proto_take_mqtt_pass(char *body, size_t *len, const uint8_t key[32], const char *nonce,
                          char pass[CFG_MQTT_PASS_MAX + 1]);
-/* POST /api/password's body, exactly "salt=<32 hex>&key=<64 hex>", the key XORed with
+/* POST /api/password's body, exactly "salt=<32 hex>\nkey=<64 hex>" (Stopbit's form; '&' is
+ * taken too), the key XORed with
  * HMAC(key, "newkey\n" nonce). False if malformed, or if the new key would be all zero. */
 bool proto_new_key(const char *body, size_t len, const uint8_t key[32], const char *nonce,
                    uint8_t salt_out[16], uint8_t key_out[32]);

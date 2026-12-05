@@ -18,8 +18,10 @@
 #include "wipe.h"
 
 #define REPLY_MAX   1600         /* the longest reply but the page: /api/status, at most about
-                                    1400 bytes with the MQTT, relay, USB and inputs blocks (net.h's
-                                    NET_BROKER_KEEP leaves room for one) */
+                                    1,285 bytes of body (4 clients, a 64-character broker host and
+                                    a 64-character escaped username, counters at maximum, boots and
+                                    boots_lost included) plus about 150 of headers: about 1,435
+                                    (net.h's NET_BROKER_KEEP leaves room for one) */
 #define IDLE_MS     10000        /* a request not complete by then is dropped */
 /* Send-queue room the page leaves for Modbus replies (net.h's NET_RESERVE). Without it the page
  * fills the queue and the gateway, finding no room for a reply, closes its client. */

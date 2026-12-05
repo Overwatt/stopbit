@@ -95,7 +95,7 @@ int      cfg_save_slot(const uint8_t a[CFG_SLOT_SIZE], const uint8_t b[CFG_SLOT_
  * e.g. "192.0.2.10, 192.0.2.0/24"; "" or "none" clears. On error *c is unchanged and err
  * says why. */
 bool     cfg_set(cfg_t *c, const char *name, const char *value, char *err, size_t errlen);
-/* One "name value" line per setting for display, never wifi_pass, mqtt_pass or the web hash
+/* One "name value" line per setting for display, never wifi_pass, mqtt_pass or the web key
  * (the passwords show as "set" or "not set"; the web password likewise as "web_password"). */
 void     cfg_show(const cfg_t *c, void (*line)(void *ctx, const char *text), void *ctx);
 /* The settings the network may change (POST /api/config), in GET /api/settings' order;

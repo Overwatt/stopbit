@@ -28,6 +28,7 @@ void gate_tick(gate_t *g, uint32_t now_ms)
     if (g->fails >= GATE_MAX_FAILS && (int32_t)(now_ms - g->locked_until) >= 0) {
         g->fails = 0;
         g->locked_until = 0;
+        g->nonce[0] = 0;                        /* a request refused during the lock can't be replayed */
     }
 }
 

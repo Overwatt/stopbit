@@ -32,8 +32,9 @@ bool gate_nonce(gate_t *g, bool (*rnd)(uint8_t *d, size_t n), char out[33]);
 gate_result_t gate_check(gate_t *g, const uint8_t key[32], const char *method, const char *path,
                          const char *x_auth, const char *x_body, const uint8_t *body, size_t len,
                          uint32_t now_ms, char nonce_used[33]);
-/* Clears an expired lock; call every main-loop pass, so a lock never looks current again once
- * the millisecond counter has wrapped half a range later. */
+/* Clears an expired lock, and the nonce with it (a request refused meanwhile can't be replayed
+ * afterwards); call every main-loop pass, so a lock never looks current again once the
+ * millisecond counter has wrapped half a range later. */
 void gate_tick(gate_t *g, uint32_t now_ms);
 uint32_t gate_locked_s(const gate_t *g, uint32_t now_ms);   /* seconds left, 0 if not locked */
 #endif

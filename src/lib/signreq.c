@@ -6,6 +6,12 @@
 
 #define MSG_MAX 256             /* nonce, method, path and the body's hash, with room to spare */
 
+static void zero(void *d, size_t n)            /* a wipe the compiler keeps */
+{
+    volatile uint8_t *p = d;
+    while (n--) *p++ = 0;
+}
+
 static int hexval(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
@@ -49,7 +55,10 @@ signreq_t signreq_check(const uint8_t key[32], const char *nonce, const char *me
         msg[n + 2 * i + 1] = hx[sha[i] & 15];
     }
     hmac_sha256(key, msg, (size_t)n + 64, NULL, 0, want);
-    return ct_equal(got, want, 32) ? SIGNREQ_OK : SIGNREQ_BAD_MAC;
+    signreq_t r = ct_equal(got, want, 32) ? SIGNREQ_OK : SIGNREQ_BAD_MAC;
+    zero(want, sizeof want);
+    zero(got, sizeof got);
+    return r;
 }
 
 void signreq_pad(const uint8_t key[32], const char *label, const char *nonce, uint8_t out[32])

@@ -122,6 +122,17 @@ static void test_new_key(void)
     for (int i = 0; i < 16; i++) assert(salt[i] == i);
     for (int i = 0; i < 32; i++) assert(k[i] == 32 + i);
     char bad[120];
+    strcpy(bad, B); bad[37] = '\n';                        /* Stopbit's own form: a newline between the fields */
+    assert(proto_new_key(bad, strlen(bad), key, NONCE, salt, k));
+    for (int i = 0; i < 32; i++) assert(k[i] == 32 + i);
+    strcpy(bad, B); bad[37] = ' ';
+    assert(!proto_new_key(bad, strlen(bad), key, NONCE, salt, k));
+    /* a new key that decrypts to all zero would clear the password: refused */
+    uint8_t pad[32];
+    char zb[120], *z = zb + sprintf(zb, "salt=000102030405060708090a0b0c0d0e0f\nkey=");
+    signreq_pad(key, "newkey\n", NONCE, pad);
+    for (int i = 0; i < 32; i++) z += sprintf(z, "%02x", pad[i]);
+    assert(!proto_new_key(zb, strlen(zb), key, NONCE, salt, k));
     strcpy(bad, B); bad[0] = 'S';
     assert(!proto_new_key(bad, strlen(bad), key, NONCE, salt, k));
     assert(!proto_new_key(B, strlen(B) - 1, key, NONCE, salt, k));
