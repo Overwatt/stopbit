@@ -58,6 +58,7 @@ static bool parse_length(const uint8_t *v, size_t n, uint16_t *out)
 /* Look at what has arrived so far and set r->state. */
 static void parse(http_req_t *r)
 {
+    r->x_auth[0] = r->x_body[0] = 0;          /* parse runs again on every piece: start clean */
     size_t pos = 0;
     bool first = true, have_len = false;
     uint16_t len = 0;
@@ -80,6 +81,15 @@ static void parse(http_req_t *r)
             if (c < ll && name_is(l, c, "content-length")) {
                 if (have_len || !parse_length(l + c + 1, ll - c - 1, &len)) { r->state = HTTP_BAD; return; }
                 have_len = true;
+            } else if (c < ll && (name_is(l, c, "x-auth") || name_is(l, c, "x-body-sha256"))) {
+                char *dst = name_is(l, c, "x-auth") ? r->x_auth : r->x_body;
+                if (dst[0]) { r->state = HTTP_BAD; return; }               /* given twice */
+                const uint8_t *v = l + c + 1;
+                size_t vn = ll - c - 1;
+                while (vn && (*v == ' ' || *v == '\t')) { v++; vn--; }
+                while (vn && (v[vn - 1] == ' ' || v[vn - 1] == '\t')) vn--;
+                if (vn == 0 || vn > 64) { dst[0] = '!'; dst[1] = 0; }       /* never a valid signature */
+                else { memcpy(dst, v, vn); dst[vn] = 0; }
             }
         }
     }
@@ -149,20 +159,22 @@ static const char *reason(int code)
     switch (code) {
     case 200: return "OK";
     case 400: return "Bad Request";
+    case 401: return "Unauthorized";
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
     case 409: return "Conflict";
     case 413: return "Payload Too Large";
     case 429: return "Too Many Requests";
+    case 503: return "Service Unavailable";
     default:  return "Internal Server Error";
     }
 }
 
 static bool known_code(int code)
 {
-    return code == 200 || code == 400 || code == 403 || code == 404 || code == 405 || code == 409 ||
-           code == 413 || code == 429 || code == 500;
+    return code == 200 || code == 400 || code == 401 || code == 403 || code == 404 || code == 405 || code == 409 ||
+           code == 413 || code == 429 || code == 500 || code == 503;
 }
 
 /* Headers plus (when body_copy) the body, into out. Returns 0 if it does not fit. */
@@ -198,9 +210,7 @@ size_t http_respond(const http_app_t *app, const http_req_t *r, char *out, size_
     if (r->state == HTTP_TOO_BIG) return json_reply(out, outlen, 413, "{\"ok\":false,\"error\":\"too big\"}");
     if (r->state != HTTP_READY)   return json_reply(out, outlen, 400, "{\"ok\":false,\"error\":\"bad request\"}");
 
-    bool get = strcmp(r->method, "GET") == 0, post = strcmp(r->method, "POST") == 0;
-    scratch[0] = 0;
-    int code = 200;
+    bool get = strcmp(r->method, "GET") == 0, post = strcmp(r->method, "POST") == 0, text = false;
     if (strcmp(r->path, "/") == 0) {
         if (!get) return json_reply(out, outlen, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
         size_t n = emit(out, outlen, 200, "text/html; charset=utf-8", "Content-Encoding: gzip\r\n",
@@ -208,27 +218,18 @@ size_t http_respond(const http_app_t *app, const http_req_t *r, char *out, size_
         if (!n) return json_reply(out, outlen, 500, "{\"ok\":false,\"error\":\"reply too large\"}");
         *body = app->page; *body_len = app->page_len;
         return n;
-    } else if (strcmp(r->path, "/api/status") == 0 || strcmp(r->path, "/api/settings") == 0) {
-        bool st = strcmp(r->path, "/api/status") == 0;
-        if (get) {
-            if (st) app->status_json(app->ctx, scratch, sizeof scratch);
-            else    app->settings_json(app->ctx, scratch, sizeof scratch);
-        } else if (post && !st) {
-            code = app->post_settings(app->ctx, r, scratch, sizeof scratch);
-        } else {
-            return json_reply(out, outlen, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
-        }
-    } else if (strcmp(r->path, "/api/password") == 0) {
-        if (!post) return json_reply(out, outlen, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
-        code = app->post_password(app->ctx, r, scratch, sizeof scratch);
-    } else if (strcmp(r->path, "/api/relay") == 0 && app->post_relay) {
-        if (!post) return json_reply(out, outlen, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
-        code = app->post_relay(app->ctx, r, scratch, sizeof scratch);
-    } else {
-        return json_reply(out, outlen, 404, "{\"ok\":false,\"error\":\"not found\"}");
     }
+    scratch[0] = 0;
+    int code;
+    if (get) code = app->get(app->ctx, r->path, scratch, sizeof scratch, &text);
+    else if (post) code = app->post(app->ctx, r, scratch, sizeof scratch);
+    else return json_reply(out, outlen, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
     scratch[sizeof scratch - 1] = 0;
     if (!known_code(code) || strlen(scratch) == sizeof scratch - 1)   /* odd code, or a reply that may be cut */
         return json_reply(out, outlen, 500, "{\"ok\":false,\"error\":\"internal error\"}");
+    if (text) {
+        size_t n = emit(out, outlen, code, "text/plain; charset=utf-8", "", scratch, strlen(scratch), true, strlen(scratch));
+        return n ? n : json_reply(out, outlen, 500, "{\"ok\":false,\"error\":\"reply too large\"}");
+    }
     return json_reply(out, outlen, code, scratch);
 }

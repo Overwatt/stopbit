@@ -10,22 +10,29 @@ static int parse(http_req_t *r, const char *s)
     return http_req_feed(r, (const uint8_t *)s, strlen(s));
 }
 
-static void status_json(void *c, char *o, size_t n) { (void)c; snprintf(o, n, "{\"s\":1}"); }
-static void settings_json(void *c, char *o, size_t n) { (void)c; snprintf(o, n, "{\"t\":2}"); }
-static int post_settings(void *c, const http_req_t *r, char *o, size_t n)
+static int get_cb(void *c, const char *path, char *o, size_t n, bool *text)
 {
-    (void)c; char v[32];
-    if (!http_form_get(r, "x", v, sizeof v)) { snprintf(o, n, "{\"ok\":false}"); return 400; }
-    snprintf(o, n, "{\"ok\":true,\"x\":\"%s\"}", v); return 200;
+    (void)c;
+    if (!strcmp(path, "/api/status")) { snprintf(o, n, "{\"s\":1}"); return 200; }
+    if (!strcmp(path, "/nonce")) { snprintf(o, n, "abc\n"); *text = true; return 200; }
+    if (!strcmp(path, "/api/relay")) { snprintf(o, n, "{\"ok\":false}"); return 405; }
+    if (!strcmp(path, "/teapot")) { snprintf(o, n, "{}"); return 418; }
+    snprintf(o, n, "{\"ok\":false,\"error\":\"not found\"}"); return 404;
 }
-static int post_password(void *c, const http_req_t *r, char *o, size_t n) { (void)c; (void)r; snprintf(o, n, "{\"ok\":false}"); return 429; }
-static int big_post(void *c, const http_req_t *r, char *o, size_t n) { (void)c; (void)r; (void)n; memset(o, 'a', 1500); o[1500] = 0; return 200; }
-
-static int odd_post(void *c, const http_req_t *r, char *o, size_t n) { (void)c; (void)r; snprintf(o, n, "{}"); return 418; }
-static int failed_post(void *c, const http_req_t *r, char *o, size_t n) { (void)c; (void)r; snprintf(o, n, "{\"ok\":false,\"error\":\"Saving failed.\"}"); return 500; }
-static int full_post(void *c, const http_req_t *r, char *o, size_t n) { (void)c; (void)r; memset(o, 'a', n - 1); o[n - 1] = 0; return 200; }
+static const http_req_t *seen;                  /* the request the POST callback got */
+static int post_cb(void *c, const http_req_t *r, char *o, size_t n)
+{
+    (void)c; seen = r;
+    if (!strcmp(r->path, "/api/x")) { snprintf(o, n, "{\"ok\":true,\"len\":%u}", r->body_len); return 200; }
+    if (!strcmp(r->path, "/locked")) { snprintf(o, n, "{\"ok\":false}"); return 429; }
+    if (!strcmp(r->path, "/unauth")) { snprintf(o, n, "{\"ok\":false}"); return 401; }
+    if (!strcmp(r->path, "/failed")) { snprintf(o, n, "{\"ok\":false,\"error\":\"Saving failed.\"}"); return 500; }
+    if (!strcmp(r->path, "/full")) { memset(o, 'a', n - 1); o[n - 1] = 0; return 200; }
+    if (!strcmp(r->path, "/big")) { memset(o, 'a', 1500); o[1500] = 0; return 200; }
+    snprintf(o, n, "{\"ok\":false,\"error\":\"not found\"}"); return 404;
+}
 static const uint8_t PAGE[5] = {0x1f, 0x8b, 8, 0, 9};
-static const http_app_t APP = { status_json, settings_json, post_settings, post_password, PAGE, sizeof PAGE, 0 };
+static const http_app_t APP = { PAGE, sizeof PAGE, get_cb, post_cb, 0 };
 
 static char out[4096];
 static size_t respond(const http_app_t *app, const char *req, const uint8_t **body, size_t *bl)
@@ -93,7 +100,23 @@ int main(void)
     assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\na") == HTTP_BAD);   /* duplicate */
     assert(parse(&r, "POST /api/settings HTTP/1.1\r\nHost: a\r\n\r\nx=1") == HTTP_BAD);   /* no Content-Length */
     assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 1x\r\n\r\n") == HTTP_BAD);
-    assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 2049\r\n\r\n") == HTTP_BAD);
+    assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 4097\r\n\r\n") == HTTP_BAD);
+    assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 4096\r\n\r\n") == HTTP_MORE);   /* the most */
+    /* the signature headers: any case, blanks trimmed, at most 64 characters, once each */
+    assert(parse(&r, "POST /x HTTP/1.1\r\nx-auth:  ab12 \r\nX-Body-SHA256:\tcd34\r\nContent-Length: 0\r\n\r\n") == HTTP_READY);
+    assert(!strcmp(r.x_auth, "ab12") && !strcmp(r.x_body, "cd34"));
+    assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 0\r\n\r\n") == HTTP_READY && !r.x_auth[0] && !r.x_body[0]);
+    char hdr[200];
+    snprintf(hdr, sizeof hdr, "POST /x HTTP/1.1\r\nX-Auth: %065d\r\nContent-Length: 0\r\n\r\n", 0);   /* 65 digits */
+    assert(parse(&r, hdr) == HTTP_READY && !strcmp(r.x_auth, "!"));
+    snprintf(hdr, sizeof hdr, "POST /x HTTP/1.1\r\nX-Auth: %064d\r\nContent-Length: 0\r\n\r\n", 0);   /* 64 digits */
+    assert(parse(&r, hdr) == HTTP_READY && strlen(r.x_auth) == 64);
+    assert(parse(&r, "POST /x HTTP/1.1\r\nX-Auth: a\r\nX-Auth: a\r\nContent-Length: 0\r\n\r\n") == HTTP_BAD);
+    /* headers arriving in pieces: parsed once, never taken for a second copy */
+    http_req_init(&r);
+    const char *pc = "POST /x HTTP/1.1\r\nX-Auth: ab\r\nContent-Length: 2\r\n\r\nhi";
+    for (size_t i = 0; i < strlen(pc); i++) http_req_feed(&r, (const uint8_t *)pc + i, 1);
+    assert(r.state == HTTP_READY && !strcmp(r.x_auth, "ab"));
     assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: \r\n\r\n") == HTTP_BAD);
     assert(parse(&r, "GET /x\r\n\r\n") == HTTP_BAD);
     assert(parse(&r, "GET /x HTTP/2.0\r\n\r\n") == HTTP_BAD);
@@ -111,19 +134,21 @@ int main(void)
     assert(parse(&r, longp) == HTTP_READY && strlen(r.path) == 57);
 
     /* too big */
-    static char big[3001];
-    memset(big, 'a', 3000); big[3000] = 0;
+    static char big[5001];
+    memset(big, 'a', 5000); big[5000] = 0;
     http_req_init(&r);
-    assert(http_req_feed(&r, (const uint8_t *)big, 3000) == HTTP_TOO_BIG);
+    assert(http_req_feed(&r, (const uint8_t *)big, 5000) == HTTP_TOO_BIG);
 
-    /* routes */
+    /* routes: / is the page (GET only); any other path goes to the app's GET or POST callback */
     size_t n = respond(&APP, "GET /nope HTTP/1.1\r\n\r\n", &body, &bl);
-    expect_prefix("HTTP/1.1 404 Not Found\r\n"); assert(n == strlen(out));
+    expect_prefix("HTTP/1.1 404 Not Found\r\n"); has("not found"); assert(n == strlen(out));
     respond(&APP, "DELETE / HTTP/1.1\r\n\r\n", &body, &bl);
     expect_prefix("HTTP/1.1 405 Method Not Allowed\r\n");
-    respond(&APP, "POST /api/status HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
+    respond(&APP, "DELETE /api/x HTTP/1.1\r\n\r\n", &body, &bl);
     expect_prefix("HTTP/1.1 405 Method Not Allowed\r\n");
-    respond(&APP, "GET /api/password HTTP/1.1\r\n\r\n", &body, &bl);
+    respond(&APP, "POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
+    expect_prefix("HTTP/1.1 405 Method Not Allowed\r\n");
+    respond(&APP, "GET /api/relay HTTP/1.1\r\n\r\n", &body, &bl);
     expect_prefix("HTTP/1.1 405 Method Not Allowed\r\n");
 
     n = respond(&APP, "GET / HTTP/1.1\r\n\r\n", &body, &bl);
@@ -142,58 +167,47 @@ int main(void)
     assert(!strcmp(out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n"
                         "Connection: close\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\r\n{\"s\":1}"));
     assert(n == strlen(out) && bl == 0);
-    respond(&APP, "GET /api/settings HTTP/1.1\r\n\r\n", &body, &bl);
-    has("\r\n\r\n{\"t\":2}");
+    respond(&APP, "GET /nonce HTTP/1.1\r\n\r\n", &body, &bl);
+    expect_prefix("HTTP/1.1 200 OK\r\n"); has("Content-Type: text/plain; charset=utf-8\r\n"); has("\r\n\r\nabc\n");
 
-    respond(&APP, "POST /api/settings HTTP/1.1\r\nContent-Length: 3\r\n\r\nx=Q", &body, &bl);
-    expect_prefix("HTTP/1.1 200 OK\r\n"); has("\r\n\r\n{\"ok\":true,\"x\":\"Q\"}");
-    respond(&APP, "POST /api/password HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
+    /* POST: the callback sees the path, the headers and the body */
+    respond(&APP, "POST /api/x HTTP/1.1\r\nX-Auth: 01\r\nX-Body-SHA256: 02\r\nContent-Length: 3\r\n\r\nx=Q", &body, &bl);
+    expect_prefix("HTTP/1.1 200 OK\r\n"); has("\r\n\r\n{\"ok\":true,\"len\":3}");
+    respond(&APP, "POST /locked HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
     expect_prefix("HTTP/1.1 429 Too Many Requests\r\n"); has("Connection: close\r\n");
+    respond(&APP, "POST /unauth HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
+    expect_prefix("HTTP/1.1 401 Unauthorized\r\n");
 
     parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 1x\r\n\r\n");
     http_respond(&APP, &r, out, sizeof out, &body, &bl);
     expect_prefix("HTTP/1.1 400 Bad Request\r\n"); has("Connection: close\r\n");
-    http_req_init(&r); http_req_feed(&r, (const uint8_t *)big, 3000);
+    http_req_init(&r); http_req_feed(&r, (const uint8_t *)big, 5000);
     http_respond(&APP, &r, out, sizeof out, &body, &bl);
     expect_prefix("HTTP/1.1 413 Payload Too Large\r\n"); has("Content-Length: ");
 
     /* a request still incomplete gets a 400 (documented behaviour) */
-    parse(&r, "POST /api/settings HTTP/1.1\r\nContent-Length: 9\r\n\r\nx=1");
+    parse(&r, "POST /api/x HTTP/1.1\r\nContent-Length: 9\r\n\r\nx=1");
     assert(r.state == HTTP_MORE);
     http_respond(&APP, &r, out, sizeof out, &body, &bl);
     expect_prefix("HTTP/1.1 400 Bad Request\r\n");
 
-    /* callback codes outside the list become a plain 500, and a callback that filled the scratch
-     * buffer to its last byte (possibly cut short) also gets a 500 */
-    http_app_t app3 = APP; app3.post_settings = odd_post;
-    http_req_t q; parse(&q, "POST /api/settings HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
-    http_respond(&app3, &q, out, sizeof out, &body, &bl);
-    expect_prefix("HTTP/1.1 500 Internal Server Error\r\n");
-    app3.post_settings = failed_post;                   /* the app's own 500 keeps its message */
-    http_respond(&app3, &q, out, sizeof out, &body, &bl);
+    /* an odd status becomes a plain 500; the app's own 500 keeps its message; a reply that
+     * filled the scratch buffer to its last byte (possibly cut short) is a 500 */
+    respond(&APP, "GET /teapot HTTP/1.1\r\n\r\n", &body, &bl);
+    expect_prefix("HTTP/1.1 500 Internal Server Error\r\n"); has("internal error");
+    respond(&APP, "POST /failed HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
     expect_prefix("HTTP/1.1 500 Internal Server Error\r\n"); has("Saving failed."); assert(!strstr(out, "internal error"));
-    app3.post_settings = full_post;
-    http_respond(&app3, &q, out, sizeof out, &body, &bl);
+    respond(&APP, "POST /full HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
     expect_prefix("HTTP/1.1 500 Internal Server Error\r\n"); assert(!strstr(out, "aaaa"));
 
-    /* out too small for headers + body -> 500 with a short body, never truncated */
-    http_app_t app2 = APP; app2.post_settings = big_post;
-    http_req_t p; parse(&p, "POST /api/settings HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
-    n = http_respond(&app2, &p, out, 400, &body, &bl);   /* the callback fills 1536 bytes */
+    /* out too small for headers + body: a 500 with a short body, never cut */
+    http_req_t p; parse(&p, "POST /big HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+    n = http_respond(&APP, &p, out, 400, &body, &bl);
     assert(n == strlen(out) && n <= 400);
     expect_prefix("HTTP/1.1 500 Internal Server Error\r\n");
-    n = http_respond(&app2, &p, out, sizeof out, &body, &bl);   /* roomy out: whole body */
+    n = http_respond(&APP, &p, out, sizeof out, &body, &bl);
     expect_prefix("HTTP/1.1 200 OK\r\n"); assert(n > 1500);
-
-    /* /api/relay: 404 without a handler (the struct's last member); with one, POST only.
-     * The stub post_password (429) stands in for the handler. */
-    respond(&APP, "POST /api/relay HTTP/1.1\r\nContent-Length: 3\r\n\r\nx=1", &body, &bl);
-    expect_prefix("HTTP/1.1 404 Not Found\r\n");
-    http_app_t app_relay = APP; app_relay.post_relay = post_password;
-    respond(&app_relay, "POST /api/relay HTTP/1.1\r\nContent-Length: 3\r\n\r\nx=1", &body, &bl);
-    expect_prefix("HTTP/1.1 429 Too Many Requests\r\n");
-    respond(&app_relay, "GET /api/relay HTTP/1.1\r\n\r\n", &body, &bl);
-    expect_prefix("HTTP/1.1 405 Method Not Allowed\r\n");
+    (void)seen;
 
     puts("http: ok");
     return 0;

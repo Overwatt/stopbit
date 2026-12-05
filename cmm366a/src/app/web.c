@@ -284,7 +284,24 @@ static int post_relay(void *ctx, const http_req_t *r, char *out, size_t cap) {
     return 200;
 }
 
-static http_app_t app = {status_json, settings_json, post_settings, post_password, web_page, WEB_PAGE_LEN, NULL, post_relay};
+/* The old routes behind the new callbacks, until Task 7 of the protocol plan. */
+static int app_get(void *ctx, const char *path, char *out, size_t cap, bool *text)
+{
+    (void)text;
+    if (!strcmp(path, "/api/status")) { status_json(ctx, out, cap); return 200; }
+    if (!strcmp(path, "/api/settings")) { settings_json(ctx, out, cap); return 200; }
+    if (!strcmp(path, "/api/password") || !strcmp(path, "/api/relay")) return fail(out, cap, 405, "method not allowed");
+    return fail(out, cap, 404, "not found");
+}
+static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap)
+{
+    if (!strcmp(r->path, "/api/settings")) return post_settings(ctx, r, out, cap);
+    if (!strcmp(r->path, "/api/password")) return post_password(ctx, r, out, cap);
+    if (!strcmp(r->path, "/api/relay")) return post_relay(ctx, r, out, cap);
+    if (!strcmp(r->path, "/api/status")) return fail(out, cap, 405, "method not allowed");
+    return fail(out, cap, 404, "not found");
+}
+static http_app_t app = {web_page, WEB_PAGE_LEN, app_get, app_post, NULL};
 
 /* ------------------------------------------------------------ clients -- */
 
