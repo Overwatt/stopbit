@@ -92,7 +92,7 @@ Plug in USB; the board shows up as a serial port named "CMM366A gateway".
 
 1. `wifi`: the network name, then its password (not echoed). Then `save`.
 2. `webpass`: the web password (asked twice, not echoed), or `webpass new` for a random one,
-   shown once. Then `save`. Changing settings on the page needs it; `webpass off` clears it,
+   shown once. Then `save`. Signing in on the page needs it; `webpass off` clears it,
    and the page then changes nothing.
 3. `set writers 192.0.2.10, 192.0.2.0/24`: who may write (addresses or subnets). Then `save`.
 4. `status` shows the board's address once it has joined. Give it a fixed address in the
@@ -118,7 +118,7 @@ In a debug build only (see Build): `modlog`, the last 4 KB to and from the WiFi 
 restart it). `modlog` hides as it records, so the secrets never enter its memory: the WiFi
 password (in `AT+WJAP=` and the module's echo of it) and the broker's name and port (in
 `AT+CIPSTART=3,` and its echo) show as `<hidden>`, and the data to and from clients and the
-broker (the page's requests carry the web passwords, the MQTT login its password) shows only as
+broker (the page's requests carry signatures and settings, the MQTT login its password) shows only as
 `<N bytes>`. Commands and the module's answers show as they are.
 
 The gateway serves 4 Modbus TCP clients at once and closes a 5th. (The WiFi module itself
@@ -128,16 +128,46 @@ passes on only about 5 clients per port: a 6th connects but its requests never a
 
 `http://<board>/` shows the gateway's state: the Modbus TCP clients and counters, the controller
 line (its port, RS485 or RS232, and its settings), the WiFi signal, the relay and the USB
-power, the inputs. Anyone on the LAN can read it. Saving settings, switching the relay or the
-USB power, or changing the password asks for the web password; after 5 wrong ones, saving is
-refused for 60 s. The WiFi network is set over USB only, so a mistake on the page can't take the
-board off the network. The page is plain HTTP: change the password from a network you trust.
+power, the inputs. Anyone on the LAN can read it. To change anything, sign in once per visit
+with the web password: the browser turns it into a key (PBKDF2, 30,000 rounds, with the
+board's salt) and signs each change with that key. The password never crosses the network,
+and neither does the key; a new password is sent as its key, encrypted under the current
+one. After 5 bad signatures, changes are refused for 60 s. The WiFi network, the module's
+speed and the two ports are set over USB only, so a mistake on the page can't take the board
+off the network. The page is plain HTTP: what you read and the settings you save can be seen
+on the network, but not the password, and nobody without the key can change anything.
 
 The MQTT station shows the session's state, the broker, messages published, Home Assistant's
 discovery progress, the controller link and the last good poll; its settings set the broker, the
 prefix and the polling; "Read the controller" turns polling on or off. The broker password box
 is write-only: left empty, the password is kept. The status anyone can read includes the
 broker's name and the username, never the password.
+
+## The API
+
+The page uses the same API as Stopbit's gateways and its Manager (`tools/stopbitlib.py`). Reads
+are open; every change is a POST signed with the web key.
+
+| Method, path | Signed | What |
+|---|---|---|
+| `GET /status` | no | identity: `mode`, `board`, `version`, `host`, `mac`, `ip`, `uptime_ms`, `boots`, `running_slot` |
+| `GET /nonce` | no | the nonce the next signed request signs (32 hex; one at a time, used up by a good request) |
+| `GET /api/login` | no | `password_set`, the `salt`, `update_key` (false) |
+| `GET /api/hardware` | no | the board, the MCU and the WiFi module |
+| `GET /api/status` | no | the page's live status |
+| `GET /api/config` | no | the settings, as JSON |
+| `GET /api/settings` | no | `{"text": …}`: the settings the network may change, as `name=value` lines, never a secret |
+| `POST /api/check` | yes | `{"ok":true}` if the key is right |
+| `POST /api/config` | yes | `name=value` lines, all or nothing; an optional `mqtt_pass_enc=` line |
+| `POST /api/password` | yes | `salt=<32 hex>&key=<64 hex>`: the new key under the current key's pad |
+| `POST /api/relay` | yes | `on` or `off` (needs `relay_control on`) |
+
+A signed request carries `X-Body-SHA256` (hex SHA-256 of the body) and `X-Auth` (hex
+HMAC-SHA256 with the key over the nonce, `\n`, the method and path, `\n`, and that hash). The key
+is PBKDF2-HMAC-SHA256 of the password with the salt, 30,000 rounds. Settings the network can't
+change: `wifi_ssid`, `wifi_pass`, `module_baud`, `http_port` and `mbtcp_port` (USB only).
+`mac` is made from the chip's unique ID (`02:` and 5 bytes of its SHA-256), not the WiFi
+module's.
 
 ## MQTT and Home Assistant
 
@@ -242,8 +272,8 @@ drives the relay and refuses every command.
   closes NC.
 - **For a battery charger,** switch a contactor's coil or the charger's enable input, not the
   mains. Wired through NC, the switch reads "on" while charging is stopped.
-- **The page:** the Relay and USB station shows the state and has Switch on and Switch off, with
-  the web password (and the same lockout after wrong passwords as saving settings).
+- **The page:** the Relay and USB station shows the state and has Switch on and Switch off, once
+  you are signed in (and the same lockout after bad signatures as saving settings).
 - **USB:** `relay on`, `relay off`. `status` shows `relay: on (control on)`, `relay: off
   (control on)` or `relay: not in use (control off)`.
 - **Home Assistant:** while a broker is set, a switch, "CMM relay", on the Generator device. It
@@ -287,8 +317,8 @@ the power.
   the port on before it joins WiFi. Without a save, a restart brings back the saved setting.
 - **USB:** `set usb_power on`, `set usb_power off`. `status` shows `usb: power on` or
   `usb: power off`.
-- **The page:** the "Relay and USB" station shows it and has Switch on and Switch off, with the
-  web password; like every change on the page they save the setting, so it stays after a
+- **The page:** the "Relay and USB" station shows it and has Switch on and Switch off once you
+  are signed in; like every change on the page they save the setting, so it stays after a
   restart. The Settings under it have a "USB power" select of its own, with its own Save.
 - **Home Assistant:** while a broker is set, a switch, "USB power", on the CMM366A device,
   whatever `poll` is. Commands go to `cmm366a/<node>/usb/set` (exactly `ON` or `OFF`); the state
@@ -300,7 +330,9 @@ the power.
 
 ## Going back to older firmware
 
-This firmware saves settings version 7. Project 1's firmware reads version 1 only, project 2's
+This firmware saves settings version 8, which adds the web key. Version 7 firmware reads a
+version 8 slot with every setting but no web password (set it again with `webpass`), and this
+firmware reads a version 7 slot the same way. Project 1's firmware reads version 1 only, project 2's
 versions 1 and 2, so going back to either after a `save` (a save on the page counts) loses the
 settings: after one save it finds the other slot's older save (the settings from before), but
 only if that older firmware can read the other slot: project 1 can't read a version 2 slot, so
@@ -363,6 +395,9 @@ All Python standard library only:
   without printing them, and `--webpass-from FILE` likewise sets the web password (`webpass`,
   both prompts answered from the file; it prints `<webpass>` in its place). `--mqtt-from FILE`
   runs `mqtt` from `host=`, `port=`, `user=` and `password=` lines and prints `<mqtt>` for them.
+- `tools/protocol_check.py HOST PASSWORD_FILE` checks the protocol on a board with
+  `tools/stopbitlib.py`: reads, refusals, a signed round trip; its only change is `poll_s`,
+  moved by one and put back. It never prints the password or the key.
 - `tools/mqtt_broker.py`: a small MQTT broker for tests (retained messages, last will,
   keepalive, login), with faults on request (`--drop-after`, `--no-pingresp`, `--refuse-login`,
   `--birth-after`); `--report FILE` checks the retained messages as Home Assistant would read

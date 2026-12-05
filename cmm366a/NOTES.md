@@ -602,6 +602,18 @@ of a public repo. Which firmware the module actually runs is unknown until we as
   in the EMC3290's AT firmware, unless we replace that too, which is hard: it is a soldered
   module with its own download UART.
 
+## Stopbit's protocol (stage 3, part 1)
+
+- The web password is a PBKDF2-HMAC-SHA256 key (30000 rounds), kept with its salt in settings
+  version 8. Every change is a signed POST; see the README's "The API".
+- `webpass` derives the key in slices of 120 rounds per main-loop pass and prints the time it
+  took and the longest slice. Fill in from the board: "<N> ms in all, longest slice <M> us".
+  Slices must stay under about 5 ms (the module's 2 KB receive ring, at 460800 baud, holds
+  about 44 ms; the watchdog can fire after 1.4 s).
+- The boot count lives in RTC backup registers BKP0R (count) and BKP1R (its complement). Fill in
+  from the board: whether it counts across `reset`, and across a power cycle with the CR2032.
+- `/status`'s `mac` is made from the chip's unique ID; the module's own MAC was never read.
+
 ## Still unknown
 
 - Whether the module keeps its TCP servers across a WiFi drop (`STATION_DOWN` then `UP`).
