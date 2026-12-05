@@ -134,8 +134,11 @@ board's salt) and signs each change with that key. The password never crosses th
 and neither does the key; a new password is sent as its key, encrypted under the current
 one. After 5 bad signatures, changes are refused for 60 s. The WiFi network, the module's
 speed and the two ports are set over USB only, so a mistake on the page can't take the board
-off the network. The page is plain HTTP: what you read and the settings you save can be seen
-on the network, but not the password, and nobody without the key can change anything.
+off the network. The page is plain HTTP. Against someone who only listens, the password never
+crosses the network and nothing can be changed without the key; what you read and the settings
+you save can be seen, and a weak password can still be guessed offline from what is seen, so use a strong
+one. Someone who can alter the traffic can alter the page and read the password as you type it,
+so sign in from a network you trust.
 
 The MQTT station shows the session's state, the broker, messages published, Home Assistant's
 discovery progress, the controller link and the last good poll; its settings set the broker, the

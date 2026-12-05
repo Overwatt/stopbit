@@ -3,9 +3,10 @@
 
 usage: tools/protocol_check.py HOST PASSWORD_FILE
 PASSWORD_FILE: a password= line, or the password alone on its first line. It is never printed,
-nor is the key. Reads first, then refusals (an unsigned request, a wrong key, a reused nonce:
-three bad signatures, below the lock's five, each followed by a good one), then a round trip.
-The only change is poll_s, moved by one and put back.
+nor is the key. Reads first, then refusals (an unsigned request and a wrong key, then a good
+request; a reused nonce, then a good request: at most two bad signatures in a row, well below
+the lock's five), then a round trip. The only change is poll_s, moved by one and put back,
+even if a check fails midway; if putting it back fails, the script says which value to restore.
 """
 import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
@@ -85,9 +86,15 @@ def main():
 
     poll_s = int(dict(l.split("=", 1) for l in text.splitlines() if "=" in l)["poll_s"])
     moved = poll_s + 1 if poll_s < 3600 else poll_s - 1
-    d.auth("POST", "/api/config", f"poll_s={moved}".encode())
-    check("poll_s changed", f"poll_s={moved}\n" in settings(d))
-    d.auth("POST", "/api/config", f"poll_s={poll_s}".encode())
+    try:
+        d.auth("POST", "/api/config", f"poll_s={moved}".encode())
+        check("poll_s changed", f"poll_s={moved}\n" in settings(d))
+    finally:
+        try:
+            d.auth("POST", "/api/config", f"poll_s={poll_s}".encode())
+        except Exception as e:
+            print(f"FAIL  poll_s NOT put back: set it to {poll_s} by hand ({type(e).__name__})")
+            sys.exit(1)
     check("poll_s put back", settings(d) == text)
 
     print("all ok" if not fails else f"{fails} FAILED")
