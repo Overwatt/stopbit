@@ -300,6 +300,19 @@ the repo.
   works. Any other command unanswered for 5 s still restarts the module, but a status query
   unanswered for 2 s is followed by an `AT` probe and asked again, so the checks above don't
   add restarts; silence to the probe too is a restart.
+- **A send answered ERROR just after a client stop** (the fix's board check, boot 5 of 6): the
+  firmware stopped a page client (`AT+CIPSTOP=2,<rport>`, OK), its `AT` probe got OK, then the
+  broker's `AT+CIPSEND=3,84` got `>` and the bytes, then ERROR. The retry's echo came back one
+  character at a time between events, with no answer in 5 s, so the module was restarted. Likely
+  cause: the stop saved server 2 as stopped (a flash write on A276), and the module runs its code
+  from flash, so it stalls while writing. Not proven. Since then:
+  - page replies end with `net_finish`: the browser closes its end, as `Connection: close` asks,
+    and net stops the client itself only if it hasn't closed within 3 s. A client closing its
+    own end changes nothing saved (502's clients did it all through the tests, and 502 still
+    started by itself at every power-up);
+  - after a send answered ERROR the module is probed one `AT` at a time, 2.5 s apart, for up to
+    15 s, before anything else goes. A client's piece then goes once more; a broker piece doesn't
+    (part of it may have reached the broker): the session is dropped and MQTT opens a new one.
 - Not tried: real WiFi drops, and how soon after a dead start `close` first shows.
 
 ### Updating the module's firmware (done 2026-12-05: A247 to A276)

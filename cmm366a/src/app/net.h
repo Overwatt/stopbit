@@ -14,6 +14,7 @@
 #define NET_TXBUF     6144       /* queued outgoing data, all clients */
 #define NET_PIECE     1024       /* the most one AT+CIPSEND carries */
 #define NET_BROKER_ID 3          /* the module's socket id for the MQTT broker (a tcp_client) */
+#define NET_LINGER_MS 3000       /* net_finish: how long the peer has to close its end */
 #define NET_RESERVE   1280       /* queue room for Modbus TCP replies: 4 x 260 bytes and record headers */
 #define NET_BROKER_KEEP (NET_RESERVE + 2304)   /* free room broker data leaves: Modbus replies and
                                                   a page reply (web.c's REPLY_MAX, 1600) or piece */
@@ -60,6 +61,9 @@ void net_poll(net_t *n, uint32_t now_ms);
 bool   net_send(net_t *n, uint16_t rport, const uint8_t *d, size_t len);
 size_t net_room(const net_t *n);                      /* bytes net_send would take now */
 void   net_close(net_t *n, uint16_t rport);           /* after its queued data has gone */
+/* A reply that ends with "Connection: close": after its queued data has gone, wait up to
+ * NET_LINGER_MS for the peer to close its end, then close it as net_close does. */
+void   net_finish(net_t *n, uint16_t rport);
 void   net_status(const net_t *n, net_status_t *s);
 int    net_kind(const net_t *n, uint16_t rport);
 /* The AT parser is inside a DATA payload (the debug build's module trace follows it). */
@@ -80,6 +84,8 @@ struct net_client {
     bool     connected;          /* CONNECTED came: ip is known */
     bool     closing;            /* net_close, a drop or a failed send: AT+CIPSTOP once its queue
                                     is empty and the stop list has room; its data is ignored */
+    bool     finish;             /* ... net_finish: first the peer has NET_LINGER_MS to close */
+    bool     lingering;          /* ... its queue is empty, since t_wait */
     uint8_t  kind;
     uint16_t rport;
     uint32_t ip;
@@ -123,6 +129,7 @@ struct net {
     bool     settle_after;       /* this command can stall the module: probe after it */
     bool     err_ok;             /* an ERROR is an answer, not a failure (CIPSTOP, MQTTAUTOSTART) */
     bool     settle;             /* probe with AT before the next command */
+    bool     settle_slow;        /* ... after a send answered ERROR: one AT each 2.5 s, for 15 s */
     bool     quiet;              /* ... and send it no sooner than QUIET_MS after t_quiet */
     uint32_t t_quiet;            /* when the last server-level command that can stall it was answered */
     uint32_t t_cmd, cmd_ms;

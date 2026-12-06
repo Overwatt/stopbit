@@ -380,7 +380,7 @@ void web_poll(uint32_t now_ms) {
             wc[i].answered = true;
             wc[i].off = 0;
             if (!net_send(w_net, wc[i].rport, (const uint8_t *)out, len)) { net_close(w_net, wc[i].rport); continue; }
-            if (!wc[i].body) net_close(w_net, wc[i].rport);
+            if (!wc[i].body) net_finish(w_net, wc[i].rport);   /* the browser closes its end (Connection: close) */
             continue;
         }
         if (wc[i].body && wc[i].off < wc[i].body_len) {         /* the page, as room allows */
@@ -389,7 +389,7 @@ void web_poll(uint32_t now_ms) {
             if (room < 512 && room < k) continue;
             if (k > room) k = room;
             if (net_send(w_net, wc[i].rport, wc[i].body + wc[i].off, k)) wc[i].off += k;
-            if (wc[i].off == wc[i].body_len) net_close(w_net, wc[i].rport);
+            if (wc[i].off == wc[i].body_len) net_finish(w_net, wc[i].rport);
         }
     }
 }

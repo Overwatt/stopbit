@@ -1010,8 +1010,8 @@ static void t_send_errors(void)
     http_client(40002);
     rule("AT+CIPSEND=*", ">", ERR, 2, 0);              /* prompt, then ERROR after the bytes */
     CHECK(net_send(&net, 40002, big, 1500));
-    run(20);                                           /* twice: queue gone, client closed */
-    EXPECT(cmds(0), "AT+CIPSEND=2,40002,1024|P1024|AT+CIPSEND=2,40002,1024|P1024|AT+CIPSTOP=2,40002|AT");
+    run(20);                                           /* twice (an AT after each): queue gone, client closed */
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,1024|P1024|AT|AT+CIPSEND=2,40002,1024|P1024|AT|AT+CIPSTOP=2,40002|AT");
     CHECK(st().send_errors == 1 && st().cmd_errors == 0 && net_room(&net) == NET_TXBUF - 4);
     char cl[40];
     snprintf(cl, sizeof cl, "closed %d 40002", NET_KIND_HTTP);
@@ -1023,7 +1023,7 @@ static void t_send_errors(void)
     rule("AT+CIPSEND=*", ERR, 0, 2, 0);
     CHECK(net_send(&net, 40002, big, 10));
     run(10);
-    EXPECT(cmds(0), "AT+CIPSEND=2,40002,10|AT+CIPSEND=2,40002,10|AT+CIPSTOP=2,40002|AT");
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,10|AT|AT+CIPSEND=2,40002,10|AT|AT+CIPSTOP=2,40002|AT");
     CHECK(st().send_errors == 1);
 
     up();                                              /* fix 2.1: no '>' in 5 s: off at once, no probe */
@@ -1065,6 +1065,83 @@ static void t_send_errors(void)
     CHECK(count("AT+CIPSEND") == 1 && st().send_errors == 0 && st().restarts == 0);
 }
 
+/* ---- a send answered ERROR: the module may be busy (an A276 flash write after a client stop,
+ * NOTES). One AT at a time, 2.5 s apart, for up to 15 s, before anything else goes; then a
+ * client's piece goes again, but the broker's session is dropped (part of the piece may have
+ * reached the broker, so its stream is broken) ---- */
+static void b_link(const char *what);
+static void t_send_settle(void)
+{
+    up();                                              /* the broker: settled, then closed, no retry */
+    CHECK(net_broker_open(&net, "broker.example", 1883));
+    run(1200);
+    b_link("CONNECTED");
+    run(1200);
+    clear();
+    rule("AT+CIPSEND=3,*", ">", ERR, 1, 0);
+    CHECK(net_broker_send(&net, big, 50) == 50);
+    run(1300);
+    EXPECT(cmds(0), "AT+CIPSEND=3,50|P50|AT|AT+CIPSTOP=3|AT");
+    CHECK(evcount("broker closed 0") == 1 && st().send_errors == 1 && st().restarts == 0);
+
+    up();                                              /* a client: the module deaf for 5 s, then the retry */
+    http_client(40002);
+    rule("AT+CIPSEND=*", ">", ERR, 1, 0);
+    rule("AT", SILENT, 0, 2, 0);
+    CHECK(net_send(&net, 40002, big, 10));
+    run(5000 + 300 + 10);                              /* the third AT answered; the other two get 300 ms */
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,10|P10|AT|AT|AT|AT+CIPSEND=2,40002,10|P10");
+    CHECK(F.cmd_t[3] - F.cmd_t[2] == 2500 && F.cmd_t[4] - F.cmd_t[3] == 2500 && F.cmd_t[5] - F.cmd_t[4] == 301);   /* its OK 1 ms on, then 300 ms */
+    CHECK(st().restarts == 0 && st().send_errors == 0 && F.overlap == 0);
+
+    up();                                              /* deaf for good: off 15 s after the ERROR */
+    http_client(40002);
+    rule("AT+CIPSEND=*", ">", ERR, 1, 0);
+    rule("AT", SILENT, 0, 0, 0);
+    CHECK(net_send(&net, 40002, big, 10));
+    run(3);
+    long t = (long)F.cmd_t[2];                         /* the first probe, as the ERROR came */
+    run(15000 + 10);
+    CHECK(evtime("power 0", 1) == t + 15000 && st().restarts == 1);
+}
+
+/* ---- net_finish: a page reply ends with Connection: close, so the browser closes its end; net
+ * waits for that (3 s at most) instead of AT+CIPSTOP=2,<rport>, which on A276 saves server 2 as
+ * stopped and may stall the module (NOTES) ---- */
+static void t_finish(void)
+{
+    char cl[40];
+    snprintf(cl, sizeof cl, "closed %d 40002", NET_KIND_HTTP);
+    up();
+    http_client(40002);
+    CHECK(net_send(&net, 40002, big, 100));
+    net_finish(&net, 40002);
+    run(2990);
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,100|P100");
+    gone(40002);                                       /* the browser closes */
+    run(2);
+    CHECK(evcount(cl) == 1 && st().clients == 0);
+    run(10000);
+    CHECK(count("AT+CIPSTOP") == 0 && st().dropped == 0);
+
+    up();                                              /* it doesn't: closed 3 s after the reply went */
+    http_client(40002);
+    CHECK(net_send(&net, 40002, big, 100));
+    net_finish(&net, 40002);
+    run(10);
+    long t = (long)F.cmd_t[1];                         /* the payload went then */
+    run(3000);
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,100|P100|AT+CIPSTOP=2,40002|AT");
+    CHECK(F.cmd_t[2] >= t + 3000 && F.cmd_t[2] <= t + 3002 && evcount(cl) == 1);
+
+    up();                                              /* net_close afterwards: at once */
+    http_client(40002);
+    net_finish(&net, 40002);
+    net_close(&net, 40002);
+    run(5);
+    EXPECT(cmds(0), "AT+CIPSTOP=2,40002|AT");
+}
+
 /* ---- fix 1.6: the payload goes whole, or the module is restarted ---- */
 static void t_payload_write(void)
 {
@@ -1088,10 +1165,10 @@ static void t_payload_write(void)
     run(2);
     F.room = 500;
     run(500);
-    EXPECT(cmds(0), "AT+CIPSEND=2,40002,1000");
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,1000|AT");               /* the probe after the ERROR */
     F.room = 2048;
     run(5);
-    EXPECT(cmds(0), "AT+CIPSEND=2,40002,1000|AT+CIPSEND=2,40002,1000|P1000");
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,1000|AT|AT+CIPSEND=2,40002,1000|P1000");
     CHECK(st().restarts == 0);
 
     up();                                              /* ... for at most 1 s (fix 2.2) */
@@ -1100,11 +1177,11 @@ static void t_payload_write(void)
     CHECK(net_send(&net, 40002, big, 1000));
     run(2);
     F.room = 500;
-    uint32_t e = F.cmd_t[0] + 100;                     /* the ERROR comes then */
-    run(e + 999 - (now - T0));
-    CHECK(evcount("power 0") == 0 && F.ncmd == 1);
+    uint32_t e = F.cmd_t[0] + 100;                     /* the ERROR comes then, the probe's OK 1 ms on */
+    run(e + 1000 - (now - T0));
+    CHECK(evcount("power 0") == 0 && F.ncmd == 2);
     run(1);
-    CHECK(evtime("power 0", 1) == (long)e + 1000 && st().restarts == 1);
+    CHECK(evtime("power 0", 1) == (long)e + 1001 && st().restarts == 1);
 
     up();                                              /* a first piece waits at most 1 s too */
     http_client(40002);
@@ -1141,7 +1218,7 @@ static void t_payload_write(void)
     F.payload = 0;                                     /* the module gives up waiting */
     outs(ERR);
     run(3);
-    EXPECT(cmds(0), "AT+CIPSEND=2,40002,10|AT+CIPSEND=2,40002,10|P10");   /* the send's one retry */
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,10|AT|AT+CIPSEND=2,40002,10|P10");   /* a probe, the send's one retry */
     CHECK(F.sentn == 10 && st().send_errors == 0 && st().restarts == 0 && F.overlap == 0);
 
     up();
@@ -1650,19 +1727,13 @@ static void t_broker_lost(void)
     CHECK(net_broker_open(&net, "broker.example", 1883));
     run(1300);
     CHECK(count("AT+CIPAUTOCONN=3,0") == 1 && count("AT+CIPSEND=3") == 0);
-    /* a broker piece that fails twice: CLOSED, a send error, no module restart */
-    b_open();
-    rule("AT+CIPSEND=3,*", ERR, 0, 2, 0);
-    CHECK(net_broker_send(&net, big, 50) == 50);
-    run(1300);
-    CHECK(count("AT+CIPSEND=3,50") == 2 && evcount("broker closed 0") == 1 && st().send_errors == 1);
-    CHECK(count("AT+CIPSTOP=3") == 1 && st().restarts == 0);
-    /* once: it goes again, fine */
+    /* a broker piece answered ERROR: CLOSED at once (no retry), a send error, no module restart */
     b_open();
     rule("AT+CIPSEND=3,*", ERR, 0, 1, 0);
     CHECK(net_broker_send(&net, big, 50) == 50);
-    run(10);
-    CHECK(count("AT+CIPSEND=3,50") == 2 && F.sentn == 50 && evcount("broker closed") == 0);
+    run(1300);
+    CHECK(count("AT+CIPSEND=3,50") == 1 && evcount("broker closed 0") == 1 && st().send_errors == 1);
+    CHECK(count("AT+CIPSTOP=3") == 1 && st().restarts == 0);
 }
 
 int main(void)
@@ -1685,6 +1756,8 @@ int main(void)
     t_full();
     t_send();
     t_send_errors();
+    t_send_settle();
+    t_finish();
     t_payload_write();
     t_failures();
     t_stops();

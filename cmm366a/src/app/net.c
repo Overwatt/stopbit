@@ -15,6 +15,9 @@
 #define PROBE_MS         300        /* AT probes this far apart */
 #define PROBE_FAILS      10         /* unanswered at one speed: try the other; twice that: restart */
 #define SETTLE_MS        5000       /* probing after a command that can stall the module */
+#define SLOW_PROBE_MS    2500       /* after a send answered ERROR (the module may be writing its flash,
+                                       NOTES): one AT this often, */
+#define SLOW_SETTLE_MS   15000      /* ... for this long; a module restart costs about 10 s anyway */
 #define QUIET_MS         1000       /* ... and, for a server-level one (not a client's CIPSTOP), no
                                        other command until this long after its answer */
 #define VERIFY_MS        2000       /* a server's status this long after its start's OK: a start that
@@ -315,7 +318,8 @@ static void module_off(net_t *n, bool fault)
         n->backoff_ms = ms * 2 < BACKOFF_MAX_MS ? ms * 2 : BACKOFF_MAX_MS;
     }
     n->io.power(n->io.ctx, false);
-    n->cmd = C_NONE; n->settle = false; n->quiet = false; n->fails = 0; piece_done(n); n->payload_due = false;
+    n->cmd = C_NONE; n->settle = n->settle_slow = false; n->quiet = false; n->fails = 0; piece_done(n);
+    n->payload_due = false;
     clients_clear(n);
     broker_lost(n, NET_BFAIL_CLOSED, false);          /* the module is off: id 3 is gone */
     n->b_auto = false;
@@ -341,15 +345,17 @@ static void station_down(net_t *n)
     join_begin(n, J_POLL);            /* the module rejoins by itself */
 }
 
-/* A send ended. Failed twice: its queue goes and the client is closed (a cut reply is worse
- * than none). */
+/* A send ended. Failed: first the module is probed, one AT at a time for up to 15 s (it may be
+ * busy). Then a client's piece goes again, and if that fails too its queue goes and the client is
+ * closed (a cut reply is worse than none). The broker's session is dropped at once: part of the
+ * piece may have reached the broker, so a retry would break its stream; MQTT opens a new one. */
 static void sent(net_t *n, int r)
 {
-    if (n->piece_id == NET_BROKER_ID) {                                 /* the broker's: twice, then it goes */
-        if (r == R_OK) { piece_done(n); n->fails = 0; return; }
-        if (n->b_state != NET_BROKER_OPEN) { piece_done(n); return; }   /* closing anyway */
-        if (++n->piece_tries < 2) return;
+    if (r != R_OK) { n->settle = true; n->settle_slow = true; }
+    if (n->piece_id == NET_BROKER_ID) {
         piece_done(n);
+        if (r == R_OK) { n->fails = 0; return; }
+        if (n->b_state != NET_BROKER_OPEN) return;                      /* closing anyway */
         n->send_errors++;
         broker_lost(n, NET_BFAIL_CLOSED, true);
         return;
@@ -362,6 +368,7 @@ static void sent(net_t *n, int r)
     queue_drop(n, c->rport);
     n->send_errors++;
     c->closing = true;
+    c->finish = false;
 }
 
 /* A client's AT+CIPSTOP was answered. An ERROR with no other server id left to try is a failure;
@@ -478,16 +485,16 @@ static void probe_tick(net_t *n)
 {
     if (n->probe_ok) {                 /* the module answers; not a command succeeding (fails stays) */
         if (n->answers < n->probes && n->now - n->t_ok < PROBE_MS) return;
-        n->cmd = C_NONE; n->settle = false;
+        n->cmd = C_NONE; n->settle = false; n->settle_slow = false;
         if (n->state == NET_PROBING) { n->state = NET_SETUP; n->step = S_UART; }
         return;
     }
-    if (n->state != NET_PROBING && n->now - n->t_cmd >= SETTLE_MS) {   /* no answer: as a command's */
-        n->cmd_errors++;
+    if (n->state != NET_PROBING && n->now - n->t_cmd >= (n->settle_slow ? SLOW_SETTLE_MS : SETTLE_MS)) {
+        n->cmd_errors++;               /* no answer: as a command's */
         module_off(n, true);
         return;
     }
-    if (n->now - n->t_probe < PROBE_MS) return;
+    if (n->now - n->t_probe < (n->settle_slow ? SLOW_PROBE_MS : PROBE_MS)) return;
     if (n->state == NET_PROBING) {
         if (++n->probe_fails >= 2 * PROBE_FAILS) { n->cmd = C_NONE; module_off(n, true); return; }
         if (n->probe_fails == PROBE_FAILS) {
@@ -623,9 +630,13 @@ static void clients_tick(net_t *n)
         if (!c->used) continue;
         if (!c->closing && (!c->connected || c->kind == NET_KIND_UNKNOWN) &&
             n->now - c->t_wait >= (c->connected ? KIND_MS : EARLY_MS)) drop(n, c);
-        if (c->closing && !queued(n, c->rport) && !(n->piece_n && n->piece_rport == c->rport) &&
-            stop_add(n, c->rport, c->kind))
-            client_free(n, c);
+        if (!c->closing || queued(n, c->rport) || (n->piece_n && n->piece_rport == c->rport)) continue;
+        if (c->finish) {              /* the peer closes its end first: then no CIPSTOP, which on A276
+                                         saves the server as stopped and may stall the module (NOTES) */
+            if (!c->lingering) { c->lingering = true; c->t_wait = n->now; }
+            if (n->now - c->t_wait < NET_LINGER_MS) continue;
+        }
+        if (stop_add(n, c->rport, c->kind)) client_free(n, c);
     }
 }
 
@@ -845,7 +856,7 @@ void net_configure(net_t *n, const char *ssid, const char *pass, uint16_t mb_por
 void net_start(net_t *n, uint32_t now_ms)
 {
     n->now = now_ms;
-    n->cmd = C_NONE; n->settle = false; n->quiet = false; n->fails = 0; piece_done(n);
+    n->cmd = C_NONE; n->settle = n->settle_slow = false; n->quiet = false; n->fails = 0; piece_done(n);
     n->payload_due = false; n->changed = false;
     clients_clear(n);
     broker_lost(n, NET_BFAIL_CLOSED, false);
@@ -943,7 +954,13 @@ size_t net_room(const net_t *n)
 void net_close(net_t *n, uint16_t rport)
 {
     struct net_client *c = client(n, rport);
-    if (c) c->closing = true;
+    if (c) { c->closing = true; c->finish = false; }
+}
+
+void net_finish(net_t *n, uint16_t rport)
+{
+    struct net_client *c = client(n, rport);
+    if (c && !c->closing) { c->closing = true; c->finish = true; }
 }
 
 void net_status(const net_t *n, net_status_t *s)
