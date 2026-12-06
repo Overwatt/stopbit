@@ -800,6 +800,57 @@ static void t_up_check(void)
     CHECK(st().restarts == 0 && st().cmd_errors == 1 && exact("AT+CIPSTOP=1") == 0);
 }
 
+/* ---- 7c: the minute's WJAP? and server checks let a queued reply go first, but go at most 10 s
+ * late (a client polling all the time would put them off for good) ---- */
+static void t_up_defer(void)
+{
+    up();
+    uint32_t due = now - T0 - 1000 + 60000;            /* UP came 1 s ago; the minute's checks then */
+    mb_client(40001);
+    run(due - 500 - (now - T0));
+    F.room = 30;                                       /* a reply that can't go yet (commands can), over the due time */
+    CHECK(net_send(&net, 40001, MB, sizeof MB));
+    run(900);
+    CHECK(count("AT+WJAP?") == 0 && count("AT+CIPSEND") == 0);
+    F.room = 2048;
+    int k = F.ncmd;
+    run(50);
+    EXPECT(cmds(k), "AT+CIPSEND=1,40001,12|P12|AT+WJAP?|AT+CIPSTATUS=1|AT+CIPSTATUS=2");
+
+    up();                                              /* replies queued all the time */
+    due = now - T0 - 1000 + 60000;
+    mb_client(40001);
+    run(due - 1000 - (now - T0));                      /* busy from 1 s before the minute's checks */
+    F.rate = 11;
+    while (now - T0 < due + 12000) {
+        if (net_room(&net) > 1100) CHECK(net_send(&net, 40001, big, 1000));
+        F.sentn = 0;
+        run(1);
+    }
+    int w = find("AT+WJAP?");
+    CHECK(w >= 0 && F.cmd_t[w] >= due + 10000 && F.cmd_t[w] < due + 10050);
+    CHECK(!strcmp(F.cmd[w + 1], "AT+CIPSTATUS=1") && !strcmp(F.cmd[w + 2], "AT+CIPSTATUS=2"));
+    CHECK(st().restarts == 0 && st().cmd_errors == 0);
+}
+
+/* ---- a client of unknown kind is stopped on both servers: the module answers OK whatever the
+ * rport (NOTES), so server 1's OK doesn't mean it was closed ---- */
+static void t_stops_unknown(void)
+{
+    up();
+    conn(40002);                                       /* connected, says nothing: dropped in 10 s */
+    run(10000 + 10);
+    EXPECT(cmds(0), "AT+CIPSTOP=1,40002|AT|AT+CIPSTOP=2,40002|AT");
+    CHECK(st().dropped == 1 && st().cmd_errors == 0 && st().clients == 0);
+
+    up();                                              /* its CLOSED after the first: no second */
+    rule("AT+CIPSTOP=1,*", OK "\r\n+CIPEVENT:CLIENT,CLOSED,192.0.2.19,40003\r\n", 0, 1, 0);
+    conn(40003);
+    run(10000 + 10);
+    EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT");
+    CHECK(st().dropped == 1 && st().cmd_errors == 0);
+}
+
 /* ---- 7: UP: WJAP? every 60 s, AT after 30 s quiet; a dead module → restart, clients closed ---- */
 static void t_up(void)
 {
@@ -862,7 +913,7 @@ static void t_clients(void)
     conn(40003); sock(40003, "\x01\x02\x03\x04", 4);
     sock(40003, "\x05\x06\x07\x08", 4);                /* more, while it is being closed: ignored */
     run(5);
-    EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT");
+    EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT|AT+CIPSTOP=2,40003|AT");   /* unknown kind: both servers */
     CHECK(evcount("data") == 0 && net_kind(&net, 40003) == NET_KIND_UNKNOWN && st().clients == 0);
     CHECK(st().dropped == 1 && st().cmd_errors == 0);
 
@@ -942,7 +993,7 @@ static void t_full(void)
     CHECK(st().clients == 8 && F.ncmd == 0);
     conn(40009);
     run(5);
-    EXPECT(cmds(0), "AT+CIPSTOP=1,40009|AT");
+    EXPECT(cmds(0), "AT+CIPSTOP=1,40009|AT|AT+CIPSTOP=2,40009|AT");   /* its server unknown: both */
     CHECK(st().clients == 8 && st().dropped == 1);
 }
 
@@ -1290,7 +1341,7 @@ static void t_stops(void)
     run(2);
     gone(40004);
     run(3000);
-    EXPECT(cmds(4), "AT+CIPSTOP=1,40003|AT");
+    EXPECT(cmds(4), "AT+CIPSTOP=1,40003|AT|AT+CIPSTOP=2,40003|AT");
     CHECK(st().cmd_errors == 0 && st().dropped == 2);
 
     up();                                              /* no answer: off at once (fix 2.6) */
@@ -1311,8 +1362,10 @@ static void t_stops(void)
         char line[32];
         snprintf(line, sizeof line, "AT+CIPSTOP=1,%u", p);
         CHECK(exact(line) == 1);
+        snprintf(line, sizeof line, "AT+CIPSTOP=2,%u", p);
+        CHECK(exact(line) == 1);
     }
-    CHECK(count("AT+CIPSTOP") == 9 && st().dropped == 9 && st().clients == 0 && F.overlap == 0);
+    CHECK(count("AT+CIPSTOP") == 18 && st().dropped == 9 && st().clients == 0 && F.overlap == 0);
 }
 
 /* ---- fix 2.5, 3.1, 3.3: after a server-level command that can stall the module, the next command
@@ -1364,8 +1417,9 @@ static void t_fair(void)
     CHECK(net_send(&net, 40001, MB, sizeof MB) && net_send(&net, 40001, MB, sizeof MB));
     for (uint16_t p = 40003; p <= 40006; p++) { conn(p); sock(p, "\x01\x02\x03\x04", 4); }
     run(50);
-    EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT|AT+CIPSEND=1,40001,12|P12|AT+CIPSTOP=1,40004|AT|"
-                    "AT+CIPSEND=1,40001,12|P12|AT+CIPSTOP=1,40005|AT|AT+CIPSTOP=1,40006|AT");
+    EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT|AT+CIPSEND=1,40001,12|P12|AT+CIPSTOP=2,40003|AT|"
+                    "AT+CIPSEND=1,40001,12|P12|AT+CIPSTOP=1,40004|AT|AT+CIPSTOP=2,40004|AT|"
+                    "AT+CIPSTOP=1,40005|AT|AT+CIPSTOP=2,40005|AT|AT+CIPSTOP=1,40006|AT|AT+CIPSTOP=2,40006|AT");
     CHECK(st().dropped == 4 && st().cmd_errors == 0 && F.overlap == 0);
 
     up();                                              /* a garbage client every 800 ms, a reply queued */
@@ -1381,7 +1435,7 @@ static void t_fair(void)
     int i = find("AT+CIPSEND=1,40001,12"), n = 0;
     for (int k = q; k < i; k++) n += !strncmp(F.cmd[k], "AT+CIPSTOP", 10);
     CHECK(i >= q && n <= 1 && F.cmd_t[i] - tq < 10 && exact("P12") == 1);
-    CHECK(count("AT+CIPSTOP") == 25 && st().dropped == 25 && st().clients == 1);
+    CHECK(count("AT+CIPSTOP") == 50 && st().dropped == 25 && st().clients == 1);   /* each on both servers */
 }
 
 /* ---- 11: station down: clients closed, poll WJAPS, servers reopened on UP ---- */
@@ -1749,6 +1803,8 @@ int main(void)
     t_servers_kept();
     t_servers_dead();
     t_up_check();
+    t_up_defer();
+    t_stops_unknown();
     t_servers();
     t_up();
     t_clients();

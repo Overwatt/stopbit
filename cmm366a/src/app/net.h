@@ -116,6 +116,7 @@ struct net {
     bool     s_listen;
     uint16_t s_port;
     uint8_t  checks;             /* UP: servers whose status is due (bit 0: 1, bit 1: 2) */
+    uint32_t t_due;              /* UP: when this minute's checks fell due */
     bool     changed;            /* net_configure changed something: restart */
     /* the one command or send in flight */
     uint8_t  cmd;                /* what (net.c's C_ codes); 0 = none */

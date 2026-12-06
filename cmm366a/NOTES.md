@@ -278,6 +278,8 @@ the repo.
     server 2 was saved as stopped at each debug-build boot.
   - A276 only: a stop for a client the Mac had closed 1.5 s before saved the server as stopped
     too (the module may still have counted it live). On A247 the same test didn't.
+  - So the firmware stops a client of unknown kind (it sent nothing, or garbage) on both
+    servers. Before, server 1's OK ended it, and a silent page client was never closed.
 - **Stopping and restarting a running server can leave nothing listening (the 502 drop).** The
   module accepts connections for a moment after `AT+CIPSTOP=<id>` answers OK. If a client gets
   in then and stays connected, the next `AT+CIPSTART` answers OK but nothing listens: 502 refuses
@@ -294,8 +296,9 @@ the repo.
   `AT+CIPSTART` it asks `AT+CIPSTATUS` (at once after an ERROR, 2 s after an OK) and keeps the
   server if it listens on the right port. Only a server that isn't listening, or listens on
   another port (the setting changed), is stopped and started, and the second failure restarts
-  the module. While UP, both servers' status follows every `AT+WJAP?` (60 s); one not listening
-  restarts the module, whose own start brings it back.
+  the module. While UP, both servers' status follows every `AT+WJAP?` (60 s; after any queued
+  reply, but at most 10 s late); one not listening restarts the module, whose own start brings it
+  back.
 - **A276 now and then doesn't answer a command at all** (no echo, no answer); the next one
   works. Any other command unanswered for 5 s still restarts the module, but a status query
   unanswered for 2 s is followed by an `AT` probe and asked again, so the checks above don't

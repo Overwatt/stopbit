@@ -33,7 +33,8 @@
 #define BACKOFF_RESET_MS 600000     /* UP this long: the next restart is quick again */
 #define JOIN_POLL_MS     2000
 #define JOIN_MS          60000
-#define RSSI_MS          60000
+#define RSSI_MS          60000      /* AT+WJAP?, then both servers' status: this often, */
+#define LATE_MS          10000      /* ... after queued replies, but at most this late */
 #define IDLE_MS          30000      /* no module traffic this long: AT */
 #define EARLY_MS         2000       /* DATA's CONNECTED must come within this */
 #define KIND_MS          10000      /* a connected client's first 4 bytes must come within this */
@@ -147,8 +148,8 @@ static void stop_remove(net_t *n, int i)
     memmove(&n->stops[i], &n->stops[i + 1], (size_t)(n->nstops - i) * sizeof n->stops[0]);
 }
 
-/* Queue an AT+CIPSTOP=<id>,<rport>; false if the list is full. A client of unknown kind tries
- * server 1, then 2. */
+/* Queue an AT+CIPSTOP=<id>,<rport>; false if the list is full. A client of unknown kind is
+ * stopped on server 1, then on server 2. */
 static bool stop_add(net_t *n, uint16_t rport, int kind)
 {
     if (stop_find(n, rport) >= 0) return true;
@@ -371,15 +372,17 @@ static void sent(net_t *n, int r)
     c->finish = false;
 }
 
-/* A client's AT+CIPSTOP was answered. An ERROR with no other server id left to try is a failure;
- * after two the stop is given up, and that counts one cmd_error (a single ERROR doesn't: the
- * peer may have closed first, and its CLOSED removes the stop). */
+/* A client's AT+CIPSTOP was answered. A client of unknown kind goes on to the other server's
+ * stop whatever the answer: the module answers OK even for a client that server doesn't have
+ * (NOTES). Otherwise an ERROR is a failure; after two the stop is given up, and that counts one
+ * cmd_error (a single ERROR doesn't: the peer may have closed first, and its CLOSED removes the
+ * stop). */
 static void stop_done(net_t *n, int r)
 {
     int i = stop_find(n, n->cmd_rport);
     if (i < 0) return;                                                  /* CLOSED came meanwhile */
-    if (r == R_OK) { stop_remove(n, i); return; }
     if (n->stops[i].alt) { n->stops[i].id = n->stops[i].alt; n->stops[i].alt = 0; return; }
+    if (r == R_OK) { stop_remove(n, i); return; }
     if (++n->stops[i].tries >= 2) { stop_remove(n, i); n->cmd_errors++; }
 }
 
@@ -603,11 +606,12 @@ static void up_next(net_t *n)
         n->stopped = true;
         n->cmd_rport = n->stops[0].rport;
         command(n, C_STOPCLI, "AT+CIPSTOP=%u,%u", (unsigned)n->stops[0].id, (unsigned)n->stops[0].rport);
-    } else if (n->now - n->t_poll >= RSSI_MS) {
-        n->t_poll = n->now;
+    } else if (n->now - n->t_poll >= RSSI_MS && (!client_queued(n) || n->now - n->t_poll >= RSSI_MS + LATE_MS)) {
+        n->t_due = n->t_poll + RSSI_MS;                              /* a queued reply goes first, */
+        n->t_poll = n->now;                                          /* but at most LATE_MS late */
         n->checks = 3;                                               /* then both servers' status */
         command(n, C_RSSI, "AT+WJAP?");
-    } else if (n->checks) {
+    } else if (n->checks && (!client_queued(n) || n->now - n->t_due >= LATE_MS)) {
         unsigned id = n->checks & 1 ? 1 : 2;
         n->checks &= (uint8_t)~id;
         status_ask(n, id);
