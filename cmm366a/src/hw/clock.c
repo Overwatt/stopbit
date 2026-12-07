@@ -43,7 +43,8 @@ void clock_reset(void) {
     RCC->CR &= ~(RCC_CR_PLLON | RCC_CR_HSEON);
     while (RCC->CR & RCC_CR_PLLRDY) {}
     RCC->PLLCFGR = 0x24003010u;                  /* its reset value */
-    FLASH->ACR = FLASH_ACR_ICRST | FLASH_ACR_DCRST;   /* reset the caches while they are off */
-    FLASH->ACR = 0;                              /* no wait states, caches off */
+    FLASH->ACR = 0;                              /* no wait states, caches off: the reset bits need them off */
+    FLASH->ACR = FLASH_ACR_ICRST | FLASH_ACR_DCRST;   /* reset the caches */
+    FLASH->ACR = 0;                              /* release the reset bits */
     SystemCoreClock = 16000000;
 }
