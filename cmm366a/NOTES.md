@@ -783,12 +783,21 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
   SHA-256 equals the record's. Usable: intact, not dropped, and confirmed or with an attempt
   left. The choice is the usable slot with the highest `seq`.
 - An unconfirmed slot gets 3 starts (one attempt word each). After that the other slot wins.
+  Each start writes the first attempt word that reads blank, whichever it is, and reads it
+  back. If it still reads blank, the slot isn't started on trial this time: the choice is made
+  again without it (the other slot, else the last resort).
+- The app restarts an image on trial 3 minutes after it starts if it isn't confirmed by then,
+  so a new image that runs but can't be reached goes back to the old one by itself. Only when
+  the loader started it on trial or as a fallback onto it; never as the last resort. The
+  restart waits while the relay is on, as an install's does.
 - The crash count goes up at every start and starts again at 0 after a power-on or brown-out
   reset. The app sets it to 0 after 30 s up, and before any restart on purpose. At 5 or more,
   a confirmed chosen slot is dropped if the other slot is usable and intact, and the other
   starts. A slot on trial needs no crash limit.
 - Last resort: with no usable slot, the newest intact one starts, even if dropped.
-- Nothing intact: the ROM's USB bootloader, so no BOOT0 button is needed.
+- Nothing intact: the loader resets the clocks and checks again on the internal RC (16 MHz, no
+  wait states), in case 120 MHz misread the flash. Still nothing: the ROM's USB bootloader, so
+  no BOOT0 button is needed.
 - Only USB DFU writes the loader.
 
 **Why flash is written from RAM**
@@ -831,9 +840,10 @@ board: not measured yet.
    throughout. Erase and upload times: not measured yet. Overrun counts: not measured yet.
 3. `update.py` back to slot A.
 4. A rollback.
-5. An install with `--no-confirm` and three restarts: back to the old slot.
-6. A test build (`-DFW_TEST_HANG=ON`) hung with the console `hang`, right after it starts:
-   back to the old slot after its 3 attempts.
+5. An install with `--no-confirm`: the unit restarts itself 3 minutes after each start, and
+   after 3 starts runs the old slot (about 10 minutes, with no one touching it).
+6. A test build (`-DFW_TEST_HANG=ON`, its version ending in `-hang`) hung with the console
+   `hang`, right after it starts: back to the old slot after its 3 attempts.
 7. The crash limit: a confirmed image made to hang 5 times in a row within 30 s is dropped, and
    the other slot starts.
 8. An upload cut off part way, then a restart: the old image runs.

@@ -88,7 +88,10 @@ commit. Each slot's link is checked by `tools/check_ramfunc.py` (the code that r
 while flash is written must not touch flash).
 
 Add `-DFW_DEBUG=ON` to the first line for a debug build: it adds the console commands `modlog`
-and `module off`, and `status` says "debug build".
+and `module off`, and `status` says "debug build". Its app's version ends in `-debug`, and a test
+build's (`-DFW_TEST_HANG=ON`, which adds `hang`) in `-hang`, so neither shares a version with the
+normal build. The loader keeps the plain version. With both options on a changed tree the
+version is too long and CMake stops: commit first.
 
 ## Flash
 
@@ -134,7 +137,8 @@ with the web key, and never prints the password or the key. It:
 
 Options:
 
-- `--no-confirm` stops before step 4. The new image stays on trial.
+- `--no-confirm` stops before step 4. The new image stays on trial: the unit restarts 3 minutes
+  after each start of it, and after 3 starts goes back to the old image.
 - `--rollback`: `tools/update.py cmm366a-1a2b3c --rollback --password-file pw.txt` goes back to
   the other slot, then confirms it.
 - `--confirm`: `tools/update.py cmm366a-1a2b3c --confirm --password-file pw.txt` only confirms the
@@ -156,12 +160,15 @@ manage CMM366A units yet; use cmm366a/tools/update.py"). It will in a later part
 
 - **Two slots.** An update is written to the slot that is not running. The running image is
   never touched.
-- **Trial.** A new image is on trial until it is confirmed over the network. It gets 3 starts. If
-  it is not confirmed by then, the old image starts again.
+- **Trial.** A new image is on trial until it is confirmed over the network. If it isn't
+  confirmed within 3 minutes of starting, the unit restarts itself (once the relay is off). The
+  image gets 3 starts; after that the old image starts again. So a new image that starts but
+  can't be reached goes back to the old one by itself, in about 10 minutes.
 - **Crashes.** The loader counts starts that didn't reach 30 s up. After 5 in a row, a confirmed
   image is dropped and the other slot starts, if it is usable.
 - **Last resort.** With no usable slot, the loader starts the newest intact one, even a dropped
-  one. With none intact, it goes to the ROM's USB bootloader.
+  one, and the unit then doesn't restart it after 3 minutes. With none intact, even when checked
+  again at the slower reset clock, it goes to the ROM's USB bootloader.
 - **A cut-off upload** leaves the spare slot with no record: it is never started, and the
   running image carries on.
 - **Only USB replaces the loader.** The network never writes sector 0.
@@ -172,8 +179,9 @@ manage CMM366A units yet; use cmm366a/tools/update.py"). It will in a later part
   "On trial": run `--confirm`, or `--rollback`. "Restarting": wait and try again. Too big, not a
   CMM366A image, or hash: the file is wrong or damaged; make it again. `--rollback` with 404:
   the other slot keeps no image to go back to.
-- **An install didn't confirm.** Run `--confirm` if the unit runs the new image. If you do
-  nothing, it goes back to the old image by itself after 3 restarts.
+- **An install didn't confirm.** Run `--confirm` if the unit runs the new image; it restarts 3
+  minutes after each start until then. If you do nothing, it goes back to the old image by itself
+  after 3 starts.
 - **Did it fall back?** `fw` shows it. The new slot says "on trial, 0 attempts left" or
   "dropped", and the start is `fallback`. Dropped means the slot is not started again; only a
   new install replaces it.
