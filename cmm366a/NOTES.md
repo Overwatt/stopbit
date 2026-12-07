@@ -725,6 +725,120 @@ of a public repo. Which firmware the module actually runs is unknown until we as
   of poll_s and back). The page: sign-in and a signed save work.
 - `/status`'s `mac` is made from the chip's unique ID; the module's own MAC was never read.
 
+## The loader and the slots (2026-12-07)
+
+The design is in `docs/superpowers/specs/2026-12-07-cmm366a-loader-design.md` (in the
+repository's top `docs/`). Built and tested on the host; the board tests below are not done yet.
+
+**Flash layout** (STM32F205RE, 512 KB, sectors of uneven size)
+
+| Sectors | Address | Size | Holds |
+|---|---|---|---|
+| 0 | `0x08000000` | 16 KB | the loader (about 3.8 KB used) |
+| 1 | `0x08004000` | 16 KB | slot A's record |
+| 2 | `0x08008000` | 16 KB | slot B's record |
+| 3 to 5 | `0x0800C000` | 208 KB | slot A |
+| 6 and 7 | `0x08040000` | 256 KB | slot B |
+
+- An image must fit slot A, so 208 KB (212,992 bytes) is the limit for both links. Today's app
+  is about 96 KB.
+- Every image has an identity block at `0x2A0`: `magic`, `link_addr`, `version[24]`, `end`
+  (36 bytes). Magics: app `"CMAP"`, loader `"CMLD"`, slot record `"CMSL"`.
+
+**The record** (at the start of the slot's record sector, little-endian)
+
+| Offset | Field |
+|---|---|
+| 0 | `magic` `"CMSL"`, written last, so a record cut short is no record |
+| 4 | `seq`: one more than the highest `seq` of any intact slot |
+| 8 | `size` of the image |
+| 12 | `sha`: SHA-256 of the image (32 bytes) |
+| 44 | `version` (24 bytes, NUL-padded) |
+| 128, 132, 136 | `attempt[3]`: one word for each start while unconfirmed |
+| 140 | `confirmed` |
+| 144 | `dropped` |
+
+- Each flag is a whole word: blank (`0xFFFFFFFF`) until it is written once to 0. Any other value
+  counts as written, so a word cut short by a power loss is fail-safe (an attempt counts as
+  used). Flags are only programmed, never erased. Only a new install erases a record, and only
+  the spare slot's.
+
+**Backup registers** (RTC, kept through resets; `src/app/slots.h`)
+
+| Register | Holds |
+|---|---|
+| 0 and 1 | the app's boot count and its complement (unchanged) |
+| 2 | the loader request: `0xB007D0F0` means go to the ROM's USB bootloader. The console's `dfu` sets it and restarts |
+| 3 | the crash count: starts in a row that didn't reach 30 s up |
+| 4 | the loader's choice: `0xB0070000 \| how << 8 \| slot` |
+| 5 | `RCC->CSR` at this start (the loader clears the flags) |
+
+**The loader's rules**
+
+- At every start: a DFU request in register 2 is cleared and the ROM bootloader started first.
+  Then it sets the clocks to 120 MHz (so a check takes about 0.15 s), picks a slot, writes the
+  flag the choice needs, writes register 4, starts the watchdog at its longest timeout (about
+  32 s), resets the clocks, turns off SysTick, points `VTOR` at the slot and jumps.
+- Intact: the record is sound, the identity block matches (magic, link address, size), and the
+  SHA-256 equals the record's. Usable: intact, not dropped, and confirmed or with an attempt
+  left. The choice is the usable slot with the highest `seq`.
+- An unconfirmed slot gets 3 starts (one attempt word each). After that the other slot wins.
+- The crash count goes up at every start and starts again at 0 after a power-on or brown-out
+  reset. The app sets it to 0 after 30 s up, and before any restart on purpose. At 5 or more,
+  a confirmed chosen slot with a usable other slot is dropped, and the other starts. A slot on
+  trial needs no crash limit.
+- Last resort: with no usable slot, the newest intact one starts, even if dropped.
+- Nothing intact: the ROM's USB bootloader, so no BOOT0 button is needed.
+- Only USB DFU writes the loader.
+
+**Why flash is written from RAM**
+
+- On this chip any read of flash waits while flash is erased or programmed, and the app runs
+  from flash. An erase stalls the whole CPU, including the interrupt handlers, for as long as
+  it takes. The WiFi module keeps sending, so its bytes would be lost.
+- So the code that starts an operation and waits for it runs from RAM and feeds the watchdog.
+  The vector table is copied to RAM (`VTOR` points at the copy), and the handlers that must run
+  during a write are in RAM too: SysTick, and the UARTs of the module and of the RS485 line,
+  with their ring code.
+- `BASEPRI` holds off every interrupt of priority 2 and up during each operation. Today that is
+  only USB. The UART bytes land in their 2 KB rings meanwhile. The ART caches are reset after
+  an operation, so no stale flash line is read.
+- Erases are started only while the WiFi module has no command and no send in flight, one
+  sector per main-loop pass, so the module expects no reply during the stall.
+- `tools/check_ramfunc.py` runs after each slot's link. It scans the disassembly of the RAM code
+  and fails the build if it branches out of RAM or loads a flash address.
+- Programming is 32 bits at a time (the board runs at 3.3 V): about 16 us a word, 4 ms per KB.
+  The worst case in the datasheet is 100 us a word, about 25 ms per KB. Both are close to or
+  quicker than the module's fastest delivery, and the ring covers them.
+
+**Erase times** (datasheet, at x32 parallelism)
+
+| Sector | Typical to maximum |
+|---|---|
+| 16 KB | 0.25 to 0.5 s |
+| 64 KB | 0.55 to 1.1 s |
+| 128 KB | 1 to 2 s |
+
+Slot B's erase (two of the 128 KB sectors, plus the 16 KB record sector) should take about 2 to
+4.5 s at the worst, hence "about 2 s, at most about 5 s" for `/install/begin`. Measured on the
+board: not measured yet.
+
+**What the board tests are to measure** (each flash with the user's go; none done yet)
+
+1. The factory file over USB. The settings, the web password and the boot count must be kept.
+2. `update.py` to slot B, then confirm. Record the erase time (`/install/begin`), the upload
+   time, and the serial overrun counts (must stay 0), with the port 502 and page probes running
+   throughout. Erase and upload times: not measured yet. Overrun counts: not measured yet.
+3. `update.py` back to slot A.
+4. A rollback.
+5. An install with `--no-confirm` and three restarts: back to the old slot.
+6. A build that fails right after it starts (`-DFW_TEST_HANG=ON`, a test option: the console `hang`): back to the old slot
+   after its 3 attempts.
+7. The crash limit: a confirmed image made to hang 5 times in a row within 30 s is dropped, and
+   the other slot starts.
+8. An upload cut off part way, then a restart: the old image runs.
+9. The loader's time from reset to the app: not measured yet.
+
 ## Still unknown
 
 - Whether the module keeps its TCP servers across a WiFi drop (`STATION_DOWN` then `UP`). After

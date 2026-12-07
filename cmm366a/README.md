@@ -12,7 +12,8 @@ firmware stays on the local network:
 - a **settings page** on port 80, and a **USB console**, to set it up.
 
 Project 1 was the gateway; project 2 added MQTT with Home Assistant discovery; then a setting
-let the controller's line use the RS232 port. Updates over WiFi come later.
+let the controller's line use the RS232 port. Part 3 added a loader with two firmware slots,
+so the firmware can be updated over WiFi, safely.
 The hardware findings are in [NOTES.md](NOTES.md); the design is in
 [docs/superpowers/specs/](docs/superpowers/specs/).
 
@@ -56,6 +57,11 @@ The hardware findings are in [NOTES.md](NOTES.md); the design is in
     each connect, until about 2 KB more has gone to the module;
   - the module's receive path (the 2 KB serial ring and the AT parser's buffer): the module's
     echo of that join command, and the page's last requests.
+- **Updates are safe to fail.** A loader in the first flash sector keeps two firmware slots. A
+  new image that doesn't prove itself over the network goes back to the old one. See
+  [Updating over the network](#updating-over-the-network).
+- **The web password can install firmware, which is full control** of the unit. Treat it as the
+  unit's master key, and use a strong one.
 - A generator can start. Point write tests at a test device, never at a live controller.
 
 ## Build
@@ -64,25 +70,96 @@ Needs CMake, Ninja and the Arm GNU toolchain (15.3; `cmake/gcc-arm-none-eabi.cma
 `toolchain/` first, then the PATH). CMSIS and TinyUSB are fetched at configure time.
 
     cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake
-    ninja -C build                    # build/cmm366a.bin, and the bring-up console
+    ninja -C build                    # the files below, and the bring-up console
     tests/host.sh                     # the unit tests, on the computer (ASan, UBSan)
+
+The build makes, in `build/`:
+
+- `cmm366a-loader.bin`: the loader (sector 0, under 16 KB).
+- `cmm366a-a.bin` and `cmm366a-b.bin`: the app, linked twice, for slot A (`0x0800C000`) and slot
+  B (`0x08040000`). Each must be 208 KB or less.
+- `cmm366a-update.bin`: slot A's image, then slot B's. For network updates.
+- `cmm366a-factory.bin`: for USB: the loader, slot A's record, a blank record for slot B, and
+  slot A's image.
+
+The version is the release tag when built from one, else the short commit, with `-dirty` for a
+changed tree, as on the gateway. It is set when CMake configures, so configure again after a
+commit. Each slot's link is checked by `tools/check_ramfunc.py` (the code that runs from RAM
+while flash is written must not touch flash).
 
 Add `-DFW_DEBUG=ON` to the first line for a debug build: it adds the console commands `modlog`
 and `module off`, and `status` says "debug build".
 
 ## Flash
 
-Over USB, with the ROM bootloader (DFU); no programmer needed.
+### Over USB
 
-    tools/flash_dfu.sh build/cmm366a.bin
+With the ROM bootloader (DFU); no programmer needed. This is the only way to write the loader,
+so it is for the first install and for a unit that can't start.
 
-It asks the running firmware to restart into the bootloader (the console's `dfu` command), then
-runs `dfu-util`, and fails if `dfu-util` does. If the firmware doesn't answer, start the
-bootloader by hand: hold the button (it is also BOOT0) and pulse NRST (pin 7) to ground. A USB
-replug alone doesn't do it: the supercap keeps the chip powered through it.
+    tools/flash_dfu.sh build/cmm366a-factory.bin
+
+It asks the running firmware to restart into the bootloader (the console's `dfu` command, which
+goes through the loader), then runs `dfu-util`, and fails if `dfu-util` does. It writes the
+loader and slot A, and keeps the settings (they are in the EEPROM), the web password and the
+boot count. Slot B is left empty. It refuses any file that doesn't start with the loader
+(`"CMLD"` at `0x2A0`), because an update file or a bare app written at `0x08000000` would leave
+the board unable to start. `--any` skips the check, for `build/bringup.bin`:
+
+    tools/flash_dfu.sh --any build/bringup.bin
+
+If the firmware doesn't answer, start the bootloader by hand: hold the button (it is also BOOT0)
+and pulse NRST (pin 7) to ground. A USB replug alone doesn't do it: the supercap keeps the chip
+powered through it. A unit with no intact image goes to the ROM bootloader by itself, with no
+button.
 
 **Back up first.** The first start of this firmware erases the stock settings in the EEPROM
 (stock's network, cloud and alarm settings). Save the stock flash and EEPROM before you flash.
+
+### Updating over the network
+
+Once the factory file is on the unit, updates go over WiFi. Put the web password in a file, then:
+
+    tools/update.py cmm366a-1a2b3c build/cmm366a-update.bin --password-file pw.txt
+
+`HOST` is the unit's address or name (for example `192.0.2.20`). The tool signs each request
+with the web key, and never prints the password or the key. It:
+
+1. asks the unit to erase its spare slot (`/install/begin`; about 2 s, at most about 5 s);
+2. sends the half of the update file for that slot (`/install`), and the unit checks it and
+   restarts;
+3. waits for the unit, checks that it runs the new version in the new slot;
+4. confirms it (`/confirm`).
+
+Options:
+
+- `--no-confirm` stops before step 4. The new image stays on trial.
+- `--rollback`: `tools/update.py cmm366a-1a2b3c --rollback --password-file pw.txt` goes back to
+  the other slot, then confirms it.
+
+Check with `fw` on the console, or `GET /status` (`running_slot`, `slots`).
+
+An update is refused (409) while the relay is on, because the restart releases the relay and
+that may stop the generator. Switch the relay off first. It is also refused while the running
+image is on trial (confirm it or roll back first), while another update is under way, and while
+a restart is pending.
+
+The Manager refuses CMM366A images for now ("the Manager does not manage CMM366A units yet; use
+cmm366a/tools/update.py"). It will manage them in a later part.
+
+### How the unit keeps from failing
+
+- **Two slots.** An update is written to the slot that is not running. The running image is
+  never touched.
+- **Trial.** A new image is on trial until it is confirmed over the network. It gets 3 starts. If
+  it is not confirmed by then, the old image starts again.
+- **Crashes.** The loader counts starts that didn't reach 30 s up. After 5 in a row, a confirmed
+  image is dropped and the other slot starts, if it is usable.
+- **Last resort.** With no usable slot, the loader starts the newest intact one, even a dropped
+  one. With none intact, it goes to the ROM's USB bootloader.
+- **A cut-off upload** leaves the spare slot with no record: it is never started, and the
+  running image carries on.
+- **Only USB replaces the loader.** The network never writes sector 0.
 
 ## First setup
 
@@ -105,7 +182,16 @@ the passwords), `set <name> <value>` (`writers`, `line`, `rs485_baud`, `rs485_fo
 `rs485_timeout_ms`, `rs485_turn_ms`, `mbtcp_port`, `http_port`, `module_baud`, `mqtt_host`,
 `mqtt_port`, `mqtt_user`, `mqtt_prefix`, `poll`, `poll_s`, `poll_unit`, `relay_control`,
 `input1`, `input2`, `usb_power`), `mqtt`, `mqtt off`, `relay on`, `relay off` (see
-[The relay](#the-relay)), `save`, `factory` (erase the settings), `reset`, `dfu`, `help`.
+[The relay](#the-relay)), `fw` (the two firmware slots), `save`, `factory` (erase the settings), `reset`, `dfu`, `help`.
+
+`fw` shows both slots: the version, `seq` and size, and whether the slot is confirmed, on trial
+(with the attempts left) or DAMAGED, and "dropped" and "running" where they apply. It also shows
+the loader's version and how this start was chosen (`normal`, `trial`, `fallback` or
+`last_resort`). For example:
+
+    running slot A (start: normal), loader 1a2b3c4
+    slot A: 1a2b3c4, seq 1, 98304 bytes, confirmed, running
+    slot B: empty
 
 `line` chooses the controller's port: `rs485` (terminals 8 B(-), 9 A(+), 10 SCR; the default) or
 `rs232` (terminals 11 RX, 12 TX, 13 GND). The four `rs485_*` settings (speed, format, reply
@@ -154,21 +240,30 @@ are open; every change is a POST signed with the web key.
 
 | Method, path | Signed | What |
 |---|---|---|
-| `GET /status` | no | identity: `mode`, `board`, `version`, `host`, `mac`, `ip`, `uptime_ms`, `boots`, `running_slot` |
+| `GET /status` | no | identity: `mode`, `board`, `version`, `host`, `mac`, `ip`, `uptime_ms`, `boots`, and `running_slot` (0 for A, 1 for B), `slots` (two of `valid`, `seq`, `version`, `confirmed`, `tries`, `dropped`), `crashes`, `start` (`normal`, `trial`, `fallback` or `last_resort`), `loader` (its version) |
 | `GET /nonce` | no | the nonce the next signed request signs (32 hex; one at a time, used up by a good request) |
-| `GET /api/login` | no | `password_set`, the `salt`, `update_key` (false) |
+| `GET /api/login` | no | `password_set`, the `salt`, `update_key` (false: the web key signs installs) |
 | `GET /api/hardware` | no | the board, the MCU and the WiFi module |
-| `GET /api/status` | no | the page's live status |
+| `GET /api/status` | no | the page's live status, with `host`, the slot, whether it is on trial, and the serial overrun counts |
+| `GET /api/library` | no | `{"spaces":2,"job":"idle\|erase\|ready\|install","percent":N,"images":[…]}`: one entry per intact slot, each `version`, `size`, `seq`, `kept` (confirmed), `tried` (an attempt was used), `running`, `slot`, `sha`, `dropped` |
 | `GET /api/config` | no | the settings, as JSON |
 | `GET /api/settings` | no | `{"text": …}`: the settings the network may change, as `name=value` lines, never a secret |
 | `POST /api/check` | yes | `{"ok":true}` if the key is right |
 | `POST /api/config` | yes | `name=value` lines, all or nothing; an optional `mqtt_pass_enc=` line |
 | `POST /api/password` | yes | `salt=<32 hex>\nkey=<64 hex>`: the new key under the current key's pad |
 | `POST /api/relay` | yes | `on` or `off` (needs `relay_control on`) |
+| `POST /install/begin` | yes | empty body. Erases the spare slot, a sector at a time while the WiFi module is idle, then answers `ok slot=N`. The slot stays ready for 5 minutes |
+| `POST /install` | yes | the half of the update file for slot N, streamed. It is checked and recorded, then `ok slot=N`; the unit restarts about 1.5 s after the reply is queued. If the body stops for 30 s, the install is dropped |
+| `POST /confirm` | yes | empty body. Confirms the running slot (`{"ok":true}`, also if it already is) |
+| `POST /rollback` | yes | `sha=<64 hex>` of the other slot, which must be intact and confirmed: answers `ok slot=N`, then restarts into it |
 
 A signed request carries `X-Body-SHA256` (hex SHA-256 of the body) and `X-Auth` (hex
 HMAC-SHA256 with the key over the nonce, `\n`, the method and path, `\n`, and that hash). The key
-is PBKDF2-HMAC-SHA256 of the password with the salt, 30,000 rounds. Settings the network can't
+is PBKDF2-HMAC-SHA256 of the password with the salt, 30,000 rounds. Refusals of `/install/begin`,
+`/install` and `/rollback` are 409: the relay is on (begin, install and rollback), the running
+image is on trial (begin), an update is under way, or a restart is pending ("The unit is
+restarting." or "The unit restarts once the relay is off."; a pending restart waits while the
+relay is on). Settings the network can't
 change: `wifi_ssid`, `wifi_pass`, `module_baud`, `http_port` and `mbtcp_port` (USB only).
 `mac` is made from the chip's unique ID (`02:` and 5 bytes of its SHA-256), not the WiFi
 module's.
@@ -406,7 +501,12 @@ All Python standard library only:
   keepalive, login), with faults on request (`--drop-after`, `--no-pingresp`, `--refuse-login`,
   `--birth-after`); `--report FILE` checks the retained messages as Home Assistant would read
   them and ends with a verdict. Never prints a password.
-- `tools/flash_dfu.sh`: flash over USB.
+- `tools/flash_dfu.sh`: flash over USB (see [Flash](#flash)).
+- `tools/update.py`: update, confirm or roll back over the network (see
+  [Updating over the network](#updating-over-the-network)).
+- `tools/cmm_image.py`: makes the update and factory files from the loader and the two links
+  (the build runs it).
+- `tools/check_ramfunc.py`: the build check that the code run from RAM touches no flash.
 - `tools/mbtcp.py`: a Modbus TCP client (read, write, coil, many clients, garbage); `read`
   takes function codes 1 to 4 only.
 - `tools/rs485.py`: through a USB-RS485 adapter: listen, send, read (function codes 1 to 4
