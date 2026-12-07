@@ -39,19 +39,19 @@ static bool parse_request_line(http_req_t *r, const uint8_t *l, size_t n)
     return true;
 }
 
-/* Parse a Content-Length value: optional leading/trailing blanks, digits only, <= HTTP_REQ_MAX. */
-static bool parse_length(const uint8_t *v, size_t n, uint16_t *out)
+/* Parse a Content-Length value: optional leading/trailing blanks, digits only, at most max. */
+static bool parse_length(const uint8_t *v, size_t n, uint32_t max, uint32_t *out)
 {
     while (n && (*v == ' ' || *v == '\t')) { v++; n--; }
     while (n && (v[n - 1] == ' ' || v[n - 1] == '\t')) n--;
     if (n == 0) return false;
-    unsigned val = 0;
+    uint32_t val = 0;
     for (size_t i = 0; i < n; i++) {
         if (v[i] < '0' || v[i] > '9') return false;
-        val = val * 10 + (unsigned)(v[i] - '0');
-        if (val > HTTP_REQ_MAX) return false;
+        val = val * 10 + (uint32_t)(v[i] - '0');
+        if (val > max) return false;
     }
-    *out = (uint16_t)val;
+    *out = val;
     return true;
 }
 
@@ -61,7 +61,7 @@ static void parse(http_req_t *r)
     r->x_auth[0] = r->x_body[0] = 0;          /* parse runs again on every piece: start clean */
     size_t pos = 0;
     bool first = true, have_len = false;
-    uint16_t len = 0;
+    uint32_t len = 0;
     for (;;) {
         size_t e = pos;
         while (e < r->n && r->buf[e] != '\n') e++;
@@ -79,7 +79,9 @@ static void parse(http_req_t *r)
             size_t c = 0;
             while (c < ll && l[c] != ':') c++;
             if (c < ll && name_is(l, c, "content-length")) {
-                if (have_len || !parse_length(l + c + 1, ll - c - 1, &len)) { r->state = HTTP_BAD; return; }
+                bool stream = !strcmp(r->method, "POST") && !strcmp(r->path, HTTP_STREAM_PATH);
+                uint32_t max = stream ? HTTP_STREAM_MAX : HTTP_REQ_MAX;
+                if (have_len || !parse_length(l + c + 1, ll - c - 1, max, &len)) { r->state = HTTP_BAD; return; }
                 have_len = true;
             } else if (c < ll && (name_is(l, c, "x-auth") || name_is(l, c, "x-body-sha256"))) {
                 char *dst = name_is(l, c, "x-auth") ? r->x_auth : r->x_body;
@@ -96,7 +98,13 @@ static void parse(http_req_t *r)
     bool post = strcmp(r->method, "POST") == 0;
     if (post && !have_len) { r->state = HTTP_BAD; return; }
     r->body_off = (uint16_t)pos;
-    r->body_len = have_len ? len : 0;
+    if (post && !strcmp(r->path, HTTP_STREAM_PATH)) {
+        r->body_len = 0;
+        r->stream_len = len;
+        r->state = HTTP_STREAM;
+        return;
+    }
+    r->body_len = have_len ? (uint16_t)len : 0;
     r->state = (r->n >= (size_t)r->body_off + r->body_len) ? HTTP_READY : HTTP_MORE;
 }
 
@@ -201,6 +209,13 @@ static size_t json_reply(char *out, size_t outlen, int code, const char *json)
     return emit(out, outlen, 500, "application/json", "", err, sizeof err - 1, true, sizeof err - 1);
 }
 
+size_t http_reply(char *out, size_t outlen, int code, const char *ctype, const char *body)
+{
+    if (!known_code(code)) code = 500;
+    size_t n = strlen(body);
+    return emit(out, outlen, code, ctype, "", body, n, true, n);
+}
+
 size_t http_respond(const http_app_t *app, const http_req_t *r, char *out, size_t outlen,
                     const uint8_t **body, size_t *body_len)
 {
@@ -222,7 +237,7 @@ size_t http_respond(const http_app_t *app, const http_req_t *r, char *out, size_
     scratch[0] = 0;
     int code;
     if (get) code = app->get(app->ctx, r->path, scratch, sizeof scratch, &text);
-    else if (post) code = app->post(app->ctx, r, scratch, sizeof scratch);
+    else if (post) code = app->post(app->ctx, r, scratch, sizeof scratch, &text);
     else return json_reply(out, outlen, 405, "{\"ok\":false,\"error\":\"method not allowed\"}");
     scratch[sizeof scratch - 1] = 0;
     if (!known_code(code) || strlen(scratch) == sizeof scratch - 1)   /* odd code, or a reply that may be cut */

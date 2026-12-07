@@ -283,8 +283,9 @@ static int app_get(void *ctx, const char *path, char *out, size_t cap, bool *tex
     return fail(out, cap, 404, "not found");
 }
 
-static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap) {
+static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap, bool *text) {
     (void)ctx;
+    (void)text;
     const char *p = r->path;
     if (!is(p, "/api/check") && !is(p, "/api/config") && !is(p, "/api/password") && !is(p, "/api/relay")) {
         bool get_only = is(p, "/api/status") || is(p, "/api/settings") || is(p, "/status") || is(p, "/nonce") ||

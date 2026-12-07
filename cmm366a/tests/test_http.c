@@ -20,9 +20,10 @@ static int get_cb(void *c, const char *path, char *o, size_t n, bool *text)
     snprintf(o, n, "{\"ok\":false,\"error\":\"not found\"}"); return 404;
 }
 static const http_req_t *seen;                  /* the request the POST callback got */
-static int post_cb(void *c, const http_req_t *r, char *o, size_t n)
+static int post_cb(void *c, const http_req_t *r, char *o, size_t n, bool *text)
 {
     (void)c; seen = r;
+    if (!strcmp(r->path, "/text")) { snprintf(o, n, "ok slot=1\n"); *text = true; return 200; }
     if (!strcmp(r->path, "/api/x")) { snprintf(o, n, "{\"ok\":true,\"len\":%u}", r->body_len); return 200; }
     if (!strcmp(r->path, "/locked")) { snprintf(o, n, "{\"ok\":false}"); return 429; }
     if (!strcmp(r->path, "/unauth")) { snprintf(o, n, "{\"ok\":false}"); return 401; }
@@ -208,6 +209,42 @@ int main(void)
     n = http_respond(&APP, &p, out, sizeof out, &body, &bl);
     expect_prefix("HTTP/1.1 200 OK\r\n"); assert(n > 1500);
     (void)seen;
+
+    /* a POST may answer in plain text (POST /install/begin's "ok slot=N") */
+    respond(&APP, "POST /text HTTP/1.1\r\nContent-Length: 0\r\n\r\n", &body, &bl);
+    expect_prefix("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n");
+    has("\r\n\r\nok slot=1\n");
+
+    /* POST /install: handed over once its headers are in; its body may be up to 256 KB */
+    assert(parse(&r, "POST /install HTTP/1.1\r\nX-Auth: ab\r\nContent-Length: 200000\r\n\r\n") == HTTP_STREAM);
+    assert(r.stream_len == 200000 && r.body_len == 0 && r.body_off == r.n && !strcmp(r.x_auth, "ab"));
+    uint16_t had = r.n;
+    assert(http_req_feed(&r, (const uint8_t *)"abc", 3) == HTTP_STREAM && r.n == had);   /* nothing more taken */
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 5\r\n\r\nabc") == HTTP_STREAM);
+    assert(r.n - r.body_off == 3 && !memcmp(r.buf + r.body_off, "abc", 3));            /* its first bytes */
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 262144\r\n\r\n") == HTTP_STREAM);
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 262145\r\n\r\n") == HTTP_BAD);
+    assert(parse(&r, "POST /install HTTP/1.1\r\nHost: a\r\n\r\n") == HTTP_BAD);         /* no length */
+    assert(parse(&r, "GET /install HTTP/1.1\r\nContent-Length: 5000\r\n\r\n") == HTTP_BAD);   /* only a POST */
+    assert(parse(&r, "POST /install/begin HTTP/1.1\r\nContent-Length: 0\r\n\r\n") == HTTP_READY);
+    assert(parse(&r, "POST /installx HTTP/1.1\r\nContent-Length: 5000\r\n\r\n") == HTTP_BAD);
+    /* the headers and a long first piece in one feed: the buffer keeps what fits */
+    static char first[5000];
+    int hn = snprintf(first, sizeof first, "POST /install HTTP/1.1\r\nContent-Length: 100000\r\n\r\n");
+    memset(first + hn, 'z', sizeof first - (size_t)hn);
+    http_req_init(&r);
+    assert(http_req_feed(&r, (const uint8_t *)first, sizeof first) == HTTP_STREAM && r.n == HTTP_REQ_MAX);
+    /* a streamed request reaching http_respond is a bad request */
+    http_respond(&APP, &r, out, sizeof out, &body, &bl);
+    expect_prefix("HTTP/1.1 400 Bad Request\r\n");
+
+    /* http_reply: one whole reply */
+    char rep[200];
+    size_t rn = http_reply(rep, sizeof rep, 200, "text/plain; charset=utf-8", "ok slot=0\n");
+    assert(rn == strlen(rep) && !strncmp(rep, "HTTP/1.1 200 OK\r\n", 17));
+    assert(strstr(rep, "Content-Length: 10\r\n") && strstr(rep, "\r\n\r\nok slot=0\n"));
+    assert(http_reply(rep, sizeof rep, 418, "application/json", "{}") && !strncmp(rep, "HTTP/1.1 500 ", 13));
+    assert(http_reply(rep, 20, 200, "text/plain", "x") == 0);
 
     puts("http: ok");
     return 0;
