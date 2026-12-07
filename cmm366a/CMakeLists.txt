@@ -113,31 +113,34 @@ add_custom_command(
             ${CMAKE_BINARY_DIR}/gen/web_page.h
     DEPENDS ${CMAKE_SOURCE_DIR}/web/index.html ${CMAKE_SOURCE_DIR}/tools/embed_web.py
     COMMENT "Embedding web/index.html")
-add_executable(cmm366a.elf
+add_library(cmm366a_app OBJECT
     ${CMAKE_BINARY_DIR}/gen/web_page.h
     ${FW_SOURCES}
     ${TUSB_SOURCES}
     ${SYSTEM_C}
     ${STARTUP_S})
-target_include_directories(cmm366a.elf PRIVATE
+target_include_directories(cmm366a_app PRIVATE
     src/hw src/app ${LIB} ${CMAKE_BINARY_DIR}/gen ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
-target_compile_definitions(cmm366a.elf PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2
-    FW_VERSION="${FW_VERSION}")
+target_compile_definitions(cmm366a_app PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2 FW_VERSION="${FW_VERSION}")
 option(FW_TEST_HANG "Add the console command hang, to test the watchdog (test builds only)" OFF)
 if(FW_TEST_HANG)
-    target_compile_definitions(cmm366a.elf PRIVATE TEST_HANG)
+    target_compile_definitions(cmm366a_app PRIVATE TEST_HANG)
 endif()
 option(FW_DEBUG "Add the console commands modlog and module off (debug builds only)" OFF)
 if(FW_DEBUG)
-    target_compile_definitions(cmm366a.elf PRIVATE CMM_DEBUG)
+    target_compile_definitions(cmm366a_app PRIVATE CMM_DEBUG)
 endif()
-target_compile_options(cmm366a.elf PRIVATE -Os -g -Wall -Wextra)
-target_link_options(cmm366a.elf PRIVATE
-    -T${CMAKE_SOURCE_DIR}/linker/stm32f205re.ld
-    -Wl,-Map=${CMAKE_BINARY_DIR}/cmm366a.map -Wl,--gc-sections)
-add_custom_command(TARGET cmm366a.elf POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a.elf cmm366a.bin
-    COMMAND ${CMAKE_SIZE} cmm366a.elf)
+target_compile_options(cmm366a_app PRIVATE -Os -g -Wall -Wextra)
+# The app linked twice from the same objects, once per slot (linker/slot_a.ld, slot_b.ld).
+foreach(s a b)
+    add_executable(cmm366a-${s}.elf $<TARGET_OBJECTS:cmm366a_app>)
+    target_link_options(cmm366a-${s}.elf PRIVATE
+        -L${CMAKE_SOURCE_DIR}/linker -T${CMAKE_SOURCE_DIR}/linker/slot_${s}.ld
+        -Wl,-Map=${CMAKE_BINARY_DIR}/cmm366a-${s}.map -Wl,--gc-sections)
+    add_custom_command(TARGET cmm366a-${s}.elf POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a-${s}.elf cmm366a-${s}.bin
+        COMMAND ${CMAKE_SIZE} cmm366a-${s}.elf)
+endforeach()
 
 # ---------------------------------------------------------------------------
 # The loader: sector 0, at most 16 KB (linker/loader.ld). It picks the slot to start
@@ -156,3 +159,14 @@ target_link_options(cmm366a-loader.elf PRIVATE
 add_custom_command(TARGET cmm366a-loader.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a-loader.elf cmm366a-loader.bin
     COMMAND ${CMAKE_SIZE} cmm366a-loader.elf)
+
+# The update file (both links) and the factory file (for USB DFU): tools/cmm_image.py, which
+# checks every image's identity block and size first.
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/cmm366a-update.bin ${CMAKE_BINARY_DIR}/cmm366a-factory.bin
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/cmm_image.py ${CMAKE_BINARY_DIR}/cmm366a-loader.bin
+            ${CMAKE_BINARY_DIR}/cmm366a-a.bin ${CMAKE_BINARY_DIR}/cmm366a-b.bin ${CMAKE_BINARY_DIR}
+    DEPENDS cmm366a-loader.elf cmm366a-a.elf cmm366a-b.elf ${CMAKE_SOURCE_DIR}/tools/cmm_image.py
+    COMMENT "Making cmm366a-update.bin and cmm366a-factory.bin")
+add_custom_target(cmm366a-images ALL
+    DEPENDS ${CMAKE_BINARY_DIR}/cmm366a-update.bin ${CMAKE_BINARY_DIR}/cmm366a-factory.bin)

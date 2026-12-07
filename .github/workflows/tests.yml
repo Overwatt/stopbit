@@ -41,7 +41,10 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake
           ninja -C build
-          arm-none-eabi-size build/cmm366a.elf
+          arm-none-eabi-size build/cmm366a-loader.elf build/cmm366a-a.elf build/cmm366a-b.elf
+          ls -l build/cmm366a-update.bin build/cmm366a-factory.bin
+          if tools/flash_dfu.sh build/cmm366a-update.bin 2> refusal; then exit 1; fi
+          grep -q "doesn't start with the loader" refusal
       - name: Firmware, debug build
         run: |
           cmake -S . -B build-debug -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DFW_DEBUG=ON

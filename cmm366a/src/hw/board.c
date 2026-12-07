@@ -3,6 +3,9 @@
 #include "board.h"
 #include "clock.h"
 #include "stm32f2xx.h"
+#include "slots.h"
+
+extern const uint32_t g_pfnVectors[];
 
 static volatile uint32_t ms_ticks;
 void SysTick_Handler(void) { ms_ticks++; }
@@ -117,9 +120,6 @@ void board_watchdog_feed(void) { IWDG->KR = 0xAAAA; }
 
 /* ------------------------------------------------------ restart, ROM boot -- */
 
-#define BOOT_MAGIC 0xB007D0F0u
-static uint32_t boot_request __attribute__((section(".noinit")));
-
 static uint32_t reset_csr;
 
 void board_uid(uint8_t out[12]) {
@@ -155,26 +155,13 @@ const char *board_reset_cause(void) {
 }
 
 void board_early(void) {
-    reset_csr = RCC->CSR;                         /* why we started; then clear the flags */
-    RCC->CSR |= RCC_CSR_RMVF;
-    if (boot_request == BOOT_MAGIC) {
-        boot_request = 0;
-        RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
-        SYSCFG->MEMRMP = 1;                       /* system memory at 0x00000000 */
-        SCB->VTOR = 0x1FFF0000;
-        uint32_t sp = *(volatile uint32_t *)0x1FFF0000;
-        uint32_t pc = *(volatile uint32_t *)0x1FFF0004;
-        __set_MSP(sp);
-        ((void (*)(void))pc)();
-        for (;;) {}
-    }
-    boot_request = 0;
-    /* We may have been started by the ROM bootloader (DFU "leave"): system memory can be
-     * mapped at 0 and its peripherals may still run. Take everything back. */
+    reset_csr = board_bkp_read(BKP_CSR);          /* the loader read RCC->CSR, then cleared it */
+    /* The loader may have come straight from the ROM bootloader (DFU "leave"), whose
+     * peripherals may still run. Take everything back. */
     __disable_irq();
     SysTick->CTRL = 0;
     for (int i = 0; i < 8; i++) { NVIC->ICER[i] = 0xFFFFFFFF; NVIC->ICPR[i] = 0xFFFFFFFF; }
-    SCB->VTOR = FLASH_BASE;
+    SCB->VTOR = (uint32_t)g_pfnVectors;           /* this image's table, in whichever slot */
     RCC->AHB2RSTR |= RCC_AHB2RSTR_OTGFSRST;
     RCC->AHB2RSTR &= ~RCC_AHB2RSTR_OTGFSRST;
     __enable_irq();
@@ -182,8 +169,12 @@ void board_early(void) {
 
 void board_dfu(void) {
     board_module_power(false);
-    boot_request = BOOT_MAGIC;
+    board_bkp_write(BKP_CRASHES, 0);              /* a restart on purpose */
+    board_bkp_write(BKP_REQ, BKP_DFU_MAGIC);      /* the loader goes to the ROM bootloader */
     NVIC_SystemReset();
 }
 
-void board_reset(void) { NVIC_SystemReset(); }
+void board_reset(void) {
+    board_bkp_write(BKP_CRASHES, 0);              /* a restart on purpose isn't a crash */
+    NVIC_SystemReset();
+}

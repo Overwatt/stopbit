@@ -44,9 +44,10 @@ void board_uid(uint8_t out[12]);          /* the chip's unique ID (96 bits); pri
  * holds. */
 uint32_t board_bkp_read(int i);
 void     board_bkp_write(int i, uint32_t v);
-void board_dfu(void);                     /* restart into the ROM bootloader; doesn't return */
-void board_reset(void);                   /* doesn't return */
-/* Call at the very top of main(), before anything else: completes a board_dfu() request. */
+void board_dfu(void);                     /* restart into the ROM bootloader, through the loader (BKP_REQ); doesn't return */
+void board_reset(void);                   /* restart on purpose: clears the crash count first; doesn't return */
+/* Call at the very top of main(), before anything else: this image's vector table, and the reset
+ * cause the loader kept. */
 void board_early(void);
 
 #endif

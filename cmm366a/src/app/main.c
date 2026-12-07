@@ -13,6 +13,8 @@
 #include "gateway.h"
 #include "ip4.h"
 #include "version.h"
+#include "fw_id.h"
+#include "slots.h"
 #include "web.h"
 #include "gate.h"
 #include "pbkdf2.h"
@@ -31,7 +33,7 @@
 #include "modlog.h"
 #endif
 
-extern uint32_t _sidata, _sdata, _edata, _ebss;
+extern uint32_t _ebss;
 
 void OTG_FS_IRQHandler(void) { tud_int_handler(0); }
 
@@ -276,7 +278,7 @@ static void mqtt_line(void) {
 static void cmd_status(int argc, char **argv) {
     (void)argc; (void)argv;
     uint32_t s = board_ms() / 1000;
-    uint32_t flash = (uint32_t)&_sidata - FLASH_BASE + ((uint32_t)&_edata - (uint32_t)&_sdata);
+    uint32_t flash = g_fw_id.end - g_fw_id.link_addr;   /* this image, in its slot */
     uint32_t ram = (uint32_t)&_ebss - SRAM_BASE;
 #ifdef CMM_DEBUG
     static const char build[] = " (debug build)";
@@ -619,6 +621,8 @@ static const console_cmd_t commands[] = {
 
 /* ----------------------------------------------------------------- main -- */
 
+static bool up30;   /* the crash count was cleared after 30 s up */
+
 int main(void) {
     board_early();
     board_init();
@@ -641,9 +645,9 @@ int main(void) {
     proto_mac(uid, mac);
     wipe(uid, sizeof uid);
     uint32_t ba, bb;
-    ident.boots = proto_boots(board_bkp_read(0), board_bkp_read(1), &ident.boots_lost, &ba, &bb);
-    board_bkp_write(0, ba);
-    board_bkp_write(1, bb);
+    ident.boots = proto_boots(board_bkp_read(BKP_BOOTS_A), board_bkp_read(BKP_BOOTS_B), &ident.boots_lost, &ba, &bb);
+    board_bkp_write(BKP_BOOTS_A, ba);
+    board_bkp_write(BKP_BOOTS_B, bb);
     ident.host = host;
     ident.mac = mac;
     static const mqtt_io_t mio = {mq_open, mq_send, mq_close, NULL};
@@ -664,6 +668,10 @@ int main(void) {
 
     for (;;) {
         board_watchdog_feed();
+        if (!up30 && board_ms() >= 30000) {        /* 30 s up: not a crash (the loader's count) */
+            board_bkp_write(BKP_CRASHES, 0);
+            up30 = true;
+        }
         uint8_t buf[256];
         size_t k;
         while ((k = mod_uart_read(buf, sizeof buf)) > 0) {
