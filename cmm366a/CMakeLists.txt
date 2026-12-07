@@ -139,7 +139,8 @@ foreach(s a b)
         -Wl,-Map=${CMAKE_BINARY_DIR}/cmm366a-${s}.map -Wl,--gc-sections)
     add_custom_command(TARGET cmm366a-${s}.elf POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a-${s}.elf cmm366a-${s}.bin
-        COMMAND ${CMAKE_SIZE} cmm366a-${s}.elf)
+        COMMAND ${CMAKE_SIZE} cmm366a-${s}.elf
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/check_ramfunc.py ${CMAKE_OBJDUMP} cmm366a-${s}.elf)
 endforeach()
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 #include "uart.h"
 #include "board.h"
 #include "stm32f2xx.h"
+#include "ramfunc.h"
 
 typedef struct {
     volatile uint16_t head, tail;     /* head: written by the producer, tail: by the consumer */
@@ -9,15 +10,15 @@ typedef struct {
     uint8_t *buf;
 } ring_t;
 
-static size_t ring_used(const ring_t *r) { return (uint16_t)(r->head - r->tail) & (r->size - 1); }
-static size_t ring_free(const ring_t *r) { return r->size - 1 - ring_used(r); }
+static inline __attribute__((always_inline)) size_t ring_used(const ring_t *r) { return (uint16_t)(r->head - r->tail) & (r->size - 1); }
+static inline __attribute__((always_inline)) size_t ring_free(const ring_t *r) { return r->size - 1 - ring_used(r); }
 
 /* buf isn't volatile, so the compiler could move its accesses across the volatile index ones;
  * a compiler barrier keeps each data access on its side of the index update (one core, in
  * order: no hardware barrier needed). */
 #define BARRIER() __asm volatile("" ::: "memory")
 
-static size_t ring_get(ring_t *r, uint8_t *d, size_t max) {
+RAMFUNC static size_t ring_get(ring_t *r, uint8_t *d, size_t max) {
     size_t n = 0;
     while (n < max && r->tail != r->head) {
         BARRIER();                                   /* the data only after head showed it */
@@ -28,7 +29,7 @@ static size_t ring_get(ring_t *r, uint8_t *d, size_t max) {
     return n;
 }
 
-static void ring_put_all(ring_t *r, const uint8_t *d, size_t n) {   /* caller checked room */
+RAMFUNC static void ring_put_all(ring_t *r, const uint8_t *d, size_t n) {   /* caller checked room */
     for (size_t i = 0; i < n; i++) {
         r->buf[r->head] = d[i];
         BARRIER();                                   /* the data stored before head shows it */
@@ -47,11 +48,14 @@ static void pin_af(GPIO_TypeDef *g, int pin, uint32_t af, bool pullup) {
 
 /* ------------------------------------------------------- USART2: module -- */
 
+/* The handlers and the ring code run from RAM (ramfunc.h), so bytes keep arriving while flash
+ * is erased. */
+
 static uint8_t mrx_buf[2048], mtx_buf[2048];
 static ring_t mrx = {0, 0, sizeof mrx_buf, mrx_buf}, mtx = {0, 0, sizeof mtx_buf, mtx_buf};
 static volatile uint32_t m_errors;
 
-void USART2_IRQHandler(void) {
+RAMFUNC void USART2_IRQHandler(void) {
     uint32_t sr = USART2->SR;
     if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE | USART_SR_NE)) {
         uint8_t c = (uint8_t)USART2->DR;               /* reading DR after SR clears the errors */
@@ -114,12 +118,12 @@ static USART_TypeDef *volatile l_u;            /* the USART in use; NULL before 
 static IRQn_Type l_irq;
 static int l_port;
 
-static void line_irq(USART_TypeDef *u) {
+RAMFUNC static void line_irq(USART_TypeDef *u) {
     uint32_t sr = u->SR;
     if (u != l_u) { u->CR1 = 0; return; }      /* the port not in use: silence it */
     if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE)) {
         uint8_t c = (uint8_t)u->DR;            /* with parity, bit 8 is the parity bit */
-        l_last_us = board_us();
+        l_last_us = TIM2->CNT;               /* board_us(), read here: this runs from RAM */
         if (sr & (USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE)) l_errors++;
         else if (sr & USART_SR_RXNE) {
             l_heard++;
@@ -139,13 +143,13 @@ static void line_irq(USART_TypeDef *u) {
     }
     if ((u->CR1 & USART_CR1_TCIE) && (sr & USART_SR_TC)) {
         u->CR1 &= ~USART_CR1_TCIE;
-        board_rs485_transmit(false);           /* RS232: PB12 is high already */
+        GPIOB->BSRR = 1u << 12;              /* PB12 high, receive: board_rs485_transmit(false), from RAM */
         l_sending = false;
-        l_last_us = board_us();
+        l_last_us = TIM2->CNT;               /* board_us(), read here: this runs from RAM */
     }
 }
-void USART6_IRQHandler(void) { line_irq(USART6); }
-void USART3_IRQHandler(void) { line_irq(USART3); }
+RAMFUNC void USART6_IRQHandler(void) { line_irq(USART6); }
+RAMFUNC void USART3_IRQHandler(void) { line_irq(USART3); }
 
 /* A USART pin given back: an input with its pull-up (a UART line's idle level); the pull is set
  * first, so the pin never floats. */

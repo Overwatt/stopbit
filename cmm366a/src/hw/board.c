@@ -4,11 +4,12 @@
 #include "clock.h"
 #include "stm32f2xx.h"
 #include "slots.h"
+#include "ramfunc.h"
 
 extern const uint32_t g_pfnVectors[];
 
 static volatile uint32_t ms_ticks;
-void SysTick_Handler(void) { ms_ticks++; }
+RAMFUNC void SysTick_Handler(void) { ms_ticks++; }
 uint32_t board_ms(void) { return ms_ticks; }
 uint32_t tusb_time_millis_api(void) { return ms_ticks; }
 /* TIM2 is a 32-bit timer: run it free at 1 MHz, so the count is the time in microseconds and
@@ -154,6 +155,9 @@ const char *board_reset_cause(void) {
     return "unknown";
 }
 
+#define VECTORS 97                               /* the F205's: the stack, 15 for the core, 81 interrupts */
+static uint32_t ram_vectors[128] __attribute__((aligned(512)));   /* VTOR wants 512-byte alignment here */
+
 void board_early(void) {
     reset_csr = board_bkp_read(BKP_CSR);          /* the loader read RCC->CSR, then cleared it */
     /* The loader may have come straight from the ROM bootloader (DFU "leave"), whose
@@ -161,7 +165,9 @@ void board_early(void) {
     __disable_irq();
     SysTick->CTRL = 0;
     for (int i = 0; i < 8; i++) { NVIC->ICER[i] = 0xFFFFFFFF; NVIC->ICPR[i] = 0xFFFFFFFF; }
-    SCB->VTOR = (uint32_t)g_pfnVectors;           /* this image's table, in whichever slot */
+    for (int i = 0; i < VECTORS; i++) ram_vectors[i] = g_pfnVectors[i];
+    SCB->VTOR = (uint32_t)ram_vectors;            /* interrupts don't read flash (flash.c) */
+    __DSB();
     RCC->AHB2RSTR |= RCC_AHB2RSTR_OTGFSRST;
     RCC->AHB2RSTR &= ~RCC_AHB2RSTR_OTGFSRST;
     __enable_irq();
