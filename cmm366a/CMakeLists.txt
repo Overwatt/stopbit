@@ -56,6 +56,25 @@ set(TUSB_SOURCES
     ${TUSB}/portable/synopsys/dwc2/dcd_dwc2.c
     ${TUSB}/portable/synopsys/dwc2/dwc2_common.c)
 
+# Version: the release tag (YEAR.WEEK.N) when HEAD is one, else the short commit; "-dirty" marks
+# uncommitted changes. As the gateway's (../CMakeLists.txt). It must fit fw_id_t.version: 23
+# characters. Set when CMake configures: run the configure again after committing.
+execute_process(
+    COMMAND git describe --exact-match --dirty --match "[0-9]*.[0-9]*.[0-9]*"
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE FW_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT FW_VERSION)
+    execute_process(
+        COMMAND git describe --always --dirty --exclude "*"
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        OUTPUT_VARIABLE FW_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
+endif()
+string(LENGTH "${FW_VERSION}" FW_VERSION_LEN)
+if(FW_VERSION_LEN EQUAL 0 OR FW_VERSION_LEN GREATER 23)
+    message(FATAL_ERROR "Firmware version '${FW_VERSION}' must be 1 to 23 characters")
+endif()
+message(STATUS "Firmware version: ${FW_VERSION}")
+
 # ---------------------------------------------------------------------------
 # bringup: a USB serial console for mapping the board (pins, UARTs, LEDs).
 # ---------------------------------------------------------------------------
@@ -102,7 +121,8 @@ add_executable(cmm366a.elf
     ${STARTUP_S})
 target_include_directories(cmm366a.elf PRIVATE
     src/hw src/app ${LIB} ${CMAKE_BINARY_DIR}/gen ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
-target_compile_definitions(cmm366a.elf PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2)
+target_compile_definitions(cmm366a.elf PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2
+    FW_VERSION="${FW_VERSION}")
 option(FW_TEST_HANG "Add the console command hang, to test the watchdog (test builds only)" OFF)
 if(FW_TEST_HANG)
     target_compile_definitions(cmm366a.elf PRIVATE TEST_HANG)
@@ -118,3 +138,21 @@ target_link_options(cmm366a.elf PRIVATE
 add_custom_command(TARGET cmm366a.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a.elf cmm366a.bin
     COMMAND ${CMAKE_SIZE} cmm366a.elf)
+
+# ---------------------------------------------------------------------------
+# The loader: sector 0, at most 16 KB (linker/loader.ld). It picks the slot to start
+# (src/app/slots.c) or hands over to the ROM's USB bootloader.
+# docs/superpowers/specs/2026-12-07-cmm366a-loader-design.md
+# ---------------------------------------------------------------------------
+add_executable(cmm366a-loader.elf
+    src/loader/main.c src/hw/clock.c src/app/slots.c ${LIB}/sha256.c ${SYSTEM_C} ${STARTUP_S})
+target_include_directories(cmm366a-loader.elf PRIVATE
+    src/hw src/app ${LIB} ${CMSIS_CORE_INC} ${CMSIS_DEV_INC})
+target_compile_definitions(cmm366a-loader.elf PRIVATE STM32F205xx FW_VERSION="${FW_VERSION}")
+target_compile_options(cmm366a-loader.elf PRIVATE -Os -g -Wall -Wextra)
+target_link_options(cmm366a-loader.elf PRIVATE
+    -L${CMAKE_SOURCE_DIR}/linker -T${CMAKE_SOURCE_DIR}/linker/loader.ld
+    -Wl,-Map=${CMAKE_BINARY_DIR}/cmm366a-loader.map -Wl,--gc-sections)
+add_custom_command(TARGET cmm366a-loader.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary cmm366a-loader.elf cmm366a-loader.bin
+    COMMAND ${CMAKE_SIZE} cmm366a-loader.elf)

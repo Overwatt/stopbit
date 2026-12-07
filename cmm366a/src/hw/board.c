@@ -1,6 +1,7 @@
 /* board.c — see board.h. The clock and DFU code come from bringup/main.c, where they were
  * proven on this board. */
 #include "board.h"
+#include "clock.h"
 #include "stm32f2xx.h"
 
 static volatile uint32_t ms_ticks;
@@ -25,39 +26,6 @@ static void us_timer_init(void) {
 
 static bool hse_ok;
 bool board_hse_ok(void) { return hse_ok; }
-
-/* ------------------------------------------------------------------ clock -- */
-
-static void clock_init(void) {
-    /* Start from HSI whatever ran before (the ROM bootloader may have left the PLL on). */
-    RCC->CR |= RCC_CR_HSION;
-    while (!(RCC->CR & RCC_CR_HSIRDY)) {}
-    RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_HSI;
-    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) {}
-    RCC->CR &= ~RCC_CR_PLLON;
-    while (RCC->CR & RCC_CR_PLLRDY) {}
-
-    RCC->CR |= RCC_CR_HSEON;
-    for (uint32_t i = 0; i < 1000000; i++) {
-        if (RCC->CR & RCC_CR_HSERDY) { hse_ok = true; break; }
-    }
-
-    /* 3 wait states for 120 MHz at 3.3 V; AHB /1, APB1 /4 (30 MHz), APB2 /2 (60 MHz). */
-    FLASH->ACR = FLASH_ACR_PRFTEN | FLASH_ACR_ICEN | FLASH_ACR_DCEN | FLASH_ACR_LATENCY_3WS;
-    RCC->CFGR = (RCC->CFGR & ~(RCC_CFGR_HPRE | RCC_CFGR_PPRE1 | RCC_CFGR_PPRE2))
-              | RCC_CFGR_HPRE_DIV1 | RCC_CFGR_PPRE1_DIV4 | RCC_CFGR_PPRE2_DIV2;
-
-    /* VCO in = 1 MHz, VCO = 240 MHz, SYSCLK = 240/2 = 120 MHz, USB = 240/5 = 48 MHz. */
-    uint32_t m = hse_ok ? 8 : 16;
-    RCC->PLLCFGR = (m << RCC_PLLCFGR_PLLM_Pos) | (240u << RCC_PLLCFGR_PLLN_Pos)
-                 | (0u << RCC_PLLCFGR_PLLP_Pos) | (5u << RCC_PLLCFGR_PLLQ_Pos)
-                 | (hse_ok ? RCC_PLLCFGR_PLLSRC_HSE : RCC_PLLCFGR_PLLSRC_HSI);
-    RCC->CR |= RCC_CR_PLLON;
-    while (!(RCC->CR & RCC_CR_PLLRDY)) {}
-    RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL;
-    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) {}
-    SystemCoreClock = 120000000;
-}
 
 /* ------------------------------------------------------------------- GPIO -- */
 
@@ -129,7 +97,7 @@ static void gpio_init(void) {
 /* ------------------------------------------------------------------- init -- */
 
 void board_init(void) {
-    clock_init();
+    hse_ok = clock_init();
     SysTick_Config(SystemCoreClock / 1000);
     NVIC_SetPriority(SysTick_IRQn, 0);
     us_timer_init();
