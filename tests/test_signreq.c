@@ -5,6 +5,7 @@
  *   hmac.new(k, b"newkey\n" + nonce, hashlib.sha256).hexdigest()    (and "mqttpw0\n", "mqttpw1\n") */
 #include "signreq.h"
 #include <assert.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -96,6 +97,21 @@ int main(void)
     pad_is(key, "newkey\n", "2fce80aa12b32de052a32857e77f988c7371ef400acef1707ec764dd5952de17");
     pad_is(key, "mqttpw0\n", "300f460946f8b560b88987e9f5625732e7a59e698a59b956c4184da3a5841dca");
     pad_is(key, "mqttpw1\n", "34de07d6c4fbf45a09df5a16a3718f765a99ff65bc72b2733941acfe17fecc87");
+
+    /* the MAC alone (POST /install: the body comes later), over the hash as sent */
+    assert(signreq_check_mac(key, NONCE, "POST", "/api/config", MAC, SHA) == SIGNREQ_OK);
+    char upper[65];
+    for (int i = 0; i < 64; i++) upper[i] = (char)toupper((unsigned char)SHA[i]);
+    upper[64] = 0;
+    assert(signreq_check_mac(key, NONCE, "POST", "/api/config", MAC, upper) == SIGNREQ_OK);   /* either case */
+    assert(signreq_check_mac(key, NONCE, "POST", "/api/confih", MAC, SHA) == SIGNREQ_BAD_MAC);
+    char flipped[65];
+    strcpy(flipped, SHA);
+    flipped[0] = flipped[0] == '0' ? '1' : '0';
+    assert(signreq_check_mac(key, NONCE, "POST", "/api/config", MAC, flipped) == SIGNREQ_BAD_MAC);   /* another body */
+    assert(signreq_check_mac(key, NONCE, "POST", "/api/config", MAC, "00") == SIGNREQ_MALFORMED);
+    assert(signreq_check_mac(key, NONCE, "POST", "/api/config", NULL, SHA) == SIGNREQ_MALFORMED);
+    assert(signreq_check_mac(key, "", "POST", "/api/config", MAC, SHA) == SIGNREQ_MALFORMED);
     puts("ok");
     return 0;
 }

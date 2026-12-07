@@ -87,6 +87,16 @@ int main(void)
     int c2 = calls;
     assert(gate_nonce(&g, rnd, n) && calls == c2 + 1);
     assert(check(&g, key, MAC, 0xFFFFF000u + 60000u, used) == GATE_GOOD);
+
+    /* the MAC alone (POST /install's body comes later): it uses the nonce; a bad one counts */
+    memset(&g, 0, sizeof g);
+    assert(gate_nonce(&g, rnd, n));
+    assert(gate_check_mac(&g, none, "POST", "/api/config", MAC, SHA, 0) == GATE_NOT_SET && g.fails == 0);
+    assert(gate_check_mac(&g, key, "POST", "/api/confih", MAC, SHA, 0) == GATE_BAD && g.fails == 1 && g.nonce[0]);
+    assert(gate_check_mac(&g, key, "POST", "/api/config", MAC, SHA, 0) == GATE_GOOD && g.fails == 0 && !g.nonce[0]);
+    assert(gate_check_mac(&g, key, "POST", "/api/config", MAC, SHA, 0) == GATE_BAD);    /* the nonce is used up */
+    for (int i = 0; i < 4; i++) gate_check_mac(&g, key, "POST", "/x", MAC, SHA, 0);
+    assert(gate_check_mac(&g, key, "POST", "/api/config", MAC, SHA, 1) == GATE_LOCKED);
     puts("gate: ok");
     return 0;
 }

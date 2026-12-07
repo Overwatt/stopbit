@@ -32,6 +32,11 @@ bool gate_nonce(gate_t *g, bool (*rnd)(uint8_t *d, size_t n), char out[33]);
 gate_result_t gate_check(gate_t *g, const uint8_t key[32], const char *method, const char *path,
                          const char *x_auth, const char *x_body, const uint8_t *body, size_t len,
                          uint32_t now_ms, char nonce_used[33]);
+/* As gate_check, for a request whose body comes later (POST /install): the MAC alone, over the
+ * X-Body-SHA256 it was sent with. The caller compares the body's SHA-256 with x_body once it
+ * has all of it. The nonce is used up as by gate_check. */
+gate_result_t gate_check_mac(gate_t *g, const uint8_t key[32], const char *method, const char *path,
+                             const char *x_auth, const char *x_body, uint32_t now_ms);
 /* Clears an expired lock, and the nonce with it (a request refused meanwhile can't be replayed
  * afterwards); call every main-loop pass, so a lock never looks current again once the
  * millisecond counter has wrapped half a range later. */

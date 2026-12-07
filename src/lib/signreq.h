@@ -18,6 +18,11 @@ typedef enum { SIGNREQ_OK, SIGNREQ_MALFORMED, SIGNREQ_BODY_MISMATCH, SIGNREQ_BAD
 signreq_t signreq_check(const uint8_t key[32], const char *nonce, const char *method,
                         const char *path, const char *x_auth, const char *x_body_sha256,
                         const uint8_t *body, size_t body_len);
+/* The MAC alone, over X-Body-SHA256 as sent (in either case): for a body too big to hold (the
+ * CMM366A's POST /install). The caller must compare the body's SHA-256 with x_body_sha256 once
+ * it has all of it. */
+signreq_t signreq_check_mac(const uint8_t key[32], const char *nonce, const char *method,
+                            const char *path, const char *x_auth, const char *x_body_sha256);
 /* out = HMAC-SHA256(key, label || nonce): the pad a secret is XORed with. */
 void signreq_pad(const uint8_t key[32], const char *label, const char *nonce, uint8_t out[32]);
 /* Exactly 2n hex digits (either case), then the end of s. */
