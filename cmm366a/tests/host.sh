@@ -29,6 +29,7 @@ t mqtt_pkt -I../src/lib -Isrc/app tests/test_mqtt_pkt.c src/app/mqtt_pkt.c
 t mqtt   -I../src/lib -Isrc/app tests/test_mqtt.c src/app/mqtt.c src/app/mqtt_pkt.c
 t ha     -I../src/lib -Isrc/app tests/test_ha.c src/app/ha.c src/app/hsc941.c src/app/mqtt.c src/app/mqtt_pkt.c src/app/relay.c src/app/onoff.c src/app/inputs.c src/app/cmm.c
 t slots  -I../src/lib -Isrc/app tests/test_slots.c src/app/slots.c ../src/lib/sha256.c
+t fwup   -I../src/lib -Isrc/app tests/test_fwup.c src/app/fwup.c src/app/slots.c ../src/lib/sha256.c ../src/lib/signreq.c
 if out=$(python3 -I tests/test_cmm_image.py 2>&1); then echo "cmm_image: $(echo "$out" | tail -1)"; else echo "cmm_image: FAILED"; echo "$out" | tail -20; fail=1; fi
 # A factory file from tools/cmm_image.py, read back by slots.c: the two agree on the record.
 if out=$(python3 -I tests/test_cmm_image.py --factory "$O/factory.bin" 2>&1 && ASAN_OPTIONS=detect_leaks=0 "$O/slots" "$O/factory.bin" 2>&1); then
