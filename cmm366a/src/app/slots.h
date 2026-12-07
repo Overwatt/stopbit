@@ -77,7 +77,9 @@ typedef struct {
     bool reset_crashes;                   /* a fallback: the crash count starts again */
 } slots_choice_t;
 /* The loader's choice at a start (the spec's "Choosing the slot"). crashes is the count before
- * this start. Writes the flags the choice needs (an attempt, or a dropped word) through io. */
+ * this start. Writes the flags the choice needs (an attempt, or a dropped word) through io, and
+ * reads each back. A slot on trial whose attempt still reads blank is not started on trial: the
+ * choice is made again without it, down to the last resort. */
 slots_choice_t slots_choose(const flash_io_t *io, uint32_t crashes);
 
 /* What the app running from slot `running` may write. Erase: only the other slot's record

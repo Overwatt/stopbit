@@ -1,6 +1,7 @@
 /* main.c — the CMM366A loader, in sector 0 (at most 16 KB). It picks the slot to start
- * (slots_choose), or hands over to the ROM's USB bootloader. It has no network and no USB
- * stack, and only USB DFU writes it.
+ * (slots_choose), or hands over to the ROM's USB bootloader if no image is intact, even when
+ * checked again at the reset clock. It has no network and no USB stack, and only USB DFU
+ * writes it.
  * docs/superpowers/specs/2026-12-07-cmm366a-loader-design.md, "The loader". */
 #include <string.h>
 #include "stm32f2xx.h"
@@ -100,6 +101,11 @@ int main(void)
     uint32_t crashes = csr & (RCC_CSR_PORRSTF | RCC_CSR_BORRSTF) ? 0 : bkp_read(BKP_CRASHES);
     static const flash_io_t io = {(const uint8_t *)FLASH_ADDR, NULL, program, NULL};
     slots_choice_t c = slots_choose(&io, crashes);
+    if (c.slot < 0) {                          /* nothing intact at 120 MHz: once more on the internal RC
+                                                  (16 MHz, no wait states), in case the fast clock misread flash */
+        clock_reset();
+        c = slots_choose(&io, crashes);
+    }
     if (c.slot < 0) {                          /* nothing intact: USB DFU, without the BOOT0 button */
         bkp_write(BKP_START, BKP_START_TAG | (uint32_t)START_NONE << 8 | 0xFFu);
         rom_dfu();

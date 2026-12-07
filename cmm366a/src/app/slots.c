@@ -71,10 +71,23 @@ void slots_read(const flash_io_t *io, int s, bool check, slot_info_t *out)
 
 static bool usable(const slot_info_t *i) { return i->recorded && !i->dropped && (i->confirmed || i->tries_left > 0); }
 
-static void zero_word(const flash_io_t *io, uint32_t addr)
+/* Writes a flag word to 0, then reads it back: false if it still reads blank (the write failed). */
+static bool zero_word(const flash_io_t *io, uint32_t addr)
 {
     static const uint32_t z = 0;
     if (io->program) io->program(io->ctx, addr, &z, 4);
+    return word(io, addr) != 0xFFFFFFFFu;
+}
+
+/* Uses one of slot s's attempts: the first attempt word that reads blank, whichever it is. False
+ * if that word still reads blank after the write, so this start would not be counted. */
+static bool use_attempt(const flash_io_t *io, int s)
+{
+    for (uint32_t i = 0; i < SLOT_TRIES; i++) {
+        uint32_t a = slot_rec_addr(s) + SLOT_FLAGS + 4u * i;
+        if (word(io, a) == 0xFFFFFFFFu) return zero_word(io, a);
+    }
+    return false;
 }
 
 slots_choice_t slots_choose(const flash_io_t *io, uint32_t crashes)
@@ -84,27 +97,30 @@ slots_choice_t slots_choose(const flash_io_t *io, uint32_t crashes)
     for (int s = 0; s < SLOT_COUNT; s++) slots_read(io, s, false, &in[s]);
     int order[SLOT_COUNT] = {0, 1};                 /* newest first; a slot without a record last */
     if (in[1].recorded && (!in[0].recorded || in[1].rec.seq > in[0].rec.seq)) { order[0] = 1; order[1] = 0; }
-    for (int k = 0; k < SLOT_COUNT && c.slot < 0; k++) {
-        int s = order[k];
-        if (!usable(&in[s])) continue;
-        slots_read(io, s, true, &in[s]);
-        if (in[s].intact) c.slot = s;
-    }
-    if (c.slot >= 0) {
-        int o = 1 - c.slot;
-        c.how = in[c.slot].confirmed ? START_NORMAL : START_TRIAL;
-        if (in[c.slot].confirmed && crashes >= SLOT_CRASH_LIMIT && usable(&in[o])) {
+    /* Each round that doesn't return takes a slot out (an attempt that didn't write), so there
+     * are at most three. */
+    for (;;) {
+        c = (slots_choice_t){-1, START_NONE, false};
+        for (int k = 0; k < SLOT_COUNT && c.slot < 0; k++) {
+            int s = order[k];
+            if (!usable(&in[s])) continue;
+            if (!in[s].checked) slots_read(io, s, true, &in[s]);
+            if (in[s].intact) c.slot = s;
+        }
+        if (c.slot < 0) break;
+        int s = c.slot, o = 1 - s;
+        c.how = in[s].confirmed ? START_NORMAL : START_TRIAL;
+        if (in[s].confirmed && crashes >= SLOT_CRASH_LIMIT && usable(&in[o])) {
             if (!in[o].checked) slots_read(io, o, true, &in[o]);
             if (in[o].intact) {
-                zero_word(io, slot_rec_addr(c.slot) + SLOT_DROPPED);
-                c.slot = o;
+                in[s].dropped = zero_word(io, slot_rec_addr(s) + SLOT_DROPPED);
+                c.slot = s = o;
                 c.how = START_FALLBACK;
                 c.reset_crashes = true;
             }
         }
-        if (!in[c.slot].confirmed)
-            zero_word(io, slot_rec_addr(c.slot) + SLOT_FLAGS + 4u * (uint32_t)(SLOT_TRIES - in[c.slot].tries_left));
-        return c;
+        if (in[s].confirmed || use_attempt(io, s)) return c;
+        in[s].tries_left = 0;                      /* its attempt didn't write: not on trial this start */
     }
     for (int k = 0; k < SLOT_COUNT; k++) {           /* the last resort: the newest intact image */
         int s = order[k];

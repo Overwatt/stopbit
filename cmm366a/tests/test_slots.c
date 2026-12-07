@@ -9,15 +9,19 @@
 
 static uint8_t fl[FLASH_SIZE];
 static int programs;
+static uint32_t refuse_lo, refuse_hi;    /* writes in [lo, hi) change nothing and fail */
+static bool lie;                         /* ... and with lie, change nothing but say they worked */
 static bool prog(void *ctx, uint32_t addr, const void *d, size_t n)
 {
     (void)ctx;
     assert(addr >= FLASH_ADDR && addr - FLASH_ADDR + n <= FLASH_SIZE && n % 4 == 0);
+    programs++;
+    if (addr >= refuse_lo && addr < refuse_hi) return lie;
     const uint8_t *b = d;
     for (size_t i = 0; i < n; i++) fl[addr - FLASH_ADDR + i] &= b[i];
-    programs++;
     return true;
 }
+static void refuse(uint32_t lo, uint32_t hi) { refuse_lo = lo; refuse_hi = hi; }
 static const flash_io_t io = {fl, NULL, prog, NULL};
 static uint8_t *p(uint32_t addr) { return fl + (addr - FLASH_ADDR); }
 static uint32_t w(uint32_t addr) { uint32_t v; memcpy(&v, p(addr), 4); return v; }
@@ -187,6 +191,68 @@ int main(int argc, char **argv)
     p(slot_addr(0))[100] ^= 0xFF;                                   /* both: nothing */
     c = slots_choose(&io, 0);
     assert(c.slot == -1 && c.how == START_NONE);
+
+    /* attempt words written out of order (word 1, not word 0): the first blank word is used, and
+     * the slot gets just the attempts it has left, here 2 */
+    const uint32_t ra = slot_rec_addr(0), rb = slot_rec_addr(1);
+    blank();
+    image(0, slot_addr(0), 4096, 0x11); record(0, 1, 4096, 0, true, false);
+    image(1, slot_addr(1), 4096, 0x22); record(1, 2, 4096, 0, false, false);
+    memset(p(rb + SLOT_FLAGS + 4), 0, 4);
+    c = slots_choose(&io, 0);
+    assert(c.slot == 1 && c.how == START_TRIAL && w(rb + SLOT_FLAGS) == 0 && w(rb + SLOT_FLAGS + 8) == 0xFFFFFFFFu);
+    c = slots_choose(&io, 0);
+    assert(c.slot == 1 && c.how == START_TRIAL && w(rb + SLOT_FLAGS + 8) == 0);
+    c = slots_choose(&io, 0);
+    assert(c.slot == 0 && c.how == START_NORMAL);
+    /* an attempt that doesn't write (the flash refuses it, or says it took it and didn't): no
+     * trial this start; the confirmed slot starts, and B's attempts are as they were */
+    record(1, 2, 4096, 0, false, false);
+    refuse(rb, rb + 16 * 1024);
+    c = slots_choose(&io, 0);
+    assert(c.slot == 0 && c.how == START_NORMAL && !c.reset_crashes && w(rb + SLOT_FLAGS) == 0xFFFFFFFFu);
+    lie = true;
+    c = slots_choose(&io, 0);
+    assert(c.slot == 0 && c.how == START_NORMAL && w(rb + SLOT_FLAGS) == 0xFFFFFFFFu);
+    lie = false;
+    /* ... with the other slot on trial too: that one, its attempt written */
+    record(0, 1, 4096, 0, false, false);
+    c = slots_choose(&io, 0);
+    assert(c.slot == 0 && c.how == START_TRIAL && w(ra + SLOT_FLAGS) == 0);
+    /* ... with nothing else usable: the last resort, the newest intact (B), not on trial */
+    record(0, 1, 4096, 0, true, true);
+    c = slots_choose(&io, 0);
+    assert(c.slot == 1 && c.how == START_LAST_RESORT && w(rb + SLOT_FLAGS) == 0xFFFFFFFFu);
+    refuse(0, 0);
+    /* a slot on trial isn't dropped by the crash limit: its attempts run out instead */
+    record(0, 1, 4096, 0, true, false);
+    c = slots_choose(&io, 9);
+    assert(c.slot == 1 && c.how == START_TRIAL && !c.reset_crashes && w(rb + SLOT_FLAGS) == 0);
+    assert(w(rb + SLOT_DROPPED) == 0xFFFFFFFFu && w(ra + SLOT_DROPPED) == 0xFFFFFFFFu);
+    /* the crash limit with the other slot dropped, or damaged: no fallback, nothing written */
+    record(0, 1, 4096, 0, true, true);
+    record(1, 2, 4096, 0, true, false);
+    programs = 0;
+    c = slots_choose(&io, SLOT_CRASH_LIMIT);
+    assert(c.slot == 1 && c.how == START_NORMAL && !c.reset_crashes && programs == 0);
+    record(0, 1, 4096, 0, true, false);
+    p(slot_addr(0))[100] ^= 0xFF;
+    c = slots_choose(&io, SLOT_CRASH_LIMIT);
+    assert(c.slot == 1 && c.how == START_NORMAL && !c.reset_crashes && programs == 0);
+    p(slot_addr(0))[100] ^= 0xFF;
+    /* the crash limit, falling back to a slot on trial whose attempt doesn't write: B is dropped
+     * and nothing usable is left, so the last resort (B, the newest) */
+    record(0, 1, 4096, 0, false, false);
+    refuse(ra, ra + 16 * 1024);
+    c = slots_choose(&io, SLOT_CRASH_LIMIT);
+    assert(c.slot == 1 && c.how == START_LAST_RESORT && !c.reset_crashes);
+    assert(w(rb + SLOT_DROPPED) == 0 && w(ra + SLOT_FLAGS) == 0xFFFFFFFFu);
+    /* ... and if B's dropped word doesn't write either: B, as before */
+    record(1, 2, 4096, 0, true, false);
+    refuse(FLASH_ADDR, FLASH_ADDR + FLASH_SIZE);
+    c = slots_choose(&io, SLOT_CRASH_LIMIT);
+    assert(c.slot == 1 && c.how == START_NORMAL && !c.reset_crashes && w(rb + SLOT_DROPPED) == 0xFFFFFFFFu);
+    refuse(0, 0);
 
     /* what the app may write */
     for (int s = 0; s < FLASH_SECTORS; s++) {
