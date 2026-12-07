@@ -71,6 +71,11 @@ static bool program(void *ctx, uint32_t addr, const void *d, size_t n)
         FLASH->SR = errors | FLASH_SR_EOP;
     }
     FLASH->CR = FLASH_CR_LOCK;
+    uint32_t acr = FLASH->ACR, off = acr & ~(FLASH_ACR_ICEN | FLASH_ACR_DCEN);
+    FLASH->ACR = off;                          /* reset the ART caches, as the app does after each write, */
+    FLASH->ACR = off | FLASH_ACR_ICRST | FLASH_ACR_DCRST;   /* so slots_choose's read-back sees the */
+    FLASH->ACR = off;                          /* word just written, not a stale cached blank */
+    FLASH->ACR = acr;
     return ok;
 }
 
