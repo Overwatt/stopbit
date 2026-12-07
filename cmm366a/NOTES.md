@@ -741,7 +741,7 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
 | 6 and 7 | `0x08040000` | 256 KB | slot B |
 
 - An image must fit slot A, so 208 KB (212,992 bytes) is the limit for both links. Today's app
-  is about 96 KB.
+  is about 105 KB.
 - Every image has an identity block at `0x2A0`: `magic`, `link_addr`, `version[24]`, `end`
   (36 bytes). Magics: app `"CMAP"`, loader `"CMLD"`, slot record `"CMSL"`.
 
@@ -750,7 +750,7 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
 | Offset | Field |
 |---|---|
 | 0 | `magic` `"CMSL"`, written last, so a record cut short is no record |
-| 4 | `seq`: one more than the highest `seq` of any intact slot |
+| 4 | `seq`: one more than the highest `seq` of any recorded slot |
 | 8 | `size` of the image |
 | 12 | `sha`: SHA-256 of the image (32 bytes) |
 | 44 | `version` (24 bytes, NUL-padded) |
@@ -785,8 +785,8 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
 - An unconfirmed slot gets 3 starts (one attempt word each). After that the other slot wins.
 - The crash count goes up at every start and starts again at 0 after a power-on or brown-out
   reset. The app sets it to 0 after 30 s up, and before any restart on purpose. At 5 or more,
-  a confirmed chosen slot with a usable other slot is dropped, and the other starts. A slot on
-  trial needs no crash limit.
+  a confirmed chosen slot is dropped if the other slot is usable and intact, and the other
+  starts. A slot on trial needs no crash limit.
 - Last resort: with no usable slot, the newest intact one starts, even if dropped.
 - Nothing intact: the ROM's USB bootloader, so no BOOT0 button is needed.
 - Only USB DFU writes the loader.
@@ -800,9 +800,9 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
   The vector table is copied to RAM (`VTOR` points at the copy), and the handlers that must run
   during a write are in RAM too: SysTick, and the UARTs of the module and of the RS485 line,
   with their ring code.
-- `BASEPRI` holds off every interrupt of priority 2 and up during each operation. Today that is
-  only USB. The UART bytes land in their 2 KB rings meanwhile. The ART caches are reset after
-  an operation, so no stale flash line is read.
+- `BASEPRI` holds off every interrupt with priority number 2 and above during each operation.
+  Today that is only the USB console. The UART bytes land in their 2 KB rings meanwhile. The
+  ART caches are reset after an operation, so no stale flash line is read.
 - Erases are started only while the WiFi module has no command and no send in flight, one
   sector per main-loop pass, so the module expects no reply during the stall.
 - `tools/check_ramfunc.py` runs after each slot's link. It scans the disassembly of the RAM code
@@ -832,8 +832,8 @@ board: not measured yet.
 3. `update.py` back to slot A.
 4. A rollback.
 5. An install with `--no-confirm` and three restarts: back to the old slot.
-6. A build that fails right after it starts (`-DFW_TEST_HANG=ON`, a test option: the console `hang`): back to the old slot
-   after its 3 attempts.
+6. A test build (`-DFW_TEST_HANG=ON`) hung with the console `hang`, right after it starts:
+   back to the old slot after its 3 attempts.
 7. The crash limit: a confirmed image made to hang 5 times in a row within 30 s is dropped, and
    the other slot starts.
 8. An upload cut off part way, then a restart: the old image runs.

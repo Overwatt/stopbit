@@ -3,12 +3,14 @@
 
 usage: tools/update.py HOST FILE --password-file PATH [--no-confirm]
        tools/update.py HOST --rollback --password-file PATH
+       tools/update.py HOST --confirm --password-file PATH
 FILE: build/cmm366a-update.bin, both of a version's images; the half for the slot being written
 is sent. PATH: a password= line, or the password alone on its first line. It is never printed,
 nor is the key. The unit erases its spare slot, takes the image, and restarts into it. Once it
 answers from the new slot with the new version, the image is confirmed. With --no-confirm, it
 isn't: the unit goes back to the old image after 3 restarts. --rollback goes back to the other
-slot's image, then confirms it. The unit refuses while its relay is on."""
+slot's image, then confirms it. --confirm only confirms the running image (one left on trial by
+--no-confirm): it says so and does nothing if that image is already confirmed. The unit refuses while its relay is on."""
 import argparse, os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
 import stopbitlib as sb  # noqa: E402
@@ -39,13 +41,22 @@ def main(argv=None):
     ap.add_argument("--password-file", required=True)
     ap.add_argument("--no-confirm", action="store_true")
     ap.add_argument("--rollback", action="store_true")
+    ap.add_argument("--confirm", action="store_true", help="confirm the running image, nothing else")
     a = ap.parse_args(argv)
-    if a.rollback == bool(a.file):
-        ap.error("give an update file, or --rollback")
+    if bool(a.file) + a.rollback + a.confirm != 1:
+        ap.error("give exactly one of: an update file, --rollback, --confirm")
     try:
         d = connect(a.host, a.password_file)
         st = d.get_json("/status")
         print(f"{a.host}: {st['version']} in slot {'AB'[st['running_slot']]}, boot {st['boots']}")
+        if a.confirm:
+            sl = st["slots"][st["running_slot"]]
+            if sl["confirmed"]:
+                print(f"{a.host}: {st['version']} in slot {'AB'[st['running_slot']]} is already confirmed")
+                return
+            d.auth("POST", "/confirm", b"")
+            print(f"{a.host}: {st['version']} in slot {'AB'[st['running_slot']]}, confirmed")
+            return
         if a.rollback:
             other = [i for i in d.get_json("/api/library")["images"] if not i["running"]]
             if not other:

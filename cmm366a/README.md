@@ -12,7 +12,7 @@ firmware stays on the local network:
 - a **settings page** on port 80, and a **USB console**, to set it up.
 
 Project 1 was the gateway; project 2 added MQTT with Home Assistant discovery; then a setting
-let the controller's line use the RS232 port. Part 3 added a loader with two firmware slots,
+let the controller's line use the RS232 port; project 3 added a loader with two firmware slots,
 so the firmware can be updated over WiFi, safely.
 The hardware findings are in [NOTES.md](NOTES.md); the design is in
 [docs/superpowers/specs/](docs/superpowers/specs/).
@@ -101,8 +101,9 @@ so it is for the first install and for a unit that can't start.
 
 It asks the running firmware to restart into the bootloader (the console's `dfu` command, which
 goes through the loader), then runs `dfu-util`, and fails if `dfu-util` does. It writes the
-loader and slot A, and keeps the settings (they are in the EEPROM), the web password and the
-boot count. Slot B is left empty. It refuses any file that doesn't start with the loader
+loader and slot A. It should keep the settings and the web password (both are in the EEPROM) and
+the boot count (backup registers 0 and 1), because DfuSe erases only sectors 0 to 5. Not yet
+checked on the board. Slot B is left empty. It refuses any file that doesn't start with the loader
 (`"CMLD"` at `0x2A0`), because an update file or a bare app written at `0x08000000` would leave
 the board unable to start. `--any` skips the check, for `build/bringup.bin`:
 
@@ -136,6 +137,10 @@ Options:
 - `--no-confirm` stops before step 4. The new image stays on trial.
 - `--rollback`: `tools/update.py cmm366a-1a2b3c --rollback --password-file pw.txt` goes back to
   the other slot, then confirms it.
+- `--confirm`: `tools/update.py cmm366a-1a2b3c --confirm --password-file pw.txt` only confirms the
+  running image, for one left on trial. If it is already confirmed, it says so.
+
+Give exactly one of the file, `--rollback` and `--confirm`.
 
 Check with `fw` on the console, or `GET /status` (`running_slot`, `slots`).
 
@@ -144,8 +149,8 @@ that may stop the generator. Switch the relay off first. It is also refused whil
 image is on trial (confirm it or roll back first), while another update is under way, and while
 a restart is pending.
 
-The Manager refuses CMM366A images for now ("the Manager does not manage CMM366A units yet; use
-cmm366a/tools/update.py"). It will manage them in a later part.
+The Manager does not yet manage CMM366A units: it refuses their images ("the Manager does not
+manage CMM366A units yet; use cmm366a/tools/update.py"). It will in a later part.
 
 ### How the unit keeps from failing
 
@@ -160,6 +165,24 @@ cmm366a/tools/update.py"). It will manage them in a later part.
 - **A cut-off upload** leaves the spare slot with no record: it is never started, and the
   running image carries on.
 - **Only USB replaces the loader.** The network never writes sector 0.
+
+### If something goes wrong
+
+- **An update is refused.** Read the message. "The relay is on": switch the relay off first.
+  "On trial": run `--confirm`, or `--rollback`. "Restarting": wait and try again. Too big, not a
+  CMM366A image, or hash: the file is wrong or damaged; make it again. `--rollback` with 404:
+  the other slot keeps no image to go back to.
+- **An install didn't confirm.** Run `--confirm` if the unit runs the new image. If you do
+  nothing, it goes back to the old image by itself after 3 restarts.
+- **Did it fall back?** `fw` shows it. The new slot says "on trial, 0 attempts left" or
+  "dropped", and the start is `fallback`. Dropped means the slot is not started again; only a
+  new install replaces it.
+- **DAMAGED** means the slot's image no longer matches its record. It is never started while
+  another slot is usable. Install again.
+- **Start `last_resort`** means the unit runs the only intact image, though it was dropped or
+  out of attempts. Install a good image.
+- **Nothing starts.** With no intact image the unit waits in the ROM's USB bootloader: flash the
+  factory file.
 
 ## First setup
 
@@ -240,7 +263,7 @@ are open; every change is a POST signed with the web key.
 
 | Method, path | Signed | What |
 |---|---|---|
-| `GET /status` | no | identity: `mode`, `board`, `version`, `host`, `mac`, `ip`, `uptime_ms`, `boots`, and `running_slot` (0 for A, 1 for B), `slots` (two of `valid`, `seq`, `version`, `confirmed`, `tries`, `dropped`), `crashes`, `start` (`normal`, `trial`, `fallback` or `last_resort`), `loader` (its version) |
+| `GET /status` | no | identity: `mode`, `board`, `version`, `host`, `mac`, `ip`, `uptime_ms`, `boots`, and `running_slot` (0 for A, 1 for B), `slots` (two of `valid`, `seq`, `version`, `confirmed`, `tries` (attempts left), `dropped`), `crashes`, `start` (`normal`, `trial`, `fallback` or `last_resort`), `loader` (its version) |
 | `GET /nonce` | no | the nonce the next signed request signs (32 hex; one at a time, used up by a good request) |
 | `GET /api/login` | no | `password_set`, the `salt`, `update_key` (false: the web key signs installs) |
 | `GET /api/hardware` | no | the board, the MCU and the WiFi module |
@@ -259,11 +282,22 @@ are open; every change is a POST signed with the web key.
 
 A signed request carries `X-Body-SHA256` (hex SHA-256 of the body) and `X-Auth` (hex
 HMAC-SHA256 with the key over the nonce, `\n`, the method and path, `\n`, and that hash). The key
-is PBKDF2-HMAC-SHA256 of the password with the salt, 30,000 rounds. Refusals of `/install/begin`,
-`/install` and `/rollback` are 409: the relay is on (begin, install and rollback), the running
-image is on trial (begin), an update is under way, or a restart is pending ("The unit is
-restarting." or "The unit restarts once the relay is off."; a pending restart waits while the
-relay is on). Settings the network can't
+is PBKDF2-HMAC-SHA256 of the password with the salt, 30,000 rounds. The install and rollback requests are refused like this:
+
+| Code | Why |
+|---|---|
+| 409 | the relay is on (begin, install, rollback) |
+| 409 | the running image is on trial (begin) |
+| 409 | an update is already under way |
+| 409 | a restart is pending: "The unit is restarting." or "The unit restarts once the relay is off." (it waits while the relay is on) |
+| 409 | "Call /install/begin first." (install) |
+| 409 | the other image was never confirmed, or is dropped (rollback) |
+| 413 | the image is larger than the slot |
+| 400 | not a CMM366A app image for this slot; the hash doesn't match; the body stopped for 30 s |
+| 404 | no kept image has that checksum (rollback) |
+| 500 | writing the flash failed, or the read-back didn't match |
+
+Settings the network can't
 change: `wifi_ssid`, `wifi_pass`, `module_baud`, `http_port` and `mbtcp_port` (USB only).
 `mac` is made from the chip's unique ID (`02:` and 5 bytes of its SHA-256), not the WiFi
 module's.
