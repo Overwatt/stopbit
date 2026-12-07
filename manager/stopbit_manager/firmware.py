@@ -14,6 +14,7 @@ MAX_IMAGE = 2 * 1024 * 1024
 VERSION = re.compile(r"[\w.+-]{1,24}", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}")
 NOT_APP = "not a Stopbit app image (loader images are installed with tools/n540.py)"
+NOT_CMM = "the Manager does not manage CMM366A units yet; use cmm366a/tools/update.py"
 IN_LOADER = "is in its loader: update it with tools/n540.py"
 
 
@@ -49,7 +50,9 @@ class Firmware:
     # -- the library
     def add(self, img):
         ident = sb.image_identity(img)
-        if ident["kind"] != "app" or ident["board"] is None:
+        if ident["kind"] == "app" and ident["board"] == "cmm366a":
+            raise ApiError(400, NOT_CMM)
+        if ident["kind"] != "app" or ident["board"] not in BOARDS:
             raise ApiError(400, NOT_APP)
         if len(img) > MAX_IMAGE:
             raise ApiError(400, "image is larger than 2 MiB")

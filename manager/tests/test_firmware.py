@@ -23,6 +23,9 @@ class T(Base):
     def test_library_checks_files(self):
         self.assertEqual(self.c.call("/api/firmware/upload", body=b"not an image")[0], 400)
         self.assertEqual(up(self.c, b"N5LD", "ldr-1")[0], 400)
+        self.assertEqual(up(self.c, b"CMAP", "cmm-1")[0], 400)
+        self.assertEqual(self.c.call("/api/firmware")[1]["library"], {"n540": [], "n580": []})
+        self.assertFalse(os.path.exists(self.tmp + "/firmware/cmm366a"))
         for bad in ("../x", "..", "a b", ""):
             self.assertEqual(up(self.c, b"N5AP", bad)[0], 400, bad)
         self.assertEqual(self.c.call("/api/firmware/upload", body=image(b"N5AP", "v") + b"\0" * (2 * 1024 * 1024))[0], 400)
