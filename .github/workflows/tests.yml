@@ -45,6 +45,9 @@ jobs:
           ls -l build/cmm366a-update.bin build/cmm366a-factory.bin
           if tools/flash_dfu.sh build/cmm366a-update.bin 2> refusal; then exit 1; fi
           grep -q "doesn't start with the loader" refusal
+          # The factory file the build made, read back by the loader's own slots.c.
+          cc -I../src/lib -Isrc/app tests/test_slots.c src/app/slots.c ../src/lib/sha256.c -o slots-check
+          ./slots-check build/cmm366a-factory.bin
       - name: Firmware, debug build
         run: |
           cmake -S . -B build-debug -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake -DFW_DEBUG=ON

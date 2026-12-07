@@ -57,8 +57,13 @@ set(TUSB_SOURCES
     ${TUSB}/portable/synopsys/dwc2/dwc2_common.c)
 
 # Version: the release tag (YEAR.WEEK.N) when HEAD is one, else the short commit; "-dirty" marks
-# uncommitted changes. As the gateway's (../CMakeLists.txt). It must fit fw_id_t.version: 23
-# characters. Set when CMake configures: run the configure again after committing.
+# uncommitted changes. As the gateway's (../CMakeLists.txt). The app's version then gains "-hang"
+# with FW_TEST_HANG and "-debug" with FW_DEBUG, so no two different app builds share a version
+# (the Manager's library and confirm_started go by it). The loader is the same in every build and
+# keeps the plain version. Each must fit fw_id_t.version: 23 characters. Set when CMake
+# configures: run the configure again after committing.
+option(FW_TEST_HANG "Add the console command hang, to test the watchdog (test builds only)" OFF)
+option(FW_DEBUG "Add the console commands modlog and module off (debug builds only)" OFF)
 execute_process(
     COMMAND git describe --exact-match --dirty --match "[0-9]*.[0-9]*.[0-9]*"
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
@@ -69,11 +74,20 @@ if(NOT FW_VERSION)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
         OUTPUT_VARIABLE FW_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
 endif()
-string(LENGTH "${FW_VERSION}" FW_VERSION_LEN)
-if(FW_VERSION_LEN EQUAL 0 OR FW_VERSION_LEN GREATER 23)
-    message(FATAL_ERROR "Firmware version '${FW_VERSION}' must be 1 to 23 characters")
+set(LOADER_VERSION "${FW_VERSION}")
+if(FW_TEST_HANG)
+    string(APPEND FW_VERSION "-hang")
 endif()
-message(STATUS "Firmware version: ${FW_VERSION}")
+if(FW_DEBUG)
+    string(APPEND FW_VERSION "-debug")
+endif()
+foreach(_v LOADER_VERSION FW_VERSION)
+    string(LENGTH "${${_v}}" _len)
+    if(_len EQUAL 0 OR _len GREATER 23)
+        message(FATAL_ERROR "Firmware version '${${_v}}' must be 1 to 23 characters")
+    endif()
+endforeach()
+message(STATUS "Firmware version: ${FW_VERSION}, loader ${LOADER_VERSION}")
 
 # ---------------------------------------------------------------------------
 # bringup: a USB serial console for mapping the board (pins, UARTs, LEDs).
@@ -122,11 +136,9 @@ add_library(cmm366a_app OBJECT
 target_include_directories(cmm366a_app PRIVATE
     src/hw src/app ${LIB} ${CMAKE_BINARY_DIR}/gen ${CMSIS_CORE_INC} ${CMSIS_DEV_INC} ${TUSB})
 target_compile_definitions(cmm366a_app PRIVATE STM32F205xx CFG_TUSB_MCU=OPT_MCU_STM32F2 FW_VERSION="${FW_VERSION}")
-option(FW_TEST_HANG "Add the console command hang, to test the watchdog (test builds only)" OFF)
-if(FW_TEST_HANG)
+if(FW_TEST_HANG)                     # the options are declared with the version, above
     target_compile_definitions(cmm366a_app PRIVATE TEST_HANG)
 endif()
-option(FW_DEBUG "Add the console commands modlog and module off (debug builds only)" OFF)
 if(FW_DEBUG)
     target_compile_definitions(cmm366a_app PRIVATE CMM_DEBUG)
 endif()
@@ -152,7 +164,7 @@ add_executable(cmm366a-loader.elf
     src/loader/main.c src/hw/clock.c src/app/slots.c ${LIB}/sha256.c ${SYSTEM_C} ${STARTUP_S})
 target_include_directories(cmm366a-loader.elf PRIVATE
     src/hw src/app ${LIB} ${CMSIS_CORE_INC} ${CMSIS_DEV_INC})
-target_compile_definitions(cmm366a-loader.elf PRIVATE STM32F205xx FW_VERSION="${FW_VERSION}")
+target_compile_definitions(cmm366a-loader.elf PRIVATE STM32F205xx FW_VERSION="${LOADER_VERSION}")
 target_compile_options(cmm366a-loader.elf PRIVATE -Os -g -Wall -Wextra)
 target_link_options(cmm366a-loader.elf PRIVATE
     -L${CMAKE_SOURCE_DIR}/linker -T${CMAKE_SOURCE_DIR}/linker/loader.ld
