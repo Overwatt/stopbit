@@ -114,7 +114,7 @@ static fwup_result_t finish(fwup_t *u)
     if (!u->io->program(u->io->ctx, r + 4, (const uint8_t *)&rec + 4, sizeof rec - 4) ||
         !u->io->program(u->io->ctx, r, &rec.magic, 4)) return fail(u, FWUP_FLASH);
     u->state = FWUP_IDLE;
-    refresh(u);
+    slots_read(u->io, u->slot, true, &u->info[u->slot]);   /* only the new slot changed */
     return u->info[u->slot].intact ? FWUP_OK : FWUP_READBACK;
 }
 
@@ -187,6 +187,12 @@ fwup_result_t fwup_rollback(fwup_t *u, const char *sha_hex, bool relay_on)
     if (!zero_word(u, slot_rec_addr(u->running) + SLOT_DROPPED)) return FWUP_FLASH;
     slots_read(u->io, u->running, true, &u->info[u->running]);
     return FWUP_OK;
+}
+
+bool fwup_trial_due(const fwup_t *u, int start_how, uint32_t up_ms)
+{
+    if (u->running < 0 || u->running >= SLOT_COUNT || u->info[u->running].confirmed) return false;
+    return (start_how == START_TRIAL || start_how == START_FALLBACK) && up_ms >= FWUP_TRIAL_MS;
 }
 
 const char *fwup_text(fwup_result_t r)

@@ -322,7 +322,7 @@ function draw(){
  /* Password, firmware */
  $("pw-say").textContent=st.pw?"A web password is set. Sign in once per visit to change settings.":"No web password is set. Set one over USB with webpass; this page can then change it.";
  $("dname").textContent="CMM366A · "+st.host;
- $("fw-say").textContent="Version "+st.fw+" in slot "+"AB"[st.slot]+(st.trial?", on trial: confirm it with tools/update.py, or it goes back to the old one after 3 restarts":"")+". Running for "+dur(st.up)+".";
+ $("fw-say").textContent="Version "+st.fw+" in slot "+"AB"[st.slot]+(st.trial?", on trial: confirm it with tools/update.py, or it restarts 3 minutes after starting and goes back to the old one after 3 starts":"")+". Running for "+dur(st.up)+".";
  facts("fw-facts",[["Version",st.fw],["Slot","AB"[st.slot]+(st.trial?" (on trial)":"")],["Up",dur(st.up)]]);
  $("nopw").hidden=!!st.pw;
  /* Relay */

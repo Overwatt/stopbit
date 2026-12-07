@@ -14,6 +14,7 @@
 
 #define FWUP_READY_MS 300000u    /* a slot begin erased waits this long for its image */
 #define FWUP_STALL_MS 30000u     /* an image that stops arriving for this long is dropped */
+#define FWUP_TRIAL_MS 180000u    /* an image on trial, not confirmed after this long up, restarts */
 
 enum { FWUP_IDLE, FWUP_ERASE, FWUP_READY, FWUP_WRITE };
 typedef enum {
@@ -61,6 +62,13 @@ fwup_result_t fwup_confirm(fwup_t *u);
  * NO_IMAGE unless the other slot is intact with that hash; NOT_CONFIRMED if it was never
  * confirmed or was dropped. OK: the running slot is dropped, so the loader starts the other. */
 fwup_result_t fwup_rollback(fwup_t *u, const char *sha_hex, bool relay_on);
+/* Whether to restart now, so the loader counts another attempt: up_ms is at least FWUP_TRIAL_MS,
+ * the running slot is unconfirmed, and the loader started it under its attempts (start_how
+ * START_TRIAL, or START_FALLBACK onto it). Never for START_LAST_RESORT or an unknown start (any
+ * other value): a restart then wouldn't move the unit on. A new image that starts but can't be
+ * reached so goes back to the old one by itself. The caller holds the restart while the relay
+ * is on. */
+bool fwup_trial_due(const fwup_t *u, int start_how, uint32_t up_ms);
 const char *fwup_text(fwup_result_t r);  /* a sentence for an error reply */
 int fwup_http(fwup_result_t r);          /* its HTTP status: 400, 404, 409, 413 or 500 (200 for OK) */
 /* GET /api/library: {"spaces":2,"job":"idle|erase|ready|install","percent":N,"images":[...]},

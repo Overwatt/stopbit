@@ -609,11 +609,17 @@ static bool hw_program(void *ctx, uint32_t addr, const void *d, size_t n) { (voi
 static const flash_io_t fio = {(const uint8_t *)FLASH_ADDR, hw_erase, hw_program, NULL};
 static char loader_version[24];
 
-static const char *start_text(void) {    /* how the loader chose this slot (BKP_START) */
-    static const char *const how[] = {"normal", "trial", "fallback", "last_resort"};
+/* How the loader chose this slot (BKP_START): START_NORMAL to START_LAST_RESORT, or -1 if the
+ * register doesn't describe this start. */
+static int start_how;
+static int start_read(void) {
     uint32_t r = board_bkp_read(BKP_START), k = (r >> 8) & 0xFFu;
-    if ((r & 0xFFFF0000u) != BKP_START_TAG || k > START_LAST_RESORT || (int)(r & 0xFFu) != running) return "unknown";
-    return how[k];
+    if ((r & 0xFFFF0000u) != BKP_START_TAG || k > START_LAST_RESORT || (int)(r & 0xFFu) != running) return -1;
+    return (int)k;
+}
+static const char *start_text(int how) {
+    static const char *const text[] = {"normal", "trial", "fallback", "last_resort"};
+    return how < 0 ? "unknown" : text[how];
 }
 
 static void loader_id(void) {            /* the loader's version, from its identity block */
@@ -622,7 +628,8 @@ static void loader_id(void) {            /* the loader's version, from its ident
     else strcpy(loader_version, "none");
 }
 
-/* The restart an install or a rollback asked for: the crash count is cleared (board_reset). */
+/* The restart an install, a rollback or a trial's 3 minutes asked for: the crash count is
+ * cleared (board_reset). */
 static void restart_now(void) {
     uint32_t t0 = board_ms();
     while (board_ms() - t0 < 100) tud_task();
@@ -708,7 +715,8 @@ int main(void) {
     ha_init(&ha, node, cfg.mqtt_prefix);
     mqtt_apply();
     ident.loader = loader_version;
-    ident.start = start_text();
+    start_how = start_read();
+    ident.start = start_text(start_how);
     web_init(&net, &cfg, &mq, &pl, &ha, &rl, &inp, &ident, &fw, web_changed, relay_switch);
 
     RCC->AHB2ENR |= RCC_AHB2ENR_OTGFSEN;
@@ -752,6 +760,13 @@ int main(void) {
         /* A restart releases the relay, which may stop the generator: a pending restart waits
          * until the relay is off (it may have been switched on since the install's checks). */
         if (web_restart_due(board_ms()) && !rl.on) restart_now();
+        /* On trial and not confirmed after 3 minutes up: restart, so the loader counts another
+         * attempt and, after the last, goes back to the old image. A new image that starts but
+         * can't be reached so goes back by itself. It too waits while the relay is on. */
+        if (fwup_trial_due(&fw, start_how, board_ms()) && !rl.on) {
+            console_printf("on trial and not confirmed after 3 minutes: restarting\r\n");
+            restart_now();
+        }
         webpass_step();                     /* a slice of webpass's key, if one is being derived */
         leds(board_ms());
         tud_task();

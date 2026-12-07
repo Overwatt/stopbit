@@ -137,8 +137,17 @@ int main(void)
     /* now running B, on trial: begin is refused until it is confirmed; confirm writes one word */
     fwup_init(&u, &io, 1);
     assert(fwup_begin(&u, false) == FWUP_TRIAL);
+    /* ... and restarts after 3 minutes up while unconfirmed, if the loader started it under its
+     * attempts (on trial, or a fallback onto it); never as the last resort or an unknown start */
+    assert(FWUP_TRIAL_MS == 180000u);
+    assert(!fwup_trial_due(&u, START_TRIAL, 179999u) && fwup_trial_due(&u, START_TRIAL, 180000u));
+    assert(fwup_trial_due(&u, START_TRIAL, 0xFFFFFFFFu));
+    assert(!fwup_trial_due(&u, START_FALLBACK, 179999u) && fwup_trial_due(&u, START_FALLBACK, 180000u));
+    assert(!fwup_trial_due(&u, START_LAST_RESORT, 180000u) && !fwup_trial_due(&u, START_NORMAL, 180000u));
+    assert(!fwup_trial_due(&u, START_NONE, 180000u) && !fwup_trial_due(&u, -1, 180000u) && !fwup_trial_due(&u, 9, 180000u));
     assert(fwup_confirm(&u) == FWUP_OK && w(slot_rec_addr(1) + SLOT_CONFIRMED) == 0 && u.info[1].confirmed);
     assert(fwup_confirm(&u) == FWUP_OK);
+    assert(!fwup_trial_due(&u, START_TRIAL, 180000u) && !fwup_trial_due(&u, START_FALLBACK, 180000u));   /* confirmed */
 
     /* rollback to A: the running slot is dropped, and the loader then starts A */
     char sha_a[65], sha_b[65];
@@ -151,6 +160,7 @@ int main(void)
     slots_choice_t c = slots_choose(&io, 0);
     assert(c.slot == 0 && c.how == START_NORMAL);
     fwup_init(&u, &io, 0);
+    assert(!fwup_trial_due(&u, START_FALLBACK, 180000u) && !fwup_trial_due(&u, START_NORMAL, 180000u));   /* A is kept */
     assert(fwup_rollback(&u, sha_b, false) == FWUP_NOT_CONFIRMED);              /* B was dropped */
 
     /* refused at the identity block: linked for A, not an app, a length it doesn't say */

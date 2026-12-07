@@ -8,7 +8,8 @@ FILE: build/cmm366a-update.bin, both of a version's images; the half for the slo
 is sent. PATH: a password= line, or the password alone on its first line. It is never printed,
 nor is the key. The unit erases its spare slot, takes the image, and restarts into it. Once it
 answers from the new slot with the new version, the image is confirmed. With --no-confirm, it
-isn't: the unit goes back to the old image after 3 restarts. --rollback goes back to the other
+isn't: the unit restarts 3 minutes after each start of it, and goes back to the old image after 3
+starts. --rollback goes back to the other
 slot's image, then confirms it. --confirm only confirms the running image (one left on trial by
 --no-confirm): it says so and does nothing if that image is already confirmed. The unit refuses while its relay is on."""
 import argparse, os, sys, time
@@ -77,7 +78,8 @@ def main(argv=None):
             slot = sb.install_app(d, img)
             print(f"written to slot {'AB'[slot]} in {time.time() - t0:.1f} s; the unit is restarting")
         if a.no_confirm:
-            print("not confirmed: the unit goes back to the old image after 3 restarts")
+            print("not confirmed: the unit restarts 3 minutes after each start of it, "
+                  "and goes back to the old image after 3 starts")
             return
         s = sb.confirm_started(d, want, slot, st["boots"])
         print(f"{a.host}: {s['version']} in slot {'AB'[s['running_slot']]}, confirmed")
