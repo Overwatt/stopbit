@@ -7,7 +7,9 @@ import hashlib, hmac, http.client, json, re, socket, time
 
 PBKDF2_ROUNDS = 30000        # must match web/index.html and manager/web/crypto.js
 DEV_LINE = re.compile(r"dev(\d+)\.")
-MAGIC = {b"N5AP": ("n540", "app"), b"N8AP": ("n580", "app"), b"N5LD": ("n540", "loader"), b"N8LD": ("n580", "loader")}
+MAGIC = {b"N5AP": ("n540", "app"), b"N8AP": ("n580", "app"), b"N5LD": ("n540", "loader"), b"N8LD": ("n580", "loader"),
+         b"CMAP": ("cmm366a", "app"), b"CMLD": ("cmm366a", "loader")}
+CMM_SLOTS = (0x0800C000, 0x08040000)  # a CMM366A update file holds an image linked for each
 
 
 class GatewayError(Exception):
@@ -136,8 +138,36 @@ def wait_back(d, secs=40, boots=None):
     raise GatewayError("device did not come back")
 
 
+def cmm_split(img):
+    """The two images of a CMM366A update file, slot A's then slot B's, each checked."""
+    halves, at = [], 0
+    for s, link in enumerate(CMM_SLOTS):
+        part = img[at:]
+        if len(part) < 0x2C4 or part[0x2A0:0x2A4] != b"CMAP" or int.from_bytes(part[0x2A4:0x2A8], "little") != link:
+            raise GatewayError(f"not a CMM366A update file: no slot {'AB'[s]} image where one should start")
+        size = int.from_bytes(part[0x2C0:0x2C4], "little") - link
+        if size < 0x2C4 or size > len(part):
+            raise GatewayError(f"not a CMM366A update file: slot {'AB'[s]} image is cut short")
+        halves.append(part[:size])
+        at += size
+    if at != len(img):
+        raise GatewayError("not a CMM366A update file: bytes after slot B's image")
+    if halves[0][0x2A8:0x2C0] != halves[1][0x2A8:0x2C0]:
+        raise GatewayError("not a CMM366A update file: its two images differ in version")
+    return halves
+
+
 def install_app(d, img, timeout=150):
-    return int(d.auth("POST", "/install", img, timeout=timeout).split(b"slot=")[1])
+    """Installs img into the unit's spare slot; returns the slot. A CMM366A first erases the slot
+    (/install/begin, which names it), then takes the half of the update file linked for it."""
+    if image_identity(img)["board"] == "cmm366a":
+        halves = cmm_split(img)
+        out = d.auth("POST", "/install/begin", b"", timeout=60)
+        slot = int(out.split(b"slot=")[1].split()[0]) if b"slot=" in out else -1
+        if slot not in (0, 1):
+            raise GatewayError(f"unexpected answer to /install/begin: {out[:60]!r}")
+        img = halves[slot]
+    return int(d.auth("POST", "/install", img, timeout=timeout).split(b"slot=")[1].split()[0])
 
 
 def confirm_started(d, want, slot, before):

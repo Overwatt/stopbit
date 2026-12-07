@@ -6,6 +6,14 @@ import stopbitlib as sb
 
 KEY = bytes.fromhex("8f659a906bdf3c8b91b1a1b35ddd97ea6f39a6f16ce9061f427fb9dca18d7195")
 
+def cmm_img(link, size, version=b"v-1", magic=b"CMAP"):
+    img = bytearray(b"\xa5" * size)
+    img[0x2A0:0x2A4] = magic
+    img[0x2A4:0x2A8] = link.to_bytes(4, "little")
+    img[0x2A8:0x2C0] = version.ljust(24, b"\0")
+    img[0x2C0:0x2C4] = (link + size).to_bytes(4, "little")
+    return bytes(img)
+
 class T(unittest.TestCase):
     def test_derive(self):
         self.assertEqual(sb.derive("correct horse", bytes.fromhex("00112233445566778899aabbccddeeff")), KEY)
@@ -44,14 +52,28 @@ class T(unittest.TestCase):
     def test_error_text(self):
         e = sb.GatewayError("POST /x: 401 bad auth", 401)
         self.assertEqual((str(e), e.status), ("POST /x: 401 bad auth", 401))
+    def test_cmm_identity_and_split(self):
+        a, b = cmm_img(0x0800C000, 2048), cmm_img(0x08040000, 2052)
+        self.assertEqual(sb.image_identity(a + b), {"board": "cmm366a", "kind": "app", "version": "v-1"})
+        self.assertEqual(sb.image_identity(cmm_img(0x08000000, 2048, magic=b"CMLD"))["kind"], "loader")
+        self.assertEqual(sb.cmm_split(a + b), [a, b])
+        for bad, why in [(a, "no slot B image where one should start"),
+                         (b + a, "no slot A image where one should start"),
+                         (a + b[:-4], "slot B image is cut short"),
+                         (a + b + b"x", "bytes after slot B's image"),
+                         (a + cmm_img(0x08040000, 2052, b"v-2"), "its two images differ in version")]:
+            with self.assertRaises(sb.GatewayError) as c:
+                sb.cmm_split(bad)
+            self.assertEqual(str(c.exception), "not a CMM366A update file: " + why)
 
 class Stub(sb.Device):
     def __init__(self, replies, key=b"k" * 32):
         self.name, self.port, self.host, self.key = "stub", 80, "stub", key
-        self.replies, self.sent = list(replies), []
+        self.replies, self.sent, self.bodies = list(replies), [], []
     def resolve(self): pass
     def raw(self, method, path, body=b"", headers=None, timeout=60):
         self.sent.append((method, path))
+        self.bodies.append(body)
         r = self.replies.pop(0) if self.replies else (200, b"")
         if isinstance(r, Exception): raise r
         return r
@@ -80,6 +102,27 @@ class Flow(unittest.TestCase):
         d = Stub([(200, b"n1"), ok, (200, b"n2"), http.client.BadStatusLine("x")])
         with self.assertRaises(sb.GatewayError) as c: sb.load_lines(d, lines)
         self.assertTrue(str(c.exception).startswith(f"batch 2 of {n} failed; batches 1 to 1 were applied: "))
+    def test_install_cmm(self):
+        a, b = cmm_img(0x0800C000, 2048), cmm_img(0x08040000, 2052)
+        d = Stub([(200, b"n1"), (200, b"ok slot=1\n"), (200, b"n2"), (200, b"ok slot=1\n")])
+        self.assertEqual(sb.install_app(d, a + b), 1)
+        self.assertEqual(d.sent, [("GET", "/nonce"), ("POST", "/install/begin"), ("GET", "/nonce"), ("POST", "/install")])
+        self.assertEqual(d.bodies[1], b"")
+        self.assertEqual(d.bodies[-1], b)
+        d = Stub([(200, b"n1"), (200, b"ok slot=0\n"), (200, b"n2"), (200, b"ok slot=0\n")])
+        self.assertEqual(sb.install_app(d, a + b), 0)
+        self.assertEqual(d.bodies[-1], a)
+        d = Stub([(200, b"n1"), (200, b"ok slot=7\n")])
+        with self.assertRaises(sb.GatewayError) as c:
+            sb.install_app(d, a + b)
+        self.assertTrue(str(c.exception).startswith("unexpected answer to /install/begin: "))
+        self.assertNotIn(("POST", "/install"), d.sent)
+    def test_install_n540_unchanged(self):
+        img = bytearray(0x400)
+        img[0x2A0:0x2A4] = b"N5AP"
+        d = Stub([(200, b"n1"), (200, b"ok slot=0\n")])
+        self.assertEqual(sb.install_app(d, bytes(img)), 0)
+        self.assertEqual(d.sent, [("GET", "/nonce"), ("POST", "/install")])
     def test_confirm_rolled_back(self):
         st = b'{"mode":"app","version":"old","running_slot":0,"boots":5}'
         d = Stub([(200, st)])
