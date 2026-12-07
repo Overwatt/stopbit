@@ -47,6 +47,7 @@ static RAMFUNC uint32_t ram_program(uint32_t addr, const uint32_t *w, size_t wor
     FLASH->CR = FLASH_CR_PSIZE_1 | FLASH_CR_PG;
     for (size_t i = 0; i < words && !e; i++) {
         *(volatile uint32_t *)(addr + 4u * i) = w[i];
+        __DSB();
         e = wait_done();
     }
     FLASH->CR = 0;
@@ -54,14 +55,18 @@ static RAMFUNC uint32_t ram_program(uint32_t addr, const uint32_t *w, size_t wor
     return e;
 }
 
-static void unlock(void) { FLASH->KEYR = 0x45670123u; FLASH->KEYR = 0xCDEF89ABu; }
+static void unlock(void)
+{
+    if (FLASH->CR & FLASH_CR_LOCK) { FLASH->KEYR = 0x45670123u; FLASH->KEYR = 0xCDEF89ABu; }   /* keys to an unlocked flash: bus error */
+    FLASH->SR = ERRORS | FLASH_SR_EOP;           /* no stale flag */
+}
 static void lock(void) { FLASH->CR = FLASH_CR_LOCK; }
 
 bool flash_erase(int running, int sector)
 {
     if (!slots_may_erase(running, sector)) return false;
     uint32_t b = __get_BASEPRI();
-    __set_BASEPRI(MASK);
+    __set_BASEPRI_MAX(MASK);
     unlock();
     uint32_t e = ram_erase((uint32_t)sector);
     lock();
@@ -79,7 +84,7 @@ bool flash_program(int running, uint32_t addr, const void *d, size_t n)
         size_t k = n > sizeof buf ? sizeof buf : n;
         memcpy(buf, s, k);
         uint32_t b = __get_BASEPRI();
-        __set_BASEPRI(MASK);
+        __set_BASEPRI_MAX(MASK);
         unlock();
         e = ram_program(addr, buf, k / 4);
         lock();

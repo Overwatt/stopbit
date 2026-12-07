@@ -12,6 +12,7 @@ SECTIONS
 {
   .isr_vector : { . = ALIGN(4); KEEP(*(.isr_vector)) . = ALIGN(4); } > FLASH
   ASSERT(SIZEOF(.isr_vector) <= 0x2A0, "the vector table runs into the identity block")
+  ASSERT(SIZEOF(.isr_vector) == 97 * 4, "the vector table isn't the F205's 97 words (board.c's VECTORS)")
 
   .fw_id ORIGIN(FLASH) + 0x2A0 : { KEEP(*(.fw_id)) } > FLASH
   ASSERT(SIZEOF(.fw_id) == 36, "the identity block must be 36 bytes (fw_id.h)")
