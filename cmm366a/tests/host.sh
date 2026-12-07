@@ -30,6 +30,11 @@ t mqtt   -I../src/lib -Isrc/app tests/test_mqtt.c src/app/mqtt.c src/app/mqtt_pk
 t ha     -I../src/lib -Isrc/app tests/test_ha.c src/app/ha.c src/app/hsc941.c src/app/mqtt.c src/app/mqtt_pkt.c src/app/relay.c src/app/onoff.c src/app/inputs.c src/app/cmm.c
 t slots  -I../src/lib -Isrc/app tests/test_slots.c src/app/slots.c ../src/lib/sha256.c
 t fwup   -I../src/lib -Isrc/app tests/test_fwup.c src/app/fwup.c src/app/slots.c ../src/lib/sha256.c ../src/lib/signreq.c
+# web.c with the page the firmware embeds; the board, net and the rest are test_web.c's stubs.
+mkdir -p "$O/gen" && python3 -I tools/embed_web.py web/index.html "$O/gen/web_page.h"
+t web    -I../src/lib -Isrc/app -Isrc/hw -I"$O/gen" tests/test_web.c src/app/web.c src/app/http.c src/app/gate.c \
+         src/app/proto.c src/app/config.c src/app/fwup.c src/app/slots.c ../src/lib/acl.c ../src/lib/ip4.c \
+         ../src/lib/sha256.c ../src/lib/signreq.c
 if out=$(python3 -I tests/test_cmm_image.py 2>&1); then echo "cmm_image: $(echo "$out" | tail -1)"; else echo "cmm_image: FAILED"; echo "$out" | tail -20; fail=1; fi
 if out=$(python3 -I tests/test_check_ramfunc.py 2>&1); then echo "check_ramfunc: $(echo "$out" | tail -1)"; else echo "check_ramfunc: FAILED"; echo "$out" | tail -20; fail=1; fi
 # A factory file from tools/cmm_image.py, read back by slots.c: the two agree on the record.

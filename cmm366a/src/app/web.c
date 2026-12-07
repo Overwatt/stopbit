@@ -53,6 +53,7 @@ static struct {
     bool     wait;               /* POST /install/begin: answered once the erase is done */
     bool     stream;             /* POST /install: the body goes to fwup as it arrives */
     bool     done;               /* ... and its outcome is ready to send: code and msg */
+    bool     restart;            /* done: an install's OK; the restart's 1.5 s start once it is queued */
     uint16_t rport;
     uint32_t since;
     http_req_t req;
@@ -238,17 +239,24 @@ static void outcome(int i, int code, const char *text) {
     else fail(wc[i].msg, sizeof wc[i].msg, code, text);
 }
 
-/* Ruling: after an install's or a rollback's OK, until the restart, no other install or rollback
- * (a second begin would erase the image just installed). */
-static const char RESTARTING[] = "The unit is restarting.";
+/* After an install's or a rollback's OK, until the restart, no other install or rollback (a
+ * second begin would erase the image just installed). The restart waits for the relay (main). */
+static const char *restarting(void) {
+    return w_relay->on ? "The unit restarts once the relay is off." : "The unit is restarting.";
+}
 
+/* At the outcome. An install's OK is armed again when its reply is queued (web_poll); this time
+ * stands if its client goes first. */
 static void schedule_restart(void) {
     restart_pending = true;
     restart_at = now + RESTART_MS;
 }
 
 bool web_restart_due(uint32_t now_ms) {
-    return restart_pending && (int32_t)(now_ms - restart_at) >= 0;
+    if (!restart_pending) return false;
+    for (int i = 0; i < WEB_CLIENTS; i++)
+        if (wc[i].used && wc[i].restart && !wc[i].answered) return false;   /* its reply waits for room */
+    return (int32_t)(now_ms - restart_at) >= 0;
 }
 
 static int save_and_apply(const cfg_t *t, char *out, size_t cap) {
@@ -347,7 +355,7 @@ static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap, bool 
                         is(p, "/api/login") || is(p, "/api/hardware") || is(p, "/api/library");
         return get_only ? fail(out, cap, 405, "GET only.") : fail(out, cap, 404, "not found");
     }
-    if (restart_pending && is(p, "/rollback")) return fail(out, cap, 409, RESTARTING);   /* before the gate: no nonce used */
+    if (restart_pending && is(p, "/rollback")) return fail(out, cap, 409, restarting());   /* before the gate: no nonce used */
     char nonce[33];
     const uint8_t *b = r->buf + r->body_off;
     gate_result_t g = gate_check(&gate, w_cfg->web_key, "POST", p, r->x_auth, r->x_body, b, r->body_len, now, nonce);
@@ -395,7 +403,7 @@ static bool is_post(const http_req_t *r, const char *path) { return !strcmp(r->m
 /* POST /install/begin: signed, no body. The erase runs from main (fwup_poll); the answer waits
  * for it. True if the client now waits. */
 static bool begin_install(int i) {
-    if (restart_pending) { outcome(i, 409, RESTARTING); return false; }   /* before the gate: no nonce used */
+    if (restart_pending) { outcome(i, 409, restarting()); return false; }   /* before the gate: no nonce used */
     http_req_t *r = &wc[i].req;
     char nonce[33];
     gate_result_t g = gate_check(&gate, w_cfg->web_key, "POST", r->path, r->x_auth, r->x_body,
@@ -417,7 +425,7 @@ static bool begin_install(int i) {
  * The relay is checked again: it may have been switched on since /install/begin, and the
  * restart after the install would release it. */
 static void stream_open(int i) {
-    if (restart_pending) { outcome(i, 409, RESTARTING); return; }   /* before the gate: no nonce used */
+    if (restart_pending) { outcome(i, 409, restarting()); return; }   /* before the gate: no nonce used */
     http_req_t *r = &wc[i].req;
     gate_result_t g = gate_check_mac(&gate, w_cfg->web_key, "POST", r->path, r->x_auth, r->x_body, now);
     if (g != GATE_GOOD) {
@@ -441,6 +449,7 @@ static void stream(int i, const uint8_t *d, size_t n) {
     char t[16];
     snprintf(t, sizeof t, "ok slot=%d\n", w_fw->slot);
     outcome(i, 200, t);
+    wc[i].restart = true;
     schedule_restart();
 }
 
@@ -518,11 +527,11 @@ void web_poll(uint32_t now_ms) {
             if (wc[i].wait) {                                  /* POST /install/begin: the erase */
                 if (w_fw->state == FWUP_ERASE) continue;
                 wc[i].wait = false;
-                if (w_fw->state == FWUP_READY) {
+                if (w_fw->state != FWUP_IDLE) {               /* READY, or WRITE already: erased */
                     char t[16];
                     snprintf(t, sizeof t, "ok slot=%d\n", w_fw->slot);
                     outcome(i, 200, t);
-                } else outcome(i, fwup_http(FWUP_FLASH), fwup_text(FWUP_FLASH));
+                } else outcome(i, fwup_http(FWUP_FLASH), fwup_text(FWUP_FLASH));   /* an erase failed */
             }
             if (!wc[i].done) {
                 if (wc[i].req.state == HTTP_MORE) {
@@ -539,6 +548,7 @@ void web_poll(uint32_t now_ms) {
             wc[i].answered = true;
             wc[i].off = 0;
             if (!net_send(w_net, wc[i].rport, (const uint8_t *)out, len)) { net_close(w_net, wc[i].rport); continue; }
+            if (wc[i].restart) restart_at = now_ms + RESTART_MS;   /* the install's OK is queued: 1.5 s from now */
             if (!wc[i].body) net_finish(w_net, wc[i].rport);   /* the browser closes its end (Connection: close) */
             continue;
         }

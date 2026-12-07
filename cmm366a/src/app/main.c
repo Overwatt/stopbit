@@ -612,7 +612,7 @@ static char loader_version[24];
 static const char *start_text(void) {    /* how the loader chose this slot (BKP_START) */
     static const char *const how[] = {"normal", "trial", "fallback", "last_resort"};
     uint32_t r = board_bkp_read(BKP_START), k = (r >> 8) & 0xFFu;
-    if ((r & 0xFFFF0000u) != BKP_START_TAG || k > START_LAST_RESORT) return "unknown";
+    if ((r & 0xFFFF0000u) != BKP_START_TAG || k > START_LAST_RESORT || (int)(r & 0xFFu) != running) return "unknown";
     return how[k];
 }
 
@@ -635,9 +635,12 @@ static void cmd_fw(int argc, char **argv) {
     for (int s = 0; s < SLOT_COUNT; s++) {
         const slot_info_t *i = &fw.info[s];
         if (!i->recorded) { console_printf("slot %c: empty\r\n", 'A' + s); continue; }
+        char how[40];
+        if (!i->intact) snprintf(how, sizeof how, "DAMAGED");
+        else if (i->confirmed) snprintf(how, sizeof how, "confirmed");
+        else snprintf(how, sizeof how, "on trial, %d attempt%s left", i->tries_left, i->tries_left == 1 ? "" : "s");
         console_printf("slot %c: %s, seq %lu, %lu bytes, %s%s%s\r\n", 'A' + s, i->rec.version,
-                       (unsigned long)i->rec.seq, (unsigned long)i->rec.size,
-                       !i->intact ? "DAMAGED" : i->confirmed ? "confirmed" : "on trial",
+                       (unsigned long)i->rec.seq, (unsigned long)i->rec.size, how,
                        i->dropped ? ", dropped" : "", s == fw.running ? ", running" : "");
     }
 }
