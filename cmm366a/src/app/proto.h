@@ -25,6 +25,10 @@ typedef struct {
     const char *version, *host, *mac;
     uint32_t ip;                /* network byte order; 0: not known */
     uint32_t uptime_ms, boots;
+    int running_slot;           /* 0 (A) or 1 (B) */
+    const char *slots;          /* fwup_slots_json's array */
+    uint32_t crashes;           /* the loader's crash count */
+    const char *start, *loader; /* how the loader chose the slot; its version, or "none" */
 } proto_status_t;
 /* Each returns the length written (with a NUL after it), or 0 if out (cap) is too small. */
 size_t proto_status_json(const proto_status_t *s, char *out, size_t cap);

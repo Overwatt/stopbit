@@ -6,6 +6,7 @@
 #include "board.h"
 #include "uart.h"
 #include "eeprom.h"
+#include "flash.h"
 #include "console.h"
 #include "config.h"
 #include "settings.h"
@@ -15,6 +16,7 @@
 #include "version.h"
 #include "fw_id.h"
 #include "slots.h"
+#include "fwup.h"
 #include "web.h"
 #include "gate.h"
 #include "pbkdf2.h"
@@ -598,11 +600,54 @@ static void cmd_module(int argc, char **argv) {   /* debug builds: a fault test,
 }
 #endif
 
+/* Installing over the network (fwup.c): flash through flash.c, which allows only what the
+ * running slot may write. */
+static fwup_t fw;
+static int running;                       /* this image's slot: 0 (A) or 1 (B), from its link address */
+static bool hw_erase(void *ctx, int sector) { (void)ctx; return flash_erase(running, sector); }
+static bool hw_program(void *ctx, uint32_t addr, const void *d, size_t n) { (void)ctx; return flash_program(running, addr, d, n); }
+static const flash_io_t fio = {(const uint8_t *)FLASH_ADDR, hw_erase, hw_program, NULL};
+static char loader_version[24];
+
+static const char *start_text(void) {    /* how the loader chose this slot (BKP_START) */
+    static const char *const how[] = {"normal", "trial", "fallback", "last_resort"};
+    uint32_t r = board_bkp_read(BKP_START), k = (r >> 8) & 0xFFu;
+    if ((r & 0xFFFF0000u) != BKP_START_TAG || k > START_LAST_RESORT) return "unknown";
+    return how[k];
+}
+
+static void loader_id(void) {            /* the loader's version, from its identity block */
+    const fw_id_t *id = (const fw_id_t *)(FLASH_ADDR + FW_ID_OFFSET);
+    if (id->magic == FW_ID_MAGIC_LOADER && slots_version_ok(id->version)) memcpy(loader_version, id->version, sizeof loader_version);
+    else strcpy(loader_version, "none");
+}
+
+/* The restart an install or a rollback asked for: the crash count is cleared (board_reset). */
+static void restart_now(void) {
+    uint32_t t0 = board_ms();
+    while (board_ms() - t0 < 100) tud_task();
+    board_reset();
+}
+
+static void cmd_fw(int argc, char **argv) {
+    (void)argc; (void)argv;
+    console_printf("running slot %c (start: %s), loader %s\r\n", 'A' + fw.running, ident.start, ident.loader);
+    for (int s = 0; s < SLOT_COUNT; s++) {
+        const slot_info_t *i = &fw.info[s];
+        if (!i->recorded) { console_printf("slot %c: empty\r\n", 'A' + s); continue; }
+        console_printf("slot %c: %s, seq %lu, %lu bytes, %s%s%s\r\n", 'A' + s, i->rec.version,
+                       (unsigned long)i->rec.seq, (unsigned long)i->rec.size,
+                       !i->intact ? "DAMAGED" : i->confirmed ? "confirmed" : "on trial",
+                       i->dropped ? ", dropped" : "", s == fw.running ? ", running" : "");
+    }
+}
+
 static const console_cmd_t commands[] = {
 #ifdef TEST_HANG
     {"hang",   "              TEST BUILD: stop feeding the watchdog", cmd_hang},
 #endif
     {"status", "              uptime, clock, memory, serial errors, the relay, the USB power, the inputs, MQTT, settings", cmd_status},
+    {"fw",     "              the two firmware slots, the loader, and how this start was chosen", cmd_fw},
     {"show",   "              the settings (never the passwords)", cmd_show},
     {"set",    "<name> <value> change a setting (see show for names)", cmd_set},
     {"relay",  "on|off        switch the relay (needs relay_control on)", cmd_relay},
@@ -626,6 +671,9 @@ static bool up30;   /* the crash count was cleared after 30 s up */
 int main(void) {
     board_early();
     board_init();
+    running = slot_of_addr(g_fw_id.link_addr);
+    fwup_init(&fw, &fio, running);        /* reads and checks both slots (about 0.3 s) */
+    loader_id();
     eeprom_init();
     origin = settings_load(&cfg);
     relay_follow();                        /* off at every start; PC0 enabled (released) if relay_control is on */
@@ -656,7 +704,9 @@ int main(void) {
     gateway_local_handler(poll_done);
     ha_init(&ha, node, cfg.mqtt_prefix);
     mqtt_apply();
-    web_init(&net, &cfg, &mq, &pl, &ha, &rl, &inp, &ident, web_changed, relay_switch);
+    ident.loader = loader_version;
+    ident.start = start_text();
+    web_init(&net, &cfg, &mq, &pl, &ha, &rl, &inp, &ident, &fw, web_changed, relay_switch);
 
     RCC->AHB2ENR |= RCC_AHB2ENR_OTGFSEN;
     (void)RCC->AHB2ENR;
@@ -695,6 +745,10 @@ int main(void) {
         ha_tick(&ha, &mq, &pl, &rl, &inp, &cs, board_ms());  /* at most one message, sent by mqtt_poll */
         mqtt_poll(&mq, board_ms(), ns.state == NET_UP);
         web_poll(board_ms());
+        fwup_poll(&fw, net_idle(&net), board_ms());   /* begin's erases, one sector a pass, the module idle */
+        /* A restart releases the relay, which may stop the generator: a pending restart waits
+         * until the relay is off (it may have been switched on since the install's checks). */
+        if (web_restart_due(board_ms()) && !rl.on) restart_now();
         webpass_step();                     /* a slice of webpass's key, if one is being derived */
         leds(board_ms());
         tud_task();

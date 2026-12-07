@@ -1790,6 +1790,18 @@ static void t_broker_lost(void)
     CHECK(count("AT+CIPSTOP=3") == 1 && st().restarts == 0);
 }
 
+static void t_idle(void)                    /* net_idle: no command and no send in flight */
+{
+    up();
+    CHECK(net_idle(&net));
+    http_client(40002);
+    CHECK(net_send(&net, 40002, big, 100));
+    net_poll(&net, now);                    /* the send starts: AT+CIPSEND is in flight */
+    CHECK(!net_idle(&net));
+    run(20);
+    CHECK(net_idle(&net));
+}
+
 int main(void)
 {
     t_start();
@@ -1811,6 +1823,7 @@ int main(void)
     t_early_drop();
     t_full();
     t_send();
+    t_idle();
     t_send_errors();
     t_send_settle();
     t_finish();

@@ -13,19 +13,23 @@
 #include "ip4.h"
 #include "rng.h"
 #include "settings.h"
+#include "slots.h"
+#include "uart.h"
 #include "version.h"
 #include "web_page.h"
 #include "wipe.h"
 
 #define REPLY_MAX   1600         /* the longest reply but the page: /api/status, at most about
-                                    1,285 bytes of body (4 clients, a 64-character broker host and
+                                    1,365 bytes of body (4 clients, a 64-character broker host and
                                     a 64-character escaped username, counters at maximum, boots and
-                                    boots_lost included) plus about 150 of headers: about 1,435
-                                    (net.h's NET_BROKER_KEEP leaves room for one) */
+                                    boots_lost, the host, slot, trial and serial errors included)
+                                    plus about 150 of headers: about 1,515 (net.h's NET_BROKER_KEEP
+                                    leaves room for one) */
 #define IDLE_MS     10000        /* a request not complete by then is dropped */
 /* Send-queue room the page leaves for Modbus replies (net.h's NET_RESERVE). Without it the page
  * fills the queue and the gateway, finding no room for a reply, closes its client. */
 #define RESERVE     NET_RESERVE
+#define RESTART_MS  1500         /* after an install's or a rollback's reply, the restart */
 
 static net_t *w_net;
 static cfg_t *w_cfg;
@@ -40,14 +44,22 @@ static gate_t gate;
 static const web_ident_t *w_id;
 static char pbody[HTTP_REQ_MAX + 1];  /* a signed POST's body with a NUL: wiped after use */
 static uint32_t now;
+static fwup_t *w_fw;
+static bool restart_pending;
+static uint32_t restart_at;
 
 static struct {
     bool     used, answered;
+    bool     wait;               /* POST /install/begin: answered once the erase is done */
+    bool     stream;             /* POST /install: the body goes to fwup as it arrives */
+    bool     done;               /* ... and its outcome is ready to send: code and msg */
     uint16_t rport;
     uint32_t since;
     http_req_t req;
     const uint8_t *body;         /* the page, still to send */
     size_t   body_len, off;
+    int      code;
+    char     msg[160];           /* done: "ok slot=N\n", or a JSON error */
 } wc[WEB_CLIENTS];
 
 /* ---------------------------------------------------------------- JSON -- */
@@ -130,6 +142,11 @@ static void status_json(void *ctx, char *out, size_t cap) {
     gateway_stats(&g, &ncl);
     size_t at = put(out, cap, 0, "{\"fw\":");
     at = put_str(out, cap, at, FW_VERSION);
+    bool trial = w_fw->running >= 0 && w_fw->running < SLOT_COUNT && !w_fw->info[w_fw->running].confirmed;
+    at = put(out, cap, at, ",\"host\":");
+    at = put_str(out, cap, at, w_id->host);
+    at = put(out, cap, at, ",\"slot\":%d,\"trial\":%s,\"serial\":[%lu,%lu]", w_fw->running, trial ? "true" : "false",
+             (unsigned long)mod_uart_errors(), (unsigned long)line_errors());
     at = put(out, cap, at, ",\"up\":%lu,\"boots\":%lu,\"boots_lost\":%s,\"pw\":%s,\"alarm\":%s,"
              "\"wifi\":{\"state\":\"%s\",\"rssi\":%d,\"ip\":",
              (unsigned long)(board_ms() / 1000), (unsigned long)w_id->boots, w_id->boots_lost ? "true" : "false",
@@ -202,6 +219,38 @@ static int fail(char *out, size_t cap, int code, const char *msg) {
     return code;
 }
 
+/* A refused signature: the status, and the sentence into text. */
+static int refusal(gate_result_t g, char *text, size_t cap) {
+    if (g == GATE_NOT_SET) { snprintf(text, cap, "No web password is set. Set one over USB with webpass."); return 409; }
+    if (g == GATE_LOCKED) {
+        snprintf(text, cap, "Too many bad signatures. Try again in %lu s.", (unsigned long)gate_locked_s(&gate, now));
+        return 429;
+    }
+    snprintf(text, cap, "Bad signature: sign in again.");
+    return 401;
+}
+
+/* Client i's answer, for web_poll to send: 200 with text, or an error as JSON. */
+static void outcome(int i, int code, const char *text) {
+    wc[i].done = true;
+    wc[i].code = code;
+    if (code == 200) snprintf(wc[i].msg, sizeof wc[i].msg, "%s", text);
+    else fail(wc[i].msg, sizeof wc[i].msg, code, text);
+}
+
+/* Ruling: after an install's or a rollback's OK, until the restart, no other install or rollback
+ * (a second begin would erase the image just installed). */
+static const char RESTARTING[] = "The unit is restarting.";
+
+static void schedule_restart(void) {
+    restart_pending = true;
+    restart_at = now + RESTART_MS;
+}
+
+bool web_restart_due(uint32_t now_ms) {
+    return restart_pending && (int32_t)(now_ms - restart_at) >= 0;
+}
+
 static int save_and_apply(const cfg_t *t, char *out, size_t cap) {
     settings_save_t r = settings_save(t);
     if (r == SETTINGS_SAVE_UNREAD) return fail(out, cap, 500, "Not saved: the settings memory could not be read. The settings in use are unchanged.");
@@ -266,9 +315,14 @@ static int app_get(void *ctx, const char *path, char *out, size_t cap, bool *tex
     if (is(path, "/status")) {
         net_status_t ns;
         net_status(w_net, &ns);
-        proto_status_t s = {FW_VERSION, w_id->host, w_id->mac, ns.ip, board_ms(), w_id->boots};
+        char slots[320];
+        if (!fwup_slots_json(w_fw, slots, sizeof slots)) return fail(out, cap, 500, "reply too large");
+        proto_status_t s = {FW_VERSION, w_id->host, w_id->mac, ns.ip, board_ms(), w_id->boots, w_fw->running,
+                            slots, board_bkp_read(BKP_CRASHES), w_id->start, w_id->loader};
         return proto_status_json(&s, out, cap) ? 200 : fail(out, cap, 500, "reply too large");
     }
+    if (is(path, "/api/library"))
+        return fwup_library_json(w_fw, out, cap) ? 200 : fail(out, cap, 500, "reply too large");
     if (is(path, "/nonce")) {
         char n[33];
         if (!gate_nonce(&gate, rnd, n)) return fail(out, cap, 503, "The random number generator failed.");
@@ -278,30 +332,30 @@ static int app_get(void *ctx, const char *path, char *out, size_t cap, bool *tex
     }
     if (is(path, "/api/login")) { proto_login_json(gate_is_set(w_cfg->web_key), w_cfg->web_salt, out, cap); return 200; }
     if (is(path, "/api/hardware")) { proto_hardware_json(out, cap); return 200; }
-    if (is(path, "/api/check") || is(path, "/api/password") || is(path, "/api/relay"))
+    if (is(path, "/api/check") || is(path, "/api/password") || is(path, "/api/relay") || is(path, "/install") ||
+        is(path, "/install/begin") || is(path, "/confirm") || is(path, "/rollback"))
         return fail(out, cap, 405, "Use a signed POST.");
     return fail(out, cap, 404, "not found");
 }
 
 static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap, bool *text) {
     (void)ctx;
-    (void)text;
     const char *p = r->path;
-    if (!is(p, "/api/check") && !is(p, "/api/config") && !is(p, "/api/password") && !is(p, "/api/relay")) {
+    if (!is(p, "/api/check") && !is(p, "/api/config") && !is(p, "/api/password") && !is(p, "/api/relay") &&
+        !is(p, "/confirm") && !is(p, "/rollback")) {
         bool get_only = is(p, "/api/status") || is(p, "/api/settings") || is(p, "/status") || is(p, "/nonce") ||
-                        is(p, "/api/login") || is(p, "/api/hardware");
+                        is(p, "/api/login") || is(p, "/api/hardware") || is(p, "/api/library");
         return get_only ? fail(out, cap, 405, "GET only.") : fail(out, cap, 404, "not found");
     }
+    if (restart_pending && is(p, "/rollback")) return fail(out, cap, 409, RESTARTING);   /* before the gate: no nonce used */
     char nonce[33];
     const uint8_t *b = r->buf + r->body_off;
     gate_result_t g = gate_check(&gate, w_cfg->web_key, "POST", p, r->x_auth, r->x_body, b, r->body_len, now, nonce);
-    if (g == GATE_NOT_SET) return fail(out, cap, 409, "No web password is set. Set one over USB with webpass.");
-    if (g == GATE_LOCKED) {
+    if (g != GATE_GOOD) {
         char m[80];
-        snprintf(m, sizeof m, "Too many bad signatures. Try again in %lu s.", (unsigned long)gate_locked_s(&gate, now));
-        return fail(out, cap, 429, m);
+        int c = refusal(g, m, sizeof m);
+        return fail(out, cap, c, m);
     }
-    if (g != GATE_GOOD) return fail(out, cap, 401, "Bad signature: sign in again.");
     size_t len = r->body_len;
     memcpy(pbody, b, len);
     pbody[len] = 0;
@@ -309,6 +363,25 @@ static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap, bool 
     if (is(p, "/api/check")) { put(out, cap, 0, "{\"ok\":true}"); code = 200; }
     else if (is(p, "/api/relay")) code = post_relay(pbody, len, out, cap);
     else if (is(p, "/api/password")) code = post_password(pbody, len, nonce, out, cap);
+    else if (is(p, "/confirm")) {
+        fwup_result_t f = fwup_confirm(w_fw);
+        if (f == FWUP_OK) { put(out, cap, 0, "{\"ok\":true}"); code = 200; }
+        else code = fail(out, cap, fwup_http(f), fwup_text(f));
+    }
+    else if (is(p, "/rollback")) {               /* "sha=<64 hex>", as the Manager sends it */
+        char sha[65] = "";
+        if ((len == 68 || (len == 69 && pbody[68] == '\n')) && !memcmp(pbody, "sha=", 4)) {
+            memcpy(sha, pbody + 4, 64);
+            sha[64] = 0;
+        }
+        fwup_result_t f = fwup_rollback(w_fw, sha, w_relay->on);
+        if (f == FWUP_OK) {
+            snprintf(out, cap, "ok slot=%d\n", 1 - w_fw->running);
+            *text = true;
+            code = 200;
+            schedule_restart();
+        } else code = fail(out, cap, fwup_http(f), fwup_text(f));
+    }
     else code = post_config(pbody, len, nonce, out, cap);
     wipe(pbody, sizeof pbody);
     wipe(nonce, sizeof nonce);
@@ -317,10 +390,65 @@ static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap, bool 
 
 static http_app_t app = {web_page, WEB_PAGE_LEN, app_get, app_post, NULL};
 
+static bool is_post(const http_req_t *r, const char *path) { return !strcmp(r->method, "POST") && !strcmp(r->path, path); }
+
+/* POST /install/begin: signed, no body. The erase runs from main (fwup_poll); the answer waits
+ * for it. True if the client now waits. */
+static bool begin_install(int i) {
+    if (restart_pending) { outcome(i, 409, RESTARTING); return false; }   /* before the gate: no nonce used */
+    http_req_t *r = &wc[i].req;
+    char nonce[33];
+    gate_result_t g = gate_check(&gate, w_cfg->web_key, "POST", r->path, r->x_auth, r->x_body,
+                                 r->buf + r->body_off, r->body_len, now, nonce);
+    wipe(nonce, sizeof nonce);
+    if (g != GATE_GOOD) {
+        char m[80];
+        int c = refusal(g, m, sizeof m);
+        outcome(i, c, m);
+        return false;
+    }
+    fwup_result_t f = fwup_begin(w_fw, w_relay->on);
+    if (f != FWUP_OK) { outcome(i, fwup_http(f), fwup_text(f)); return false; }
+    wc[i].wait = true;
+    return true;
+}
+
+/* POST /install's headers are in: the MAC (the body's hash is checked at its end), then fwup.
+ * The relay is checked again: it may have been switched on since /install/begin, and the
+ * restart after the install would release it. */
+static void stream_open(int i) {
+    if (restart_pending) { outcome(i, 409, RESTARTING); return; }   /* before the gate: no nonce used */
+    http_req_t *r = &wc[i].req;
+    gate_result_t g = gate_check_mac(&gate, w_cfg->web_key, "POST", r->path, r->x_auth, r->x_body, now);
+    if (g != GATE_GOOD) {
+        char m[80];
+        int c = refusal(g, m, sizeof m);
+        outcome(i, c, m);
+        return;
+    }
+    if (w_relay->on) { outcome(i, fwup_http(FWUP_RELAY), fwup_text(FWUP_RELAY)); return; }
+    fwup_result_t f = fwup_start(w_fw, r->stream_len, r->x_body, now);
+    if (f != FWUP_OK) { outcome(i, fwup_http(f), fwup_text(f)); return; }
+    wc[i].stream = true;
+}
+
+/* Body bytes of POST /install. At its end: "ok slot=N", and the restart. */
+static void stream(int i, const uint8_t *d, size_t n) {
+    fwup_result_t f = fwup_write(w_fw, d, n, now);
+    if (f == FWUP_MORE) return;
+    wc[i].stream = false;
+    if (f != FWUP_OK) { outcome(i, fwup_http(f), fwup_text(f)); return; }
+    char t[16];
+    snprintf(t, sizeof t, "ok slot=%d\n", w_fw->slot);
+    outcome(i, 200, t);
+    schedule_restart();
+}
+
 /* ------------------------------------------------------------ clients -- */
 
 void web_init(net_t *net, cfg_t *cfg, const mqtt_t *mq, const poll_t *pl, const ha_t *ha, const relay_t *relay,
-              const inputs_t *inputs, const web_ident_t *id, void (*changed)(void), int (*relay_switch)(bool on)) {
+              const inputs_t *inputs, const web_ident_t *id, fwup_t *fw, void (*changed)(void),
+              int (*relay_switch)(bool on)) {
     w_net = net;
     w_cfg = cfg;
     w_mq = mq;
@@ -329,6 +457,8 @@ void web_init(net_t *net, cfg_t *cfg, const mqtt_t *mq, const poll_t *pl, const 
     w_relay = relay;
     w_inputs = inputs;
     w_id = id;
+    w_fw = fw;
+    restart_pending = false;
     w_changed = changed;
     w_relay_switch = relay_switch;
     memset(&gate, 0, sizeof gate);
@@ -353,12 +483,21 @@ void web_data(uint16_t rport, const uint8_t *d, size_t n, uint32_t now_ms) {
         wc[i].since = now_ms;
         http_req_init(&wc[i].req);
     }
-    if (!wc[i].answered) http_req_feed(&wc[i].req, d, n);   /* after the answer: ignored */
+    if (wc[i].answered || wc[i].done) return;              /* after the answer: ignored */
+    if (wc[i].stream) { stream(i, d, n); return; }
+    uint16_t before = wc[i].req.n;
+    if (http_req_feed(&wc[i].req, d, n) != HTTP_STREAM) return;
+    size_t took = (size_t)(wc[i].req.n - before);           /* the rest of d is body, not buffered */
+    stream_open(i);
+    if (!wc[i].stream) return;
+    stream(i, wc[i].req.buf + wc[i].req.body_off, (size_t)(wc[i].req.n - wc[i].req.body_off));
+    if (wc[i].stream && took < n) stream(i, d + took, n - took);
 }
 
 void web_closed(uint16_t rport) {
     int i = find(rport);
     if (i >= 0) {
+        if (wc[i].stream) fwup_abort(w_fw);   /* the image stopped coming: its slot keeps no record */
         wipe(&wc[i].req, sizeof wc[i].req);                   /* it may hold a password */
         wc[i].used = false;
     }
@@ -371,12 +510,31 @@ void web_poll(uint32_t now_ms) {
     for (int i = 0; i < WEB_CLIENTS; i++) {
         if (!wc[i].used) continue;
         if (!wc[i].answered) {
-            if (wc[i].req.state == HTTP_MORE) {
-                if (now_ms - wc[i].since > IDLE_MS) { net_close(w_net, wc[i].rport); wc[i].answered = true; }
-                continue;
+            if (wc[i].stream) {                                /* POST /install: its body is on its way */
+                if (w_fw->state == FWUP_WRITE) continue;
+                wc[i].stream = false;                          /* dropped by fwup_poll: it stalled */
+                outcome(i, fwup_http(FWUP_STALLED), fwup_text(FWUP_STALLED));
+            }
+            if (wc[i].wait) {                                  /* POST /install/begin: the erase */
+                if (w_fw->state == FWUP_ERASE) continue;
+                wc[i].wait = false;
+                if (w_fw->state == FWUP_READY) {
+                    char t[16];
+                    snprintf(t, sizeof t, "ok slot=%d\n", w_fw->slot);
+                    outcome(i, 200, t);
+                } else outcome(i, fwup_http(FWUP_FLASH), fwup_text(FWUP_FLASH));
+            }
+            if (!wc[i].done) {
+                if (wc[i].req.state == HTTP_MORE) {
+                    if (now_ms - wc[i].since > IDLE_MS) { net_close(w_net, wc[i].rport); wc[i].answered = true; }
+                    continue;
+                }
+                if (wc[i].req.state == HTTP_READY && is_post(&wc[i].req, "/install/begin") && begin_install(i)) continue;
             }
             if (net_room(w_net) < REPLY_MAX + RESERVE) continue;   /* wait for room, so no reply is half built */
-            size_t len = http_respond(&app, &wc[i].req, out, sizeof out, &wc[i].body, &wc[i].body_len);
+            size_t len = wc[i].done
+                ? http_reply(out, sizeof out, wc[i].code, wc[i].code == 200 ? "text/plain; charset=utf-8" : "application/json", wc[i].msg)
+                : http_respond(&app, &wc[i].req, out, sizeof out, &wc[i].body, &wc[i].body_len);
             wipe(&wc[i].req.buf, sizeof wc[i].req.buf);        /* the request may hold a password */
             wc[i].answered = true;
             wc[i].off = 0;

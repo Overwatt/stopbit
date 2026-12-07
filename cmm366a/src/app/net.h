@@ -68,6 +68,9 @@ void   net_status(const net_t *n, net_status_t *s);
 int    net_kind(const net_t *n, uint16_t rport);
 /* The AT parser is inside a DATA payload (the debug build's module trace follows it). */
 bool   net_rx_in_data(const net_t *n);
+/* No command and no send in flight. A flash erase now, which stalls everything for up to 2 s,
+ * leaves no reply due and no timeout to fire (fwup.c erases only then). */
+bool   net_idle(const net_t *n);
 
 /* The broker socket (id 3). open: false if it isn't idle (a close still going on) or the host
  * is empty or too long; otherwise it opens once WiFi and the servers are up, and OPEN or CLOSED

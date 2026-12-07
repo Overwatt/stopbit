@@ -983,6 +983,8 @@ void net_status(const net_t *n, net_status_t *s)
 
 bool net_rx_in_data(const net_t *n) { return n->rx.want != 0; }
 
+bool net_idle(const net_t *n) { return n->cmd == C_NONE; }
+
 bool net_broker_open(net_t *n, const char *host, uint16_t port)
 {
     size_t k = strlen(host);

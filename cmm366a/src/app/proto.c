@@ -46,8 +46,10 @@ size_t proto_status_json(const proto_status_t *s, char *out, size_t cap)
         snprintf(ip, sizeof ip, "\"%s\"", a);
     }
     return fit(snprintf(out, cap, "{\"mode\":\"app\",\"board\":\"cmm366a\",\"version\":\"%s\",\"host\":\"%s\","
-                        "\"mac\":\"%s\",\"ip\":%s,\"uptime_ms\":%lu,\"boots\":%lu,\"running_slot\":0}",
-                        s->version, s->host, s->mac, ip, (unsigned long)s->uptime_ms, (unsigned long)s->boots), cap);
+                        "\"mac\":\"%s\",\"ip\":%s,\"uptime_ms\":%lu,\"boots\":%lu,\"running_slot\":%d,"
+                        "\"slots\":%s,\"crashes\":%lu,\"start\":\"%s\",\"loader\":\"%s\"}",
+                        s->version, s->host, s->mac, ip, (unsigned long)s->uptime_ms, (unsigned long)s->boots,
+                        s->running_slot, s->slots, (unsigned long)s->crashes, s->start, s->loader), cap);
 }
 
 size_t proto_login_json(bool set, const uint8_t salt[16], char *out, size_t cap)

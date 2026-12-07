@@ -229,8 +229,8 @@ static void hex(char out[65], const uint8_t d[32])
     out[64] = 0;
 }
 
-/* Appends to out at *at; false once it doesn't fit. */
-static bool add(char *out, size_t cap, size_t *at, int n)
+/* Moves *at past the n bytes snprintf just wrote there; false if they didn't fit in cap. */
+static bool add(size_t cap, size_t *at, int n)
 {
     if (n < 0 || (size_t)n >= cap - *at) return false;
     *at += (size_t)n;
@@ -243,15 +243,15 @@ size_t fwup_library_json(const fwup_t *u, char *out, size_t cap)
     unsigned pct = u->state == FWUP_ERASE ? (unsigned)(u->step * 100 / steps(u))
                  : u->state == FWUP_WRITE && u->len ? (unsigned)((uint64_t)u->got * 100 / u->len) : 0;
     size_t at = 0;
-    if (!cap || !add(out, cap, &at, snprintf(out, cap, "{\"spaces\":%d,\"job\":\"%s\",\"percent\":%u,\"images\":[",
-                                             SLOT_COUNT, JOB[u->state & 3], pct))) return 0;
+    if (!cap || !add(cap, &at, snprintf(out, cap, "{\"spaces\":%d,\"job\":\"%s\",\"percent\":%u,\"images\":[",
+                                        SLOT_COUNT, JOB[u->state & 3], pct))) return 0;
     bool first = true;
     for (int s = 0; s < SLOT_COUNT; s++) {
         const slot_info_t *i = &u->info[s];
         if (!i->intact) continue;
         char sha[65];
         hex(sha, i->rec.sha);
-        if (!add(out, cap, &at, snprintf(out + at, cap - at,
+        if (!add(cap, &at, snprintf(out + at, cap - at,
                 "%s{\"version\":\"%s\",\"size\":%lu,\"seq\":%lu,\"kept\":%s,\"tried\":%s,\"running\":%s,"
                 "\"slot\":%d,\"sha\":\"%s\",\"dropped\":%s}",
                 first ? "" : ",", i->rec.version, (unsigned long)i->rec.size, (unsigned long)i->rec.seq,
@@ -259,22 +259,22 @@ size_t fwup_library_json(const fwup_t *u, char *out, size_t cap)
                 s == u->running ? "true" : "false", s, sha, i->dropped ? "true" : "false"))) return 0;
         first = false;
     }
-    if (!add(out, cap, &at, snprintf(out + at, cap - at, "]}"))) return 0;
+    if (!add(cap, &at, snprintf(out + at, cap - at, "]}"))) return 0;
     return at;
 }
 
 size_t fwup_slots_json(const fwup_t *u, char *out, size_t cap)
 {
     size_t at = 0;
-    if (!cap || !add(out, cap, &at, snprintf(out, cap, "["))) return 0;
+    if (!cap || !add(cap, &at, snprintf(out, cap, "["))) return 0;
     for (int s = 0; s < SLOT_COUNT; s++) {
         const slot_info_t *i = &u->info[s];
-        if (!add(out, cap, &at, snprintf(out + at, cap - at,
+        if (!add(cap, &at, snprintf(out + at, cap - at,
                 "%s{\"valid\":%s,\"seq\":%lu,\"version\":\"%s\",\"confirmed\":%s,\"tries\":%d,\"dropped\":%s}",
                 s ? "," : "", i->intact ? "true" : "false", (unsigned long)(i->recorded ? i->rec.seq : 0),
                 i->recorded ? i->rec.version : "", i->confirmed ? "true" : "false", i->tries_left,
                 i->dropped ? "true" : "false"))) return 0;
     }
-    if (!add(out, cap, &at, snprintf(out + at, cap - at, "]"))) return 0;
+    if (!add(cap, &at, snprintf(out + at, cap - at, "]"))) return 0;
     return at;
 }

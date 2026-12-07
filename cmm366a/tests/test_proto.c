@@ -32,11 +32,11 @@ static void test_boots(void)
 static void test_json(void)
 {
     char out[512];
-    proto_status_t s = {"0.1.0-dev", "cmm366a-1d7a95", "02:20:64:02:ca:b3", 0, 1234, 3};
+    proto_status_t s = {"0.1.0-dev", "cmm366a-1d7a95", "02:20:64:02:ca:b3", 0, 1234, 3, 1, "[]", 2, "trial", "abc1234"};
     size_t n = proto_status_json(&s, out, sizeof out);
     assert(n == strlen(out) && !strcmp(out, "{\"mode\":\"app\",\"board\":\"cmm366a\",\"version\":\"0.1.0-dev\","
         "\"host\":\"cmm366a-1d7a95\",\"mac\":\"02:20:64:02:ca:b3\",\"ip\":null,\"uptime_ms\":1234,\"boots\":3,"
-        "\"running_slot\":0}"));
+        "\"running_slot\":1,\"slots\":[],\"crashes\":2,\"start\":\"trial\",\"loader\":\"abc1234\"}"));
     uint8_t ipb[4] = {192, 0, 2, 9};                       /* network byte order */
     memcpy(&s.ip, ipb, 4);
     proto_status_json(&s, out, sizeof out);
