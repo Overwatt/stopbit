@@ -42,6 +42,8 @@ void clock_reset(void) {
     while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) {}
     RCC->CR &= ~(RCC_CR_PLLON | RCC_CR_HSEON);
     while (RCC->CR & RCC_CR_PLLRDY) {}
-    FLASH->ACR = FLASH_ACR_LATENCY_0WS;
+    RCC->PLLCFGR = 0x24003010u;                  /* its reset value */
+    FLASH->ACR = FLASH_ACR_ICRST | FLASH_ACR_DCRST;   /* reset the caches while they are off */
+    FLASH->ACR = 0;                              /* no wait states, caches off */
     SystemCoreClock = 16000000;
 }

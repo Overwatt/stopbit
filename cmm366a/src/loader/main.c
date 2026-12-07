@@ -43,6 +43,8 @@ static void rom_dfu(void)
     RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
     (void)RCC->APB2ENR;
     SYSCFG->MEMRMP = 1;                        /* system memory at 0x00000000 */
+    for (int i = 0; i < 8; i++) { NVIC->ICER[i] = 0xFFFFFFFFu; NVIC->ICPR[i] = 0xFFFFFFFFu; }
+    __enable_irq();                            /* the ROM expects the state after a reset: nothing can fire, SysTick is off */
     jump(0x1FFF0000u);
 }
 
@@ -53,8 +55,11 @@ static bool program(void *ctx, uint32_t addr, const void *d, size_t n)
     (void)ctx;
     const uint32_t errors = FLASH_SR_WRPERR | FLASH_SR_PGAERR | FLASH_SR_PGPERR | FLASH_SR_PGSERR;
     bool ok = true;
-    FLASH->KEYR = 0x45670123u;
-    FLASH->KEYR = 0xCDEF89ABu;
+    if (FLASH->CR & FLASH_CR_LOCK) {           /* a wrong key sequence faults; the ROM may have left it unlocked */
+        FLASH->KEYR = 0x45670123u;
+        FLASH->KEYR = 0xCDEF89ABu;
+    }
+    FLASH->SR = errors | FLASH_SR_EOP;         /* stale flags from before */
     for (size_t i = 0; i < n && ok; i += 4) {
         uint32_t w;
         memcpy(&w, (const uint8_t *)d + i, 4);

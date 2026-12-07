@@ -5,5 +5,5 @@
 #define CLOCK_H
 #include <stdbool.h>
 bool clock_init(void);        /* true: the crystal started */
-void clock_reset(void);       /* the internal 16 MHz RC; the PLL and the crystal off; no wait states */
+void clock_reset(void);       /* the internal 16 MHz RC; PLL and crystal off; PLLCFGR at reset value; no wait states; caches reset */
 #endif
