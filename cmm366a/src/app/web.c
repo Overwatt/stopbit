@@ -46,6 +46,7 @@ static char pbody[HTTP_REQ_MAX + 1];  /* a signed POST's body with a NUL: wiped 
 static uint32_t now;
 static fwup_t *w_fw;
 static bool restart_pending;
+static bool restart_came;        /* restart_at has come: due until the restart, however long the relay holds it */
 static uint32_t restart_at;
 
 static struct {
@@ -252,11 +253,15 @@ static void schedule_restart(void) {
     restart_at = now + RESTART_MS;
 }
 
+/* Latched once due: main calls this every pass, but holds the restart while the relay is on, and
+ * the time difference would turn negative again after 2^31 ms (24.8 days). */
 bool web_restart_due(uint32_t now_ms) {
     if (!restart_pending) return false;
+    if (restart_came) return true;
     for (int i = 0; i < WEB_CLIENTS; i++)
         if (wc[i].used && wc[i].restart && !wc[i].answered) return false;   /* its reply waits for room */
-    return (int32_t)(now_ms - restart_at) >= 0;
+    restart_came = (int32_t)(now_ms - restart_at) >= 0;
+    return restart_came;
 }
 
 static int save_and_apply(const cfg_t *t, char *out, size_t cap) {
@@ -467,7 +472,7 @@ void web_init(net_t *net, cfg_t *cfg, const mqtt_t *mq, const poll_t *pl, const 
     w_inputs = inputs;
     w_id = id;
     w_fw = fw;
-    restart_pending = false;
+    restart_pending = restart_came = false;
     w_changed = changed;
     w_relay_switch = relay_switch;
     memset(&gate, 0, sizeof gate);

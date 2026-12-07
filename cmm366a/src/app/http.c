@@ -39,20 +39,23 @@ static bool parse_request_line(http_req_t *r, const uint8_t *l, size_t n)
     return true;
 }
 
-/* Parse a Content-Length value: optional leading/trailing blanks, digits only, at most max. */
-static bool parse_length(const uint8_t *v, size_t n, uint32_t max, uint32_t *out)
+/* Parse a Content-Length value: optional leading/trailing blanks, digits only. 1: at most max, in
+ * *out; 0: not a number; -1: a number past max (however many digits). */
+static int parse_length(const uint8_t *v, size_t n, uint32_t max, uint32_t *out)
 {
     while (n && (*v == ' ' || *v == '\t')) { v++; n--; }
     while (n && (v[n - 1] == ' ' || v[n - 1] == '\t')) n--;
-    if (n == 0) return false;
+    if (n == 0) return 0;
     uint32_t val = 0;
+    bool over = false;
     for (size_t i = 0; i < n; i++) {
-        if (v[i] < '0' || v[i] > '9') return false;
-        val = val * 10 + (uint32_t)(v[i] - '0');
-        if (val > max) return false;
+        if (v[i] < '0' || v[i] > '9') return 0;
+        if (!over) val = val * 10 + (uint32_t)(v[i] - '0');   /* val <= max before: no overflow */
+        if (val > max) over = true;
     }
+    if (over) return -1;
     *out = val;
-    return true;
+    return 1;
 }
 
 /* Look at what has arrived so far and set r->state. */
@@ -81,7 +84,9 @@ static void parse(http_req_t *r)
             if (c < ll && name_is(l, c, "content-length")) {
                 bool stream = !strcmp(r->method, "POST") && !strcmp(r->path, HTTP_STREAM_PATH);
                 uint32_t max = stream ? HTTP_STREAM_MAX : HTTP_REQ_MAX;
-                if (have_len || !parse_length(l + c + 1, ll - c - 1, max, &len)) { r->state = HTTP_BAD; return; }
+                int k = have_len ? 0 : parse_length(l + c + 1, ll - c - 1, max, &len);
+                if (k < 0 && stream) { r->state = HTTP_TOO_BIG; return; }   /* past any slot: 413 */
+                if (k <= 0) { r->state = HTTP_BAD; return; }
                 have_len = true;
             } else if (c < ll && (name_is(l, c, "x-auth") || name_is(l, c, "x-body-sha256"))) {
                 char *dst = name_is(l, c, "x-auth") ? r->x_auth : r->x_body;

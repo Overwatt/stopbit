@@ -223,7 +223,16 @@ int main(void)
     assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 5\r\n\r\nabc") == HTTP_STREAM);
     assert(r.n - r.body_off == 3 && !memcmp(r.buf + r.body_off, "abc", 3));            /* its first bytes */
     assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 262144\r\n\r\n") == HTTP_STREAM);
-    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 262145\r\n\r\n") == HTTP_BAD);
+    /* a length past 256 KB is too big (413), however long the number; one that isn't a number is bad */
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 262145\r\n\r\n") == HTTP_TOO_BIG);
+    respond(&APP, "POST /install HTTP/1.1\r\nContent-Length: 262145\r\n\r\n", &body, &bl);
+    expect_prefix("HTTP/1.1 413 Payload Too Large\r\n");
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 99999999999999999999999\r\n\r\n") == HTTP_TOO_BIG);
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 4294967296\r\n\r\n") == HTTP_TOO_BIG);   /* 2^32 */
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 262145x\r\n\r\n") == HTTP_BAD);
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 9999999999x\r\n\r\n") == HTTP_BAD);
+    assert(parse(&r, "POST /install HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 300000\r\n\r\n") == HTTP_BAD);
+    assert(parse(&r, "POST /x HTTP/1.1\r\nContent-Length: 262145\r\n\r\n") == HTTP_BAD);   /* not streamed: as before */
     assert(parse(&r, "POST /install HTTP/1.1\r\nHost: a\r\n\r\n") == HTTP_BAD);         /* no length */
     assert(parse(&r, "GET /install HTTP/1.1\r\nContent-Length: 5000\r\n\r\n") == HTTP_BAD);   /* only a POST */
     assert(parse(&r, "POST /install/begin HTTP/1.1\r\nContent-Length: 0\r\n\r\n") == HTTP_READY);

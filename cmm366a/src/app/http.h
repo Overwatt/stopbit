@@ -20,7 +20,8 @@ typedef struct {
 enum { HTTP_MORE, HTTP_READY, HTTP_BAD, HTTP_TOO_BIG, HTTP_STREAM };
 void http_req_init(http_req_t *r);
 /* Returns the state. HTTP_STREAM: a POST to HTTP_STREAM_PATH whose headers are in; nothing more
- * is taken, and the caller hands the body on as it arrives. */
+ * is taken, and the caller hands the body on as it arrives. HTTP_TOO_BIG: more than fits, or
+ * such a POST whose Content-Length is past HTTP_STREAM_MAX (http_respond answers 413). */
 int  http_req_feed(http_req_t *r, const uint8_t *d, size_t n);
 /* Form body field (application/x-www-form-urlencoded), %-decoded; false if absent. */
 bool http_form_get(const http_req_t *r, const char *name, char *out, size_t outlen);

@@ -311,6 +311,8 @@ static void t_restart(void)
     web_poll(T);
     assert(says(11, "200 OK", "\r\n\r\nok slot=1\n"));
     assert(!web_restart_due(T + RESTART_MS - 1) && web_restart_due(T + RESTART_MS));
+    /* once due, due until the restart: the relay may hold it past 24.8 days (2^31 ms) */
+    assert(web_restart_due(T + RESTART_MS + 0x80000000u) && web_restart_due(T + RESTART_MS + 0xFFFFFFF0u));
     gone(11);
 
     get_nonce(n);                                  /* pending: refused before the gate, the nonce kept */
