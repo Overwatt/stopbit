@@ -267,6 +267,23 @@ class CmmApi(Base):
         self.assertEqual((j["state"], j["result"]), ("done", {"applied": 1, "unknown": []}), j)
         self.assertEqual(self.n.settings["poll_s"], "5")
         self.assertEqual((self.m.settings["poll_s"], self.configs(self.m)), ("60", []))
+    def test_board_swap_with_the_source_gone(self):
+        import time
+        name = self.backup(self.m)
+        self.n.settings["poll_s"] = "30"
+        self.m.__exit__(None, None, None)                            # the old board is out
+        with self.ctx.units.reg:
+            self.ctx.units.units[self.m.host]["seen"] = time.time() - 1000
+            self.ctx.units.keys.pop(self.m.host, None)               # and its key with it
+        src = {u["host"]: u for u in self.c.call("/api/units")[1]["units"]}[self.m.host]
+        self.assertEqual((src["online"], src["key_state"]), (False, "none"))
+        body = {"host": self.m.host, "name": name, "to": self.n.host}
+        d = self.c.call("/api/backups/diff", body)
+        self.assertEqual((d[0], d[1].get("diff")), (200, [{"key": "poll_s", "before": "30", "after": "5"}]), d)
+        j = wait_job(self.c, self.restore(self.m, name, self.n.host)[1]["job"])
+        self.assertEqual((j["state"], j["result"]), ("done", {"applied": 1, "unknown": []}), j)
+        self.assertEqual(self.n.settings["poll_s"], "5")
+        self.assertEqual(self.restore(self.m, name)[0], 409)          # to the source itself: no key
     def test_to_equal_to_the_source_is_no_to(self):
         name = self.backup(self.a)
         self.a.settings["port1.baud"] = "19200"

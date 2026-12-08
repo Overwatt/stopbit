@@ -1078,8 +1078,12 @@ function drawBackupList(u, s, list) {
     h("td", {class: "acts"},
       button("View", () => viewBackup(u, b), "small"),
       h("button", {type: "button", class: "small", disabled: !u.online, onclick: () => compareBackup(u, b)}, "Compare with now"),
-      h("button", {type: "button", class: "small", disabled: !u.online || u.key_state !== "ok", onclick: () => restoreBackup(u, b)}, "Restore"))))));
+      h("button", {type: "button", class: "small", disabled: isCmm(u) ? !cmmTargets(u).length : !u.online || u.key_state !== "ok",
+        onclick: () => restoreBackup(u, b)}, "Restore"))))));
 }
+/* Where a CMM366A backup can go: the unit itself first, then the other CMM366A units, each only while
+   online with a key. The source may be gone (a board swap): its backup still goes to another. */
+const cmmTargets = u => [u, ...units.filter(x => isCmm(x) && x.host !== u.host)].filter(x => x.online && x.key_state === "ok");
 function bPanel(u, ...kids) { const s = backupSection(u); s.panel.hidden = false; return fill(s.panel, kids); }
 function closeBPanel(u) { const s = backupSection(u); s.panel.hidden = true; s.panel.replaceChildren(); }
 async function viewBackup(u, b) {
@@ -1108,12 +1112,14 @@ function restoreBackup(u, b) {
     apply: async () => (await api("/api/backups/restore", {host: u.host, name: b.name})).job,
     cancel: () => closeBPanel(u)});
 }
-/* A CMM366A backup can go to this unit or to another CMM366A with a key: the "Restore to" choice
+/* A CMM366A backup can go to this unit or to another CMM366A (cmmTargets): the "Restore to" choice
    reloads the diff. */
 function restoreCmm(u, b) {
-  const targets = [u, ...units.filter(x => isCmm(x) && x.host !== u.host && x.key_state === "ok")];
+  const targets = cmmTargets(u);
+  if (!targets.length) return bPanel(u, h("p", {class: "msg bad"}, "No CMM366A is online with a key to restore to."),
+    h("div", {class: "acts"}, button("Close", () => closeBPanel(u))));
   const to = h("select", {}, options(targets.map(x => x.host)));
-  to.value = u.host;
+  to.value = targets[0].host;
   const box = h("div"), body = {host: u.host, name: b.name};
   const show = () => {
     const req = to.value === u.host ? body : {...body, to: to.value};
