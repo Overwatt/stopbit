@@ -225,6 +225,7 @@ const slotName = (u, slot) => isCmm(u) ? (slot === 0 ? "A" : slot === 1 ? "B" : 
 const START_NOTE = {trial: "on trial", fallback: "started from the fallback", last_resort: "last-resort start"};
 const gateways = list => list.filter(u => !isCmm(u));
 function unitPorts(host) {
+  if (isCmm(units.find(x => x.host === host))) return [];
   const u = (portCache || []).find(x => x.host === host);
   if (u && u.ports) return u.ports;
   const b = (units.find(x => x.host === host) || {}).board;
@@ -870,14 +871,16 @@ function restoreBackup(u, b) {
    reloads the diff. */
 function restoreCmm(u, b) {
   const targets = [u, ...units.filter(x => isCmm(x) && x.host !== u.host && x.key_state === "ok")];
-  const to = h("select", {value: u.host}, options(targets.map(x => x.host)));
+  const to = h("select", {}, options(targets.map(x => x.host)));
+  to.value = u.host;
   const box = h("div"), body = {host: u.host, name: b.name};
   const show = () => {
     const req = to.value === u.host ? body : {...body, to: to.value};
     review(box, {title: "Restore " + to.value + " from the backup of " + b.when, after: "From the backup", applyText: "Restore",
-      note: h("p", {class: "hint"}, "The MQTT password is not in a backup: the unit keeps its own. Changed network lines go on the unit's two-minute trial: the app keeps them once the unit answers, and if it cannot reach the unit they go back by themselves."),
-      preview: () => api("/api/backups/diff", req),
-      apply: async () => (await api("/api/backups/restore", req)).job,
+      note: h("p", {class: "hint"}, "The MQTT password is not in a backup: the unit keeps its own. The settings go in one request: the unit takes all of them or none."),
+      preview: async () => { to.disabled = true; try { return await api("/api/backups/diff", req); } finally { to.disabled = false; } },
+      apply: async () => { to.disabled = true; return (await api("/api/backups/restore", req)).job; },
+      ended: () => { to.disabled = false; },
       cancel: () => closeBPanel(u)});
   };
   to.onchange = show;
