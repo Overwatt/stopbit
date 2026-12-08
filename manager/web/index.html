@@ -40,11 +40,12 @@ button.primary{background:var(--accent);color:var(--accent-ink)}button.primary:h
 button.danger{background:var(--bad-bg);color:var(--bad)}
 button:disabled,button.primary:disabled,button.danger:disabled{background:transparent;color:var(--soft);box-shadow:inset 0 0 0 1px var(--field-rule);cursor:default}
 button.small{min-height:30px;padding:3px 10px;font-size:.875rem}
-input,select{font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--field-rule);border-radius:6px;padding:7px 9px;max-width:100%}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--field-rule);border-radius:6px;padding:7px 9px;max-width:100%}
+textarea{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
 input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:var(--accent);vertical-align:middle}
-input:disabled,select:disabled{opacity:.6}
+input:disabled,select:disabled,textarea:disabled{opacity:.6}
 label{display:inline-flex;flex-direction:column;gap:4px;font-size:.875rem;color:var(--soft)}
-label>input,label>select{color:var(--ink);font-size:.9375rem}
+label>input,label>select,label>textarea{color:var(--ink);font-size:.9375rem}
 label.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:.9375rem}
 fieldset.bare{border:0;margin:0;padding:0;min-width:0}
 h2,h3,h4{overflow-wrap:anywhere}
@@ -78,6 +79,14 @@ table.diff td{padding-left:6px}
 table.vals{width:auto}table.vals td{padding:3px 16px 3px 0;font-size:.875rem}
 pre{background:var(--well);border-radius:8px;padding:12px 14px;max-height:60vh;overflow:auto;font-size:.8125rem;margin:8px 0}
 ol.steps{margin:6px 0;padding-left:22px}ol.steps li{margin:2px 0}
+.blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:10px;margin:12px 0}
+.blocks>div{background:var(--well);border-radius:8px;padding:10px 12px;font-size:.875rem;min-width:0;overflow-wrap:anywhere}
+.blocks h4{margin:0 0 4px;font-size:.8125rem;font-weight:600;color:var(--soft)}
+.blocks p{margin:0}
+.cmm-set{border-top:1px solid var(--rule);margin-top:14px}
+.groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr));gap:0 32px}
+.groups div.row{align-items:flex-start}.groups label{max-width:100%;min-width:0}.groups label .sub{max-width:36ch}
+.groups input[type=number]{width:8.5em}.groups textarea{width:20em}
 .job{margin-top:10px}
 #signin{max-width:440px;margin:40px auto}
 #signin form{display:flex;flex-direction:column;gap:12px}
@@ -93,6 +102,7 @@ ol.steps{margin:6px 0;padding-left:22px}ol.steps li{margin:2px 0}
   <button type="button" data-tab="units">Units</button>
   <button type="button" data-tab="ports">Ports</button>
   <button type="button" data-tab="devices">Devices</button>
+  <button type="button" data-tab="cmm" id="tab-cmm" hidden>CMM366A</button>
   <button type="button" data-tab="backups">Backups</button>
   <button type="button" data-tab="firmware">Firmware</button>
   <button type="button" data-tab="app">App</button>
@@ -156,6 +166,13 @@ ol.steps{margin:6px 0;padding-left:22px}ol.steps li{margin:2px 0}
   <p class="hint">The devices each unit polls, with their latest readings. Read again every 10 seconds while this page is open.</p>
   <p class="msg" id="d-msg" role="status"></p>
   <div id="d-list"></div>
+ </section>
+
+ <section id="t-cmm" class="tab" hidden>
+  <h2>CMM366A</h2>
+  <p class="hint">Each CMM366A's status and settings. Edit the settings, then review the changes before they are sent. Read again every 10 seconds while this page is open; a field you are editing is left alone. The relay is switched on the unit's own page or in Home Assistant, and its WiFi is set over USB.</p>
+  <p class="msg" id="cm-msg" role="status"></p>
+  <div id="cm-list"></div>
  </section>
 
  <section id="t-backups" class="tab" hidden>

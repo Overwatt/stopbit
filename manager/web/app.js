@@ -147,6 +147,8 @@ function enter(k) {
   say($("signin-msg"), "");
   $("signin").hidden = true;
   $("tabs").hidden = $("signout").hidden = false;
+  /* The CMM366A tab shows only with a CMM366A: read the units now, whichever tab opens. */
+  getUnits().catch(() => { /* the tab's own read reports errors */ });
   showTab(location.hash.slice(1));
 }
 $("firstpw").addEventListener("submit", async ev => {
@@ -191,7 +193,7 @@ $("pwform").addEventListener("submit", async ev => {
 $("signout").addEventListener("click", () => signOut("Signed out."));
 
 /* ---- tabs ---- */
-const TABS = {units: loadUnits, ports: loadPorts, devices: loadDevices, backups: loadBackups, firmware: loadFirmware, app: () => {}};
+const TABS = {units: loadUnits, ports: loadPorts, devices: loadDevices, cmm: loadCmm, backups: loadBackups, firmware: loadFirmware, app: () => {}};
 let tab = null;
 function showTab(name) {
   if (!Object.hasOwn(TABS, name)) name = "units";
@@ -204,17 +206,18 @@ function showTab(name) {
 }
 $("tabs").addEventListener("click", ev => { const b = ev.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
 window.addEventListener("hashchange", () => { if (signedIn) showTab(location.hash.slice(1)); });
-/* Ports and Devices are read again every 10 s, only while shown and the browser tab is visible. */
+/* Ports, Devices and CMM366A are read again every 10 s, only while shown and the browser tab is visible. */
 const REFRESH_MS = 10000;
 setInterval(() => {
   if (!signedIn || document.visibilityState !== "visible") return;
   if (tab === "ports" && Date.now() - P.last >= REFRESH_MS) loadPorts();
   if (tab === "devices" && Date.now() - D.last >= REFRESH_MS) loadDevices();
+  if (tab === "cmm" && Date.now() - C.last >= REFRESH_MS) loadCmm();
 }, 1000);
 
 /* Shared readings: the unit list, and the last port table (names, modes, counts) for Devices and Backups. */
 let units = [], portCache = null, portCacheAt = 0;
-async function getUnits() { units = (await api("/api/units")).units; return units; }
+async function getUnits() { units = (await api("/api/units")).units; cmmTab(units.some(isCmm)); return units; }
 async function portsInfo(maxAge) {
   if (!portCache || Date.now() - portCacheAt > maxAge) { portCache = (await api("/api/ports")).units; portCacheAt = Date.now(); }
   return portCache;
@@ -790,6 +793,244 @@ function showFound(u, F, where, box) {
     h("div", {class: "row"}, h("label", {}, "Names start with", pre), add, m), out);
 }
 
+/* ---- CMM366A ---- */
+/* One card per CMM366A: its status, and its 17 settings with the unit's own labels, choices and
+   limits (cmm366a/web/index.html). units: the last /api/cmm answer; pending: host -> setting -> new
+   value, in the unit's form; secs: host -> the card's parts, built once so the 10 s refresh never
+   takes the focus or a typed value. The MQTT password has its own button and is never pending. */
+const C = {units: [], pending: {}, secs: {}, last: 0, busy: false};
+const CMM = {board: "cmm366a"};
+const CMM_USE = [["off", "Not used"], ["closed", "Active when closed (connected to B-)"], ["open", "Active when open"]];
+const CMM_GROUPS = [           /* [title, [[setting, label, select choices | "textarea" | input attributes, help]]] */
+  ["Controller line", [
+    ["line", "Port", [["rs485", "RS485 (terminals 8 to 10)"], ["rs232", "RS232 (terminals 11 to 13)"]]],
+    ["rs485_baud", "Speed", ["1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"]],
+    ["rs485_format", "Format", ["8N1", "8E1", "8O1", "8N2"]],
+    ["rs485_timeout_ms", "Reply timeout, ms", {type: "number", min: 50, max: 5000}],
+    ["rs485_turn_ms", "Turnaround, ms", {type: "number", min: 0, max: 1000}]]],
+  ["Write access", [
+    ["writers", "Addresses and subnets that may write, one per line", "textarea", "At most 8. With the list empty, nobody may write. Everyone may read."]]],
+  ["MQTT", [
+    ["mqtt_host", "Broker host name or address", {maxlength: 64}, "Empty turns MQTT and polling off."],
+    ["mqtt_port", "Port", {type: "number", min: 1, max: 65535}],
+    ["mqtt_user", "Username", {maxlength: 64}, "Empty for none."],
+    ["mqtt_prefix", "Discovery prefix", {maxlength: 32}]]],
+  ["Polling", [
+    ["poll", "Read the controller", [["on", "Yes, every poll period"], ["off", "No: other clients read it through the gateway"]],
+      "No: Home Assistant gets the CMM366A and a link from the gateway's traffic."],
+    ["poll_s", "Poll every, s", {type: "number", min: 1, max: 3600}],
+    ["poll_unit", "Controller unit", {type: "number", min: 1, max: 247}]]],
+  ["Relay, inputs and USB", [
+    ["relay_control", "Relay control", [["off", "Off: never driven"], ["on", "On: switched on its own page, in Home Assistant and over USB"]]],
+    ["input1", "Input 1 (terminal 3)", CMM_USE],
+    ["input2", "Input 2 (terminal 4)", CMM_USE],
+    ["usb_power", "USB power", [["off", "Off"], ["on", "On"]]]]],
+];
+const CMM_SPEC = Object.fromEntries(CMM_GROUPS.flatMap(g => g[1]).map(f => [f[0], f]));
+const WIFI_STATE = {up: "connected", joining: "joining", starting: "starting", restarting: "restarting", off: "off", unset: "no network set"};
+/* writers: the unit's form is "none" or entries joined by ", "; the box has one per line. */
+const writersLines = v => v && v !== "none" ? v.split(/\s*,\s*/).join("\n") : "";
+const writersValue = t => t.split(/[\s,]+/).filter(Boolean).join(", ") || "none";
+const cmmUnit = host => C.units.find(u => u.host === host) || {host};
+const cmmCan = u => u.key_state === "ok" && !u.error;
+const cmmCur = (host, k) => { const p = C.pending[host]; return p && k in p ? p[k] : (cmmUnit(host).settings || {})[k]; };
+
+/* The tab is there only while a CMM366A is. */
+function cmmTab(has) {
+  $("tab-cmm").hidden = !has;
+  if (!has && tab === "cmm") showTab("units");
+}
+async function loadCmm() {
+  if (C.busy || !signedIn) return;
+  C.busy = true; C.last = Date.now();
+  try {
+    C.units = (await api("/api/cmm")).units;
+    for (const u of C.units) cmmPrune(u);
+    drawCmm();
+    say($("cm-msg"), "Read at " + new Date().toLocaleTimeString() + ".");
+    cmmTab(C.units.length > 0);
+  } catch (e) { say($("cm-msg"), e.message, "bad"); }
+  finally { C.busy = false; }
+}
+function cmmPrune(u) {        /* changed elsewhere to the value pending here */
+  const p = C.pending[u.host], o = u.settings;
+  if (!p || !o) return;
+  for (const k of Object.keys(p)) if (p[k] === o[k]) delete p[k];
+  if (!Object.keys(p).length) delete C.pending[u.host];
+}
+function drawCmm() {
+  for (const host of Object.keys(C.secs)) if (!C.units.some(u => u.host === host)) { delete C.secs[host]; delete C.pending[host]; }
+  if (!C.units.length) return $("cm-list").replaceChildren(h("p", {}, "No CMM366A units: add one on the Units page."));
+  keepChildren($("cm-list"), C.units.map(u => { const s = cmmSection(u.host); drawCmmCard(u, s); return s.el; }));
+}
+function cmmSection(host) {
+  let s = C.secs[host];
+  if (s) return s;
+  s = C.secs[host] = {head: h("div"), status: h("div"), why: h("p", {class: "hint"}), fields: {}, applying: false, pwBusy: false,
+    panel: h("div", {class: "panel", hidden: true})};
+  s.review = h("button", {type: "button", class: "primary", disabled: true, onclick: () => cmmReview(host)}, "Review changes");
+  s.discard = h("button", {type: "button", disabled: true, onclick: () => cmmDiscard(host)}, "Discard");
+  const groups = CMM_GROUPS.map(([title, fields]) => h("div", {}, h("h4", {}, title),
+    h("div", {class: "row"}, fields.map(f => cmmField(s, f))),
+    title === "MQTT" ? cmmPassForm(host, s) : null,
+    title === "Relay, inputs and USB" ? h("p", {class: "hint"}, "The relay itself is switched on the unit's own page, in Home Assistant or over USB.") : null));
+  s.set = h("div", {class: "cmm-set"}, s.why, h("div", {class: "groups"}, groups), h("div", {class: "acts"}, s.review, s.discard));
+  s.set.addEventListener("input", ev => cmmEdit(host, ev.target));
+  s.set.addEventListener("change", ev => cmmEdit(host, ev.target));
+  s.el = h("section", {class: "card"}, s.head, s.status, s.set, s.panel);
+  return s;
+}
+function cmmField(s, [k, label, kind, help]) {
+  const at = {"data-key": k, disabled: true};
+  const e = kind === "textarea" ? h("textarea", {...at, rows: 4, spellcheck: "false", placeholder: "192.0.2.10\n192.0.2.0/24"})
+    : Array.isArray(kind) ? h("select", at, options(kind))
+    : h("input", {...at, type: "text", autocomplete: "off", spellcheck: "false", ...kind});
+  s.fields[k] = e;
+  return h("label", {}, label, e, help ? h("span", {class: "sub"}, help) : null);
+}
+function drawCmmCard(u, s) {
+  const st = u.status || {}, slot = typeof st.slot === "number" ? st.slot : u.slot;
+  const facts = [st.fw || u.version || "?", slot != null ? "slot " + slotName(CMM, slot) : null, st.trial ? "on trial" : null, START_NOTE[u.start],
+    typeof st.up === "number" ? "up " + duration(st.up * 1000) : null, typeof st.boots === "number" ? plural(st.boots, "boot") : null];
+  fill(s.head, h("div", {class: "acts"}, h("h3", {class: "grow"}, u.host, h("span", {class: "sub inline"}, "CMM366A"))),
+    h("p", {class: "hint"}, [...new Set(facts.filter(Boolean))].join(" · ")));
+  if (u.error) { fill(s.status, h("p", {class: "msg bad"}, u.error)); s.set.hidden = true; return; }
+  fill(s.status, h("div", {class: "blocks"}, cmmStatus(st)));
+  s.set.hidden = false;
+  cmmFields(u.host);
+}
+/* The unit's /api/status in small blocks (web.c status_json). The relay is text only. */
+function cmmStatus(st) {
+  const q = st.mqtt || {}, p = q.poll || {}, g = st.gw || {}, w = st.wifi || {}, r = st.relay || {}, cl = st.clients || [], se = st.serial || [];
+  const tag = (cls, text) => h("span", {class: cls}, text);
+  const block = (title, ...lines) => h("div", {}, h("h4", {}, title), lines.filter(l => l != null && l !== "").map(l => h("p", {}, l)));
+  const n = (v, one, many) => (v || 0) + " " + ((v || 0) === 1 ? one : many);
+  const link = p.from === "gateway" ? (p.known ? [p.online ? tag("ok", "online") : tag("bad", "offline"), ", from the gateway's traffic"] : "not heard lately")
+    : !p.on ? "not polled" : p.online ? tag("ok", "online") : p.known ? tag("bad", "offline") : "not yet polled";
+  return [
+    block("Controller", st.alarm ? tag("bad", "Not responding: the last 3 requests had no reply.") : null, link,
+      p.from === "gateway" ? "polling off" : "last good read " + (p.age == null ? "never" : duration(p.age * 1000) + " ago") + ", " + n(p.failed, "failed read", "failed reads"),
+      (g.line || "").toUpperCase() + ": " + n(g.requests, "request", "requests") + ", " + n(g.replies, "reply", "replies"),
+      n(g.timeouts, "timeout", "timeouts") + ", " + n(g.exceptions, "exception", "exceptions") + (g.replies ? ", " + g.avg_ms + " ms average" : "")),
+    block("Modbus TCP clients", ...(cl.length ? cl.map(c => [h("span", {class: "mono"}, c.ip), " ", c.write ? tag("ok", "may write") : "read only"])
+      : ["No clients are connected."])),
+    block("WiFi", [tag(w.state === "up" ? "ok" : "warn", WIFI_STATE[w.state] || w.state || "?"), w.state === "up" && w.rssi ? ", " + w.rssi + " dBm" : ""],
+      w.ip || "no address", n(w.restarts, "module restart", "module restarts")),
+    q.on ? block("MQTT", [q.up ? tag("ok", "connected") : tag(q.why ? "warn" : "", q.state + (q.why ? ": " + q.why : "")),
+      !q.up && q.retry ? ", next try in " + duration(q.retry * 1000) : ""],
+      "broker " + q.broker + ":" + q.port + (q.user ? " as " + q.user : ""),
+      (q.published || 0) + " published, " + n(q.connects, "connect", "connects"),
+      q.entities ? "discovery " + q.discovery + " of " + q.entities : null)
+      : block("MQTT", "off: no broker set"),
+    block("Relay, inputs and USB", "Relay control " + (r.control ? "on" : "off") + ", relay " + (r.on ? "on" : "off"),
+      ...(st.inputs || []).map((x, i) => "Input " + (i + 1) + ": " + (x.use === "off" ? "not used" : x.active ? "active" : "inactive") + ", " + (x.closed ? "closed" : "open")),
+      "USB power " + (st.usb && st.usb.on ? "on" : "off")),
+    se.some(Boolean) ? block("Serial errors", tag("bad", "WiFi module: " + (se[0] || 0)), tag("bad", "Controller line: " + (se[1] || 0))) : null,
+  ];
+}
+/* Put the settings in the fields, except the one being typed in; the editing controls follow the key. */
+function cmmFields(host) {
+  const s = C.secs[host], u = cmmUnit(host), p = C.pending[host] || {}, can = cmmCan(u), have = u.settings || {};
+  if (!s) return;
+  for (const [k, e] of Object.entries(s.fields)) {
+    if (document.activeElement !== e) {
+      const v = cmmCur(host, k), kind = CMM_SPEC[k][2];
+      if (Array.isArray(kind)) e.replaceChildren(...options(kind, v));
+      e.value = k === "writers" ? writersLines(v) : v == null ? "" : v;
+    }
+    e.disabled = !can || s.applying || have[k] == null;
+    e.classList.toggle("changed", k in p);
+  }
+  s.pwIn.disabled = s.pwBtn.disabled = !can || s.pwBusy;
+  s.why.hidden = can;
+  s.why.textContent = "Add its password on Units to change settings.";
+  const count = Object.keys(p).length;
+  s.review.disabled = !count || !can || s.applying;
+  s.discard.disabled = !count || s.applying;
+  s.review.textContent = count ? "Review " + plural(count, "change") : "Review changes";
+}
+function cmmEdit(host, e) {
+  const k = e.dataset && e.dataset.key, s = C.secs[host];
+  if (!k || !s || s.applying) return;          /* the MQTT password box has no key: never pending */
+  const v = k === "writers" ? writersValue(e.value) : k === "mqtt_user" ? e.value : e.value.trim();
+  const p = C.pending[host] || (C.pending[host] = {}), was = p[k];
+  if (v === (cmmUnit(host).settings || {})[k]) delete p[k]; else p[k] = v;
+  if (!Object.keys(p).length) delete C.pending[host];
+  if (p[k] !== was) closeCmmPanel(s);          /* a review shown is out of date */
+  cmmFields(host);
+}
+function closeCmmPanel(s) {
+  if (s.applying) return;
+  s.panel.hidden = true;
+  s.panel.replaceChildren();
+}
+function cmmDiscard(host) {
+  const s = C.secs[host];
+  if (!s || s.applying) return;
+  if (document.activeElement && s.set.contains(document.activeElement)) document.activeElement.blur();
+  delete C.pending[host];
+  closeCmmPanel(s);
+  cmmFields(host);
+}
+/* All the pending changes in one request: the unit takes all of them or none. A review closed by an
+   edit fills its own box, no longer in the card. */
+function cmmReview(host) {
+  const s = C.secs[host], set = {...(C.pending[host] || {})};
+  if (!s || !Object.keys(set).length) return;
+  const box = h("div");
+  s.panel.hidden = false;
+  fill(s.panel, box);
+  review(box, {title: "Review changes",
+    note: h("p", {class: "hint"}, "The changes go in one request: the unit takes all of them or none, and says why if it refuses one."),
+    preview: () => api("/api/cmm/preview", {host, set}),
+    apply: async () => { s.applying = true; cmmFields(host); return (await api("/api/cmm/apply", {host, set})).job; },
+    ended: async j => {
+      if (j && j.state === "done") {
+        const p = C.pending[host] || {};
+        for (const [k, v] of Object.entries(set)) if (p[k] === v) delete p[k];
+        if (!Object.keys(p).length) delete C.pending[host];
+      }
+      s.applying = false;
+      cmmFields(host);
+      while (C.busy) await sleep(200);
+      await loadCmm();                         /* read the card back: the unit's own form of what it took */
+    },
+    cancel: () => closeCmmPanel(s), close: () => closeCmmPanel(s)});
+}
+/* The MQTT password: checked here, then sent as hex(mqttEnc(app key, nonce, password)) in a call
+   signed with that nonce. The box is emptied at once, whatever happens next. */
+function cmmPassForm(host, s) {
+  s.pwIn = h("input", {type: "password", maxlength: 63, autocomplete: "new-password", disabled: true});
+  s.pwBtn = h("button", {disabled: true}, "Change password");
+  const out = h("div");
+  const f = h("form", {class: "row"}, h("label", {}, "Broker password", s.pwIn), s.pwBtn);
+  f.onsubmit = ev => { ev.preventDefault(); cmmPassword(host, s, out); };
+  return [f, h("p", {class: "hint"}, "1 to 63 printable characters. Changed on its own, not with the settings."), out];
+}
+function cmmPassword(host, s, out) {
+  let pw = s.pwIn.value;
+  s.pwIn.value = "";
+  if (!/^[\x20-\x7e]{1,63}$/.test(pw)) { pw = null; return fill(out, h("p", {class: "msg bad"}, "The MQTT password: 1 to 63 printable characters.")); }
+  const go = h("button", {type: "button", class: "primary"}, "Apply"), job = h("div", {class: "job"});
+  const cancel = button("Cancel", () => { pw = null; out.replaceChildren(); });
+  fill(out, h("p", {}, "The MQTT password will be changed on " + host + "."), h("div", {class: "acts"}, go, cancel), job);
+  go.onclick = async () => {
+    go.disabled = cancel.disabled = true;
+    s.pwBusy = true; cmmFields(host);
+    try {
+      const n = await getNonce(), b = utf(pw);
+      pw = null;
+      const enc = hex(mqttEnc(key, n, b));
+      b.fill(0);
+      await follow((await api("/api/cmm/mqttpass", {host, enc}, null, n)).job, job);
+    } catch (e) { job.append(h("p", {class: "msg bad"}, e.message)); }
+    finally {
+      pw = null; s.pwBusy = false; cmmFields(host);
+      cancel.disabled = false; cancel.textContent = "Close"; C.last = 0;
+    }
+  };
+}
+
 /* ---- Backups ---- */
 const B = {secs: {}, copying: false};
 async function loadBackups() {
@@ -931,7 +1172,7 @@ $("c-go").addEventListener("click", () => {
 /* ---- Firmware ---- */
 const FW = {data: null};
 async function loadFirmware() {
-  try { FW.data = await api("/api/firmware"); drawFirmware(); }
+  try { FW.data = await api("/api/firmware"); cmmTab(FW.data.units.some(isCmm)); drawFirmware(); }
   catch (e) { say($("f-msg"), e.message, "bad"); }
 }
 function drawFirmware() {
