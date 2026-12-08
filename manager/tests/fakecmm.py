@@ -1,7 +1,8 @@
 """A fake CMM366A for the manager's tests, modelled on the firmware's web code (cmm366a/src/app: web.c,
 proto.c, config.c, gate.c, fwup.c): the same routes, texts and defaults, the gate's one nonce and its
-lock, the 17 network settings in the unit's order, and two firmware slots that install, confirm, roll
-back and restart. Use as `with FakeCmm() as u:` and talk to `u.addr`. Unlike the real unit it does not
+lock, the 17 network settings in the unit's order, a relay that relay_control off releases, and two
+firmware slots that install, confirm, roll back and restart. Use as `with FakeCmm() as u:` and talk to
+`u.addr`. Unlike the real unit it does not
 erase for a while, and a request whose body hash is wrong is a bad signature (the unit says "does not
 match its signed hash" for /install)."""
 import hashlib, hmac, ipaddress, json, math, os, re, threading, time
@@ -415,6 +416,10 @@ class FakeCmm:
         self.settings = new
         if pw is not None:
             self.mqtt_pass = pw
+        if new["relay_control"] == "off" and self.relay_on:      # main.c relay_follow: off also releases
+            self.relay_on = False
+            if self.restart_due is not None:                     # a restart waiting for the relay goes ahead
+                self._restart(self.restart_due)
         return 200, {"ok": True}
 
     def take_mqtt_pass(self, hx, nonce):

@@ -286,6 +286,15 @@ class Relay(Base):
         st, _, body = self.post("/api/relay", b"maybe")
         self.assertEqual((st, json.loads(body)["error"]), (400, "on or off"))
 
+    def test_control_off_releases_the_relay(self):
+        self.config("relay_control=on")
+        self.post("/api/relay", b"on")
+        self.assertEqual(self.config("poll_s=9"), (200, {"ok": True}))       # another line leaves it on
+        self.assertTrue(self.u.relay_on)
+        self.assertEqual(self.config("relay_control=off"), (200, {"ok": True}))
+        self.assertFalse(self.u.relay_on)
+        self.assertEqual(self.d.get_json("/api/status")["relay"], {"control": False, "on": False})
+
 
 class Password(Base):
     def test_change(self):
@@ -395,6 +404,17 @@ class Install(Base):
         st, _, out = self.post("/rollback", b"sha=" + b"0" * 64)
         self.assertEqual((st, json.loads(out)["error"]), (409, "The unit restarts once the relay is off."))
         self.post("/api/relay", b"off")
+        self.wait_boots(2)
+        self.assertEqual(self.d.get_json("/status")["running_slot"], 1)
+
+    def test_relay_control_off_lets_a_waiting_restart_go(self):
+        self.u.settings["relay_control"] = "on"
+        self.post("/install/begin")
+        self.post("/install", cmm_half("cmm-2", 1))
+        self.u.relay_on = True
+        time.sleep(0.4)
+        self.assertEqual(self.d.get_json("/status")["boots"], 1)
+        self.config("relay_control=off")                     # releases the relay: the restart goes ahead
         self.wait_boots(2)
         self.assertEqual(self.d.get_json("/status")["running_slot"], 1)
 

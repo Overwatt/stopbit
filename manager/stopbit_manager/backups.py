@@ -10,6 +10,7 @@ import time
 import stopbitlib as sb
 
 from . import settings as S
+from .cmm import relay_guard
 from .jobs import Failed
 from .ports import _cfg, _host, _int
 from .server import ApiError, route
@@ -207,6 +208,8 @@ def r_diff(ctx, req):
     board = _board(ctx, target)
     cur = dev_fields(_cfg(ctx, target, 0), board)
     lines, unknown = restore_lines(cur, text, board)
+    if is_cmm(board):
+        relay_guard(ctx, target, cur, lines)                # the review shows a restore that would be refused
     return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
 
 
@@ -281,11 +284,16 @@ def r_restore(ctx, req):
     text = ctx.backups.read(src, name)                      # from the source's folder
     host = _target(ctx, req, src)                           # everything else is the target's
     ctx.units.device(host)                                  # a missing key now, not in the job
+    if is_cmm(_board(ctx, host)):                           # and a restore the unit must not get now
+        cur = _cfg(ctx, host, 0)
+        relay_guard(ctx, host, cur, restore_lines(cur, text, "cmm366a")[0])
 
     def run(job):
         with ctx.units.session(host) as d:
-            cur = _cfg(ctx, host, 0)
-            lines, unknown = restore_lines(cur, text, _board(ctx, host))
+            cur, board = _cfg(ctx, host, 0), _board(ctx, host)
+            lines, unknown = restore_lines(cur, text, board)
+            if lines and is_cmm(board):
+                relay_guard(ctx, host, cur, lines)          # again, read with the lock held, before sending
             job.step(f"sending {len(lines)} lines to {host}" + (f" ({len(unknown)} unknown, skipped)" if unknown else ""))
             pending = False
             if lines:

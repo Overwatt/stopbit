@@ -29,6 +29,24 @@ def _unit(ctx, req):
         raise ApiError(400, f"{host} is not a CMM366A")
 
 
+RELAY_ON = ("The relay is on: turning relay control off would release it. Switch the relay off on the "
+            "unit's own page first.")
+
+
+def relay_guard(ctx, host, current, lines):
+    """409 when `lines` would turn relay_control from on to off while the unit's relay is on: the unit
+    releases the relay at once (cmm366a/src/app/relay.c, main.c relay_follow), it may be wired to the
+    generator, and the Manager never switches it. The relay is read now, not from the cache."""
+    if current.get("relay_control") != "on" or "relay_control=off" not in lines:
+        return
+    st = ctx.units.get_json(host, "/api/status", cache_s=0)
+    relay = st.get("relay") if isinstance(st, dict) else None
+    if not isinstance(relay, dict) or not isinstance(relay.get("on"), bool):
+        raise ApiError(502, f"{host} sent a status the manager cannot read")
+    if relay["on"]:
+        raise ApiError(409, RELAY_ON)
+
+
 def _send(d, lines):
     body = "\n".join(lines).encode()
     if len(body) > MAX_BODY:
@@ -62,13 +80,13 @@ def r_cmm(ctx, req):
 @route("/api/cmm/preview")
 def r_cmm_preview(ctx, req):
     _unit(ctx, req)
-    return ports._preview(ctx, req, ONLY, key_ok=KEY_OK)
+    return ports._preview(ctx, req, ONLY, key_ok=KEY_OK, check=relay_guard)
 
 
 @route("/api/cmm/apply")
 def r_cmm_apply(ctx, req):
     _unit(ctx, req)
-    return ports._apply(ctx, req, ONLY, "Change CMM366A settings", key_ok=KEY_OK, send=_send)
+    return ports._apply(ctx, req, ONLY, "Change CMM366A settings", key_ok=KEY_OK, send=_send, check=relay_guard)
 
 
 HEX128 = re.compile(r"[0-9a-fA-F]{128}")

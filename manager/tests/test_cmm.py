@@ -100,6 +100,55 @@ class T(Base):
             self.assertEqual(self.c.call(f"/api/cmm/{path}", {"host": "nope", "set": {"poll_s": "3"}})[0], 404)
         self.assertEqual(self.configs(), [])
 
+    RELAY = ("The relay is on: turning relay control off would release it. Switch the relay off on the "
+             "unit's own page first.")
+
+    def test_relay_control_off_refused_while_the_relay_is_on(self):
+        self.m.settings["relay_control"], self.m.relay_on = "on", True
+        want = {"host": self.m.host, "set": {"relay_control": "off", "poll_s": "30"}}
+        for path in ("preview", "apply"):
+            st, r = self.c.call(f"/api/cmm/{path}", want)
+            self.assertEqual((st, r.get("error")), (409, self.RELAY), path)
+            self.assertNotIn("job", r)
+        self.assertEqual(self.configs(), [])
+        self.assertTrue(self.m.relay_on)
+        j = wait_job(self.c, self.c.call("/api/cmm/apply", {"host": self.m.host, "set": {"poll_s": "30"}})[1]["job"])
+        self.assertEqual((j["state"], self.configs()), ("done", ["poll_s=30"]), j)     # other changes go on
+        self.assertTrue(self.m.relay_on)
+
+    def test_relay_control_off_allowed_while_the_relay_is_off(self):
+        self.m.settings["relay_control"] = "on"
+        want = {"host": self.m.host, "set": {"relay_control": "off"}}
+        st, r = self.c.call("/api/cmm/preview", want)
+        self.assertEqual((st, r.get("lines")), (200, ["relay_control=off"]), r)
+        j = wait_job(self.c, self.c.call("/api/cmm/apply", want)[1]["job"])
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(self.m.settings["relay_control"], "off")
+
+    def test_relay_switched_on_after_the_review(self):
+        self.m.settings["relay_control"] = "on"
+        want = {"host": self.m.host, "set": {"relay_control": "off"}}
+        self.assertEqual(self.c.call("/api/cmm/preview", want)[0], 200)
+        self.m.relay_on = True                                      # on its own page, between review and apply
+        st, r = self.c.call("/api/cmm/apply", want)
+        self.assertEqual((st, r.get("error")), (409, self.RELAY))
+        self.m.relay_on = False
+        real = self.m.get
+
+        def get(path):                         # switched on just after the apply's own check: the job sees it
+            out = real(path)
+            if path == "/api/status":
+                self.m.relay_on = True
+            return out
+        self.m.get = get
+        st, r = self.c.call("/api/cmm/apply", want)
+        self.assertEqual(st, 200, r)
+        j = wait_job(self.c, r["job"])
+        self.assertEqual((j["state"], j["error"]), ("failed", self.RELAY), j)
+        self.assertEqual(self.configs(), [])
+        self.assertTrue(self.m.relay_on)
+        self.assertEqual(self.m.settings["relay_control"], "on")
+
     def test_no_key(self):
         self.c.call("/api/units/remove", {"host": self.m.host})
         self.ctx.units.scan([self.m.addr])

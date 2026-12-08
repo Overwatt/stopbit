@@ -67,7 +67,7 @@ def _lines(cfg, want):
         raise ApiError(400, str(e)) from None
 
 
-def _preview(ctx, req, only, devices=False, key_ok=KEY_OK):
+def _preview(ctx, req, only, devices=False, key_ok=KEY_OK, check=None):
     host = _host(req)
     if devices:
         _gateway(ctx, host)
@@ -75,24 +75,34 @@ def _preview(ctx, req, only, devices=False, key_ok=KEY_OK):
     cfg = _cfg(ctx, host, 0)
     cfg = _with_dev_fields(cfg) if devices else cfg
     lines = _lines(cfg, want)
+    if check and lines:
+        check(ctx, host, cfg, lines)
     return 200, {"lines": lines, "diff": S.diff(cfg, lines)}
 
 
-def _apply(ctx, req, only, title, devices=False, key_ok=KEY_OK, send=None):
-    """send(d, lines) puts the changed lines on the unit through its signed device d."""
+def _apply(ctx, req, only, title, devices=False, key_ok=KEY_OK, send=None, check=None):
+    """send(d, lines) puts the changed lines on the unit through its signed device d. check(ctx, host,
+    settings, lines) refuses lines the unit must not get now (an ApiError): before the job, and again
+    in it just before sending."""
     send = send or sb.load_lines
     host = _host(req)
     if devices:
         _gateway(ctx, host)
     want = _want(req, only, key_ok)
     cfg = _cfg(ctx, host, 0)
-    _lines(_with_dev_fields(cfg) if devices else cfg, want)     # refuse bad keys before a job exists
+    cfg = _with_dev_fields(cfg) if devices else cfg
+    lines = _lines(cfg, want)                                   # refuse bad keys before a job exists
     ctx.units.device(host)                                      # and a missing key
+    if check and lines:
+        check(ctx, host, cfg, lines)
 
     def run(job):
         with ctx.units.session(host) as d:
             fresh = _cfg(ctx, host, 0)             # read with the lock held, so nothing changes under it
-            lines = _lines(_with_dev_fields(fresh) if devices else fresh, want)
+            fresh = _with_dev_fields(fresh) if devices else fresh
+            lines = _lines(fresh, want)
+            if check and lines:
+                check(ctx, host, fresh, lines)
             job.step(f"sending {len(lines)} lines to {host}")
             if lines:
                 try:

@@ -283,6 +283,42 @@ class CmmApi(Base):
             self.assertEqual(self.configs(self.m) if src is self.m else [], [])
         for route in ("diff", "restore"):
             self.assertEqual(self.c.call("/api/backups/" + route, {"host": self.m.host, "name": cm, "to": "nobody"})[0], 404)
+    RELAY = ("The relay is on: turning relay control off would release it. Switch the relay off on the "
+             "unit's own page first.")
+    def test_restore_turning_relay_control_off_refused_while_the_relay_is_on(self):
+        name = self.backup(self.m)                                   # relay_control=off in the backup
+        for u in (self.m, self.n):
+            u.settings["relay_control"], u.relay_on = "on", True
+        for to in (None, self.n.host):
+            body = {"host": self.m.host, "name": name, **({"to": to} if to else {})}
+            for route in ("diff", "restore"):
+                st, r = self.c.call("/api/backups/" + route, body)
+                self.assertEqual((st, r.get("error")), (409, self.RELAY), (route, to))
+                self.assertNotIn("job", r)
+        self.assertEqual((self.configs(self.m), self.configs(self.n)), ([], []))
+        self.assertTrue(self.m.relay_on and self.n.relay_on)
+        self.n.relay_on = False                                      # allowed once the relay is off
+        self.assertEqual(self.c.call("/api/backups/diff", {"host": self.m.host, "name": name, "to": self.n.host})[1]["diff"],
+                         [{"key": "relay_control", "before": "on", "after": "off"}])
+        j = wait_job(self.c, self.restore(self.m, name, self.n.host)[1]["job"])
+        self.assertEqual((j["state"], self.n.settings["relay_control"]), ("done", "off"), j)
+    def test_relay_switched_on_before_the_restore_sends(self):
+        name = self.backup(self.m)
+        self.n.settings["relay_control"] = "on"
+        self.assertEqual(self.c.call("/api/backups/diff", {"host": self.m.host, "name": name, "to": self.n.host})[0], 200)
+        real = self.n.get
+        def get(path):                         # switched on just after the restore's own check: the job sees it
+            out = real(path)
+            if path == "/api/status":
+                self.n.relay_on = True
+            return out
+        self.n.get = get
+        st, r = self.restore(self.m, name, self.n.host)
+        self.assertEqual(st, 200, r)
+        j = wait_job(self.c, r["job"])
+        self.assertEqual((j["state"], j["error"]), ("failed", self.RELAY), j)
+        self.assertEqual(self.configs(self.n), [])
+        self.assertTrue(self.n.relay_on)
     def test_target_without_a_key_is_409_before_a_job(self):
         name = self.backup(self.m)
         with self.ctx.units.reg:

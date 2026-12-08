@@ -152,7 +152,8 @@ These stay on the unit:
 - The web password: set over USB with `webpass` (`cmm366a/tools/console.py`). A unit without one
   says so on Units.
 - Switching the relay. It may be wired to the generator, so the Manager shows it and never
-  switches it: use the unit's own page or Home Assistant.
+  switches it: use the unit's own page or Home Assistant. A change or restore that would turn
+  relay control off is refused while the relay is on, because the unit would release it.
 - The factory file (the loader): over USB DFU with `tools/flash_dfu.sh`.
 
 ## Firmware
