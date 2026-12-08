@@ -100,6 +100,7 @@ def build_context(cfg):
     from .backups import Backups
     from .firmware import Firmware
     from . import ports            # noqa: F401  (registers its routes)
+    from . import cmm              # noqa: F401  (registers its routes)
     store = Store(cfg.data)
     check_format(store)            # before anything reads the files
     units = Units(store)

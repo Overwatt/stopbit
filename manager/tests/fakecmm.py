@@ -153,6 +153,7 @@ class FakeCmm:
         self.settings = dict(SETTINGS)
         self.mqtt_pass, self.relay_on = "", False
         self.posts = []                     # (path, body) of every signed POST that passed the check
+        self.gets = []                      # the path of every GET
         self.nonce, self.nonce_used = None, None
         self.fails, self.locked_until, self.lock_s = 0, 0.0, 60
         self.restart_delay, self.down_s = 0.3, 0.5      # reply to restart, and the restart itself
@@ -298,6 +299,7 @@ class FakeCmm:
             def do_GET(self):
                 with unit.lock:
                     unit.tick()
+                    unit.gets.append(self.path.split("?")[0])
                     self.answer(unit.get(self.path.split("?")[0]))
 
             def do_POST(self):

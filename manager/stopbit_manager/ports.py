@@ -44,7 +44,7 @@ def _gateway(ctx, host):
         raise ApiError(400, "a CMM366A has no devices")
 
 
-def _want(req, only):
+def _want(req, only, key_ok=KEY_OK):
     want = req.json.get("set")
     if not isinstance(want, dict) or not want:
         raise ApiError(400, "set missing")
@@ -54,7 +54,7 @@ def _want(req, only):
             v = str(v)
         if not isinstance(v, str) or CONTROL.search(v):
             raise ApiError(400, f"bad value for {k}")
-        if not only.match(k) or not KEY_OK.fullmatch(k):
+        if not only.match(k) or not key_ok.fullmatch(k):
             raise ApiError(400, f"{k} is not a setting this page changes")
         out[k] = v
     return out
@@ -67,22 +67,23 @@ def _lines(cfg, want):
         raise ApiError(400, str(e)) from None
 
 
-def _preview(ctx, req, only, devices=False):
+def _preview(ctx, req, only, devices=False, key_ok=KEY_OK):
     host = _host(req)
     if devices:
         _gateway(ctx, host)
-    want = _want(req, only)
+    want = _want(req, only, key_ok)
     cfg = _cfg(ctx, host, 0)
     cfg = _with_dev_fields(cfg) if devices else cfg
     lines = _lines(cfg, want)
     return 200, {"lines": lines, "diff": S.diff(cfg, lines)}
 
 
-def _apply(ctx, req, only, title, devices=False):
+def _apply(ctx, req, only, title, devices=False, key_ok=KEY_OK, send=sb.load_lines):
+    """send(d, lines) puts the changed lines on the unit through its signed device d."""
     host = _host(req)
     if devices:
         _gateway(ctx, host)
-    want = _want(req, only)
+    want = _want(req, only, key_ok)
     cfg = _cfg(ctx, host, 0)
     _lines(_with_dev_fields(cfg) if devices else cfg, want)     # refuse bad keys before a job exists
     ctx.units.device(host)                                      # and a missing key
@@ -94,7 +95,7 @@ def _apply(ctx, req, only, title, devices=False):
             job.step(f"sending {len(lines)} lines to {host}")
             if lines:
                 try:
-                    sb.load_lines(d, lines)
+                    send(d, lines)
                 finally:
                     ctx.units.forget(host)
         job.done({"applied": len(lines)})

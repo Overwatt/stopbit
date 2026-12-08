@@ -3,6 +3,10 @@ import re
 
 PORT_ONLY = re.compile(r"port\d+\.")
 DEV_ONLY = re.compile(r"dev\d+\.")
+# The CMM366A's network settings, in the unit's order (CFG_NET_NAMES in cmm366a/src/app/config.c).
+CMM_KEYS = ("writers", "line", "rs485_baud", "rs485_format", "rs485_timeout_ms", "rs485_turn_ms", "mqtt_host",
+            "mqtt_port", "mqtt_user", "mqtt_prefix", "poll", "poll_s", "poll_unit", "relay_control", "input1",
+            "input2", "usb_power")
 DEV_FIELDS = ("profile", "name", "label", "port", "address", "enabled", "controls", "ids", "prefix")
 
 
