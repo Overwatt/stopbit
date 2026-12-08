@@ -219,6 +219,11 @@ async function portsInfo(maxAge) {
   if (!portCache || Date.now() - portCacheAt > maxAge) { portCache = (await api("/api/ports")).units; portCacheAt = Date.now(); }
   return portCache;
 }
+/* The CMM366A has no ports or devices; its two firmware slots are called A and B. */
+const isCmm = u => !!u && u.board === "cmm366a";
+const slotName = (u, slot) => isCmm(u) ? (slot === 0 ? "A" : slot === 1 ? "B" : "?") : slot;
+const START_NOTE = {trial: "on trial", fallback: "started from the fallback", last_resort: "last-resort start"};
+const gateways = list => list.filter(u => !isCmm(u));
 function unitPorts(host) {
   const u = (portCache || []).find(x => x.host === host);
   if (u && u.ports) return u.ports;
@@ -299,6 +304,8 @@ async function loadUnits() {
   catch (e) { say($("u-msg"), e.message, "bad"); }
 }
 function keyState(u) {
+  if (u.password_set === false && isCmm(u))
+    return [h("span", {class: "warn"}, "no web password"), h("span", {class: "sub"}, "Set one over USB with webpass.")];
   if (u.password_set === false)
     return [h("span", {class: "warn"}, "no web password"), h("span", {class: "sub"}, "Set one on the unit's own page, or with tools/n540.py HOST passwd.")];
   if (u.key_state === "ok") return h("span", {class: "ok"}, "ok");
@@ -316,7 +323,8 @@ function drawUnits() {
       h("td", {}, h("b", {}, u.host), h("span", {class: "sub mono"}, u.mac || "")),
       h("td", {class: "mono"}, u.addr),
       h("td", {}, u.board ? u.board.toUpperCase() : "unknown"),
-      h("td", {}, u.version || "?", h("span", {class: "sub"}, "slot " + u.slot + (u.mode && u.mode !== "app" ? ", in its " + u.mode : ""))),
+      h("td", {}, u.version || "?", h("span", {class: "sub"}, "slot " + slotName(u, u.slot) + (u.mode && u.mode !== "app" ? ", in its " + u.mode : "")
+        + (START_NOTE[u.start] ? ", " + START_NOTE[u.start] : ""))),
       h("td", {}, u.online ? h("span", {class: "ok"}, "online") : h("span", {class: "bad"}, "offline"),
         h("span", {class: "sub"}, !u.online ? "last seen " + (u.seen ? new Date(u.seen * 1000).toLocaleString() : "never")
           : typeof u.uptime_ms === "number" ? "up " + duration(u.uptime_ms) : "")),
@@ -452,6 +460,7 @@ function drawPorts() {
   if (a && tb.contains(a) && a.matches("input,select")) { updateLive(); countPending(); return; }    /* never redraw under an edit */
   const rows = [];
   for (const u of P.units || []) {
+    if (isCmm(u)) continue;
     const can = u.key_state === "ok" && !!u.ports;
     const why = u.error ? h("span", {class: "sub bad"}, u.error)
       : u.key_state === "none" ? h("span", {class: "sub"}, "No key: add its password on the Units page to change it.")
@@ -579,10 +588,11 @@ async function loadDevices() {
   try {
     await getUnits();
     try { await portsInfo(60000); } catch (e) { /* port names and modes only */ }
-    const got = await Promise.all(units.map(u => u.online
+    const gws = gateways(units);
+    const got = await Promise.all(gws.map(u => u.online
       ? api("/api/devices", {host: u.host}).catch(e => ({error: e.message})) : {error: "offline"}));
     D.data = {};
-    units.forEach((u, i) => { D.data[u.host] = got[i]; });
+    gws.forEach((u, i) => { D.data[u.host] = got[i]; });
     drawDevices();
     say($("d-msg"), "Read at " + new Date().toLocaleTimeString() + ".");
   } catch (e) { say($("d-msg"), e.message, "bad"); }
@@ -598,8 +608,9 @@ function devSection(u) {
 }
 function drawDevices() {
   dropGone(D.secs);
-  if (!units.length) return $("d-list").replaceChildren(h("p", {}, "No units yet: add them on the Units page."));
-  keepChildren($("d-list"), units.map(u => { const s = devSection(u); drawUnitDevices(u, s); return s.el; }));
+  const gws = gateways(units);
+  if (!gws.length) return $("d-list").replaceChildren(h("p", {}, "No units yet: add them on the Units page."));
+  keepChildren($("d-list"), gws.map(u => { const s = devSection(u); drawUnitDevices(u, s); return s.el; }));
 }
 function drawUnitDevices(u, s) {
   const r = D.data[u.host] || {}, can = u.key_state === "ok" && !r.error;
@@ -848,11 +859,30 @@ async function compareBackup(u, b) {
   } catch (e) { bPanel(u, h("p", {class: "msg bad"}, e.message), close); }
 }
 function restoreBackup(u, b) {
+  if (isCmm(u)) return restoreCmm(u, b);
   review(bPanel(u), {title: "Restore " + u.host + " from the backup of " + b.when, after: "From the backup", applyText: "Restore",
     note: h("p", {class: "hint"}, "To this unit only. Lines go in the gateway's order: other lines, then devices, then network lines. Changed network lines go on the unit's two-minute trial: the app keeps them once the unit answers, and if it cannot reach the unit they go back by themselves."),
     preview: () => api("/api/backups/diff", {host: u.host, name: b.name}),
     apply: async () => (await api("/api/backups/restore", {host: u.host, name: b.name})).job,
     cancel: () => closeBPanel(u)});
+}
+/* A CMM366A backup can go to this unit or to another CMM366A with a key: the "Restore to" choice
+   reloads the diff. */
+function restoreCmm(u, b) {
+  const targets = [u, ...units.filter(x => isCmm(x) && x.host !== u.host && x.key_state === "ok")];
+  const to = h("select", {value: u.host}, options(targets.map(x => x.host)));
+  const box = h("div"), body = {host: u.host, name: b.name};
+  const show = () => {
+    const req = to.value === u.host ? body : {...body, to: to.value};
+    review(box, {title: "Restore " + to.value + " from the backup of " + b.when, after: "From the backup", applyText: "Restore",
+      note: h("p", {class: "hint"}, "The MQTT password is not in a backup: the unit keeps its own. Changed network lines go on the unit's two-minute trial: the app keeps them once the unit answers, and if it cannot reach the unit they go back by themselves."),
+      preview: () => api("/api/backups/diff", req),
+      apply: async () => (await api("/api/backups/restore", req)).job,
+      cancel: () => closeBPanel(u)});
+  };
+  to.onchange = show;
+  bPanel(u, h("div", {class: "row"}, h("label", {}, "Restore to", to)), box);
+  show();
 }
 $("b-all").addEventListener("click", async ev => {
   const b = ev.currentTarget, m = $("b-msg");
@@ -874,7 +904,7 @@ function fillCopyPorts(hostSel, portSel) {
 function fillCopy() {
   for (const [hs, ps] of [["c-fh", "c-fp"], ["c-th", "c-tp"]]) {
     const sel = $(hs), was = sel.value;
-    sel.replaceChildren(...options(units.map(u => u.host)));
+    sel.replaceChildren(...options(gateways(units).map(u => u.host)));
     if (units.some(u => u.host === was)) sel.value = was;
     fillCopyPorts(sel, $(ps));
   }
@@ -903,7 +933,7 @@ async function loadFirmware() {
 }
 function drawFirmware() {
   const {library, units: us} = FW.data;
-  $("f-lib").replaceChildren(...["n540", "n580"].map(board => {
+  $("f-lib").replaceChildren(...["n540", "n580", "cmm366a"].filter(board => board !== "cmm366a" || (library.cmm366a || []).length || us.some(isCmm)).map(board => {
     const files = library[board] || [];
     return h("div", {}, h("h3", {}, board.toUpperCase() + " files"), files.length ? table(["Version", "Size", "SHA-256", ""], files.map(f => h("tr", {},
       h("td", {}, h("b", {}, f.version)), h("td", {}, size(f.size)), h("td", {class: "mono", title: f.sha}, f.sha.slice(0, 16) + "…"),
@@ -920,13 +950,13 @@ function drawFirmware() {
 function running(u) { const r = (u.kept || []).find(i => i.running); return (r ? r.version : u.version) || "?"; }
 function runs(u) {
   const v = running(u);
-  return [v, h("span", {class: "sub"}, v === u.version ? "slot " + u.slot : "slot: at the next check")];
+  return [v, h("span", {class: "sub"}, v === u.version ? "slot " + slotName(u, u.slot) : "slot: at the next check")];
 }
 function keptImages(u) {
   if (!u.kept) return h("span", {class: "hint"}, u.online && u.key_state === "ok" ? "could not be read" : "—");
   if (!u.kept.length) return "none";
   return h("table", {class: "vals"}, h("tbody", {}, u.kept.map(i => h("tr", {},
-    h("td", {}, i.version), h("td", {class: "hint"}, size(i.size)),
+    h("td", {}, i.version, isCmm(u) && typeof i.slot === "number" ? h("span", {class: "sub"}, "slot " + slotName(u, i.slot)) : null), h("td", {class: "hint"}, size(i.size)),
     h("td", {}, i.running ? h("span", {class: "ok"}, "running") : button("Roll back to this", () => rollback(u, i), "small"))))));
 }
 function fwPanel(...kids) { const p = $("f-panel"); p.hidden = false; fill(p, kids); p.scrollIntoView({block: "nearest"}); return p; }
@@ -959,7 +989,7 @@ function installPick(f) {
   };
   fwPanel(h("h3", {}, "Install " + f.version + " (" + BRD + ")"),
     us.length ? h("div", {class: "checks"}, boxes.map(x => h("label", {class: "check"}, x.cb,
-      x.u.host + ": runs " + running(x.u) + (x.why ? " (" + x.why + ")" : "")))) : h("p", {}, "No " + BRD + " units."),
+      x.u.host + ": runs " + running(x.u) + (isCmm(x.u) && x.u.slot != null ? " in slot " + slotName(x.u, x.u.slot) : "") + (x.why ? " (" + x.why + ")" : "")))) : h("p", {}, "No " + BRD + " units."),
     us.length < FW.data.units.length ? h("p", {class: "hint"}, "Only " + BRD + " units are offered: this file is for the " + BRD + ".") : null,
     h("div", {class: "acts"}, next, button("Cancel", closeFw), m));
 }
@@ -970,6 +1000,7 @@ function installConfirm(f, chosen) {
     chosen.filter(u => u.update_key).map(u => h("p", {class: "note warn"},
       "Installing on " + u.host + ": this file must come from a build with your own update key, or tools/n540.py update stops working for that unit.")),
     h("p", {class: "hint"}, "One unit at a time, stopping at the first failure. Each unit restarts into the new firmware; the app checks its version and slot, then keeps it."),
+    chosen.some(isCmm) ? h("p", {class: "hint"}, "The unit restarts into the new image and the Manager keeps it once it answers. Installs are refused while the relay is on.") : null,
     h("div", {class: "acts"}, go, back), out);
   go.onclick = async () => {
     go.disabled = back.disabled = true;
