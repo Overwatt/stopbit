@@ -2,7 +2,8 @@ import time
 import paths  # noqa: F401
 from fakecmm import FakeCmm
 from stopbit_manager import settings as S
-from test_units import Base
+from test_units import Base, steal_first
+from stopbit_manager import cmm
 from test_ports import wait_job
 
 
@@ -105,3 +106,56 @@ class T(Base):
         want = {"host": self.m.host, "set": {"poll_s": "30"}}
         self.assertEqual(self.c.call("/api/cmm/apply", want)[0], 409)
         self.assertEqual(self.c.call("/api/cmm/preview", want)[0], 200)
+
+    PW = "s3cret-Pass"
+
+    def enc(self, pw, n, key=None):
+        raw = pw if isinstance(pw, bytes) else pw.encode()
+        plain = raw + bytes(64 - len(raw))
+        return bytes(a ^ b for a, b in zip(plain, cmm.pads(key or self.c.key, n))).hex()
+
+    def post(self, enc=None, host=None, pw=None):
+        n = self.c.nonce()
+        return self.c.call("/api/cmm/mqttpass", {"host": host or self.m.host,
+                           "enc": enc if enc is not None else self.enc(self.PW if pw is None else pw, n)}, nonce=n)
+
+    def test_changes_password(self):
+        st, r = self.post()
+        self.assertEqual(st, 200, r)
+        j = wait_job(self.c, r["job"])
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(self.m.mqtt_pass, self.PW)
+        self.assertNotIn(self.PW, repr(j))
+        self.assertIn(self.m.host, j["title"])
+        for name in ("keys.json", "units.json"):
+            with open(f"{self.tmp}/{name}") as f:
+                self.assertNotIn(self.PW, f.read())
+
+    def test_lost_nonce(self):
+        thefts = steal_first(self.m, lambda path: path == "/api/config")
+        st, r = self.post()
+        j = wait_job(self.c, r["job"])
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(len(thefts), 1)
+        self.assertEqual(self.m.mqtt_pass, self.PW)
+        self.assertNotIn(self.PW, repr(j))
+
+    def test_key_refused_twice(self):
+        self.m.verify = lambda path, body, headers: False
+        st, r = self.post()
+        j = wait_job(self.c, r["job"])
+        self.assertEqual(j["state"], "failed")
+        self.assertNotIn(self.PW, repr(j))
+        self.assertEqual(self.m.mqtt_pass, "")
+        self.assertEqual(self.rows()[0]["key_state"], "needs password")
+
+    def test_refused_before_a_job(self):
+        for raw in (b"", b"x" * 64, b"ab\x07c", b"ab\0c", b"\xc3\xa9"):
+            st, r = self.post(pw=raw)
+            self.assertEqual(st, 400, raw)
+        for enc in ("zz" * 64, "ab" * 63, "ab" * 65, "", 5):
+            self.assertEqual(self.post(enc=enc)[0], 400, enc)
+        self.assertEqual(self.post(host=self.a.host)[0], 400)
+        self.assertEqual(self.post(host="nope")[0], 404)
+        self.assertEqual(self.configs(), [])
+        self.assertEqual(self.m.mqtt_pass, "")

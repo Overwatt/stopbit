@@ -21,4 +21,7 @@ function hmac(key,msg){if(key.length>64)key=sha(key);const k=new Uint8Array(64);
 function pbkdf2(pw,salt,n){let u=hmac(pw,cat(salt,Uint8Array.of(0,0,0,1)));const r=u.slice();
  for(let i=1;i<n;i++){u=hmac(pw,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
 const ROUNDS=30000; /* must match tools/stopbitlib.py */
-if (typeof module !== "undefined") module.exports = {sha, hmac, pbkdf2, hex, unhex, utf, cat, ROUNDS};
+/* the MQTT password (pwBytes, 1 to 63 bytes) zero-padded to 64 and XORed with both pads; see cmm.pads in the manager */
+const mqttEnc=(key,nonce,pw)=>{const p=new Uint8Array(64);p.set(pw);
+ const a=hmac(key,utf("mqttpw0\n"+nonce)),b=hmac(key,utf("mqttpw1\n"+nonce));return p.map((x,i)=>x^(i<32?a[i]:b[i-32]))};
+if (typeof module !== "undefined") module.exports = {sha, hmac, pbkdf2, hex, unhex, utf, cat, ROUNDS, mqttEnc};

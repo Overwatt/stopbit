@@ -1,8 +1,12 @@
 """Routes of the CMM366A tab's card: one read of every CMM366A unit, and its settings changes."""
+import hashlib
+import hmac
 import re
 import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+
+import stopbitlib as sb
 
 from . import ports
 from . import settings as S
@@ -65,3 +69,64 @@ def r_cmm_preview(ctx, req):
 def r_cmm_apply(ctx, req):
     _unit(ctx, req)
     return ports._apply(ctx, req, ONLY, "Change CMM366A settings", key_ok=KEY_OK, send=_send)
+
+
+HEX128 = re.compile(r"[0-9a-fA-F]{128}")
+
+
+def pads(key, nonce):
+    """The 64 bytes the MQTT password is XORed with (the unit's proto_take_mqtt_pass labels)."""
+    n = nonce.encode()
+    return b"".join(hmac.new(key, lab + n, hashlib.sha256).digest() for lab in (b"mqttpw0\n", b"mqttpw1\n"))
+
+
+def _xor(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def check_plain(buf):
+    """The length of a 64-byte password buffer: 1 to 63 printable ASCII bytes, then zeros."""
+    m = buf.find(0)
+    m = len(buf) if m < 0 else m
+    if not 1 <= m <= 63 or any(buf[m:]) or not all(0x20 <= c <= 0x7E for c in buf[:m]):
+        raise ApiError(400, "the MQTT password must be 1 to 63 printable characters")
+    return m
+
+
+@route("/api/cmm/mqttpass")
+def r_cmm_mqttpass(ctx, req):
+    _unit(ctx, req)
+    host = ports._host(req)
+    enc = req.json.get("enc")
+    if not isinstance(enc, str) or not HEX128.fullmatch(enc):
+        raise ApiError(400, "enc must be 128 hex digits")
+    ctx.units.device(host)                                      # a missing key is refused before a job
+    plain = bytearray(_xor(bytes.fromhex(enc), pads(req.key, req.nonce)))
+    try:
+        check_plain(plain)
+    except BaseException:
+        plain[:] = bytes(len(plain))
+        raise
+
+    def run(job):
+        try:
+            with ctx.units.session(host) as d:
+                job.step(f"sending the MQTT password to {host}")
+                for attempt in (0, 1):
+                    n = d.nonce()
+                    line = b"mqtt_pass_enc=" + _xor(plain, pads(d.key, n)).hex().encode()
+                    try:
+                        d.auth("POST", "/api/config", line, nonce=n)
+                        break
+                    except sb.GatewayError as e:
+                        if e.status != 401 or attempt:
+                            raise
+        finally:
+            plain[:] = bytes(len(plain))
+        job.done({})
+    try:
+        job = ctx.jobs.start(f"Change the MQTT password on {host}", run)
+    except BaseException:
+        plain[:] = bytes(len(plain))
+        raise
+    return 200, {"job": job}

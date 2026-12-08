@@ -13,4 +13,8 @@ assert.equal(c.hex(c.hmac(key, c.utf("0123abcd\nPOST /api/config\n" + sha))),
 const pad = c.hmac(key, c.utf("unitkey\n0123abcd"));
 assert.equal(c.hex(Uint8Array.from({length: 32}, (_, i) => i ^ pad[i])),
   "57814ce512dd9e0d9aa8599e48e1a900144720b0376b6463b770b243e6c1148c");
+// The MQTT password: cmm.pads(key, "0123abcd") XOR "s3cret-Pass" zero-padded to 64 bytes, made with
+//   cd manager && python3 -c 'import sys; sys.path[:0]=["../tools","."]; from stopbit_manager import cmm; k=bytes.fromhex("8f659a906bdf3c8b91b1a1b35ddd97ea6f39a6f16ce9061f427fb9dca18d7195"); p=b"s3cret-Pass"; print(bytes(a^b for a,b in zip(p+bytes(64-len(p)),cmm.pads(k,"0123abcd"))).hex())'
+assert.equal(c.hex(c.mqttEnc(key, "0123abcd", c.utf("s3cret-Pass"))),
+  "9c1e98d7524c4fc8319d5c39b45aa8290065f05213a7d9925f1688145f30d0847d3f5d4ed46f1e30e7ef06315b491cb5384065fd74356aaf741aa60b0451462e");
 console.log("ok");
