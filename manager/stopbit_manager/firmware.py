@@ -32,6 +32,17 @@ def _board(b):
     return b
 
 
+def _one_cmm_image(img):
+    """True when img is one CMM366A image on its own: the size its identity block gives is the whole
+    file. The block (cmm366a/src/app/fw_id.h, at 0x2A0 to 0x2C4) holds magic, link_addr, version[24]
+    and end, the address just past the image, so the image's size is end - link_addr."""
+    if len(img) < 0x2C4:
+        return False
+    link_addr = int.from_bytes(img[0x2A4:0x2A8], "little")
+    end = int.from_bytes(img[0x2C0:0x2C4], "little")
+    return end - link_addr == len(img)
+
+
 def _failed(host, e):
     """End a firmware job with the unit's name first. An unexpected error keeps its cause, so the
     job's log shows where it came from."""
@@ -84,7 +95,7 @@ class Firmware:
         try:
             sb.cmm_split(img)
         except sb.GatewayError as e:
-            if len(img) >= 0x2C4 and int.from_bytes(img[0x2C0:0x2C4], "little") - int.from_bytes(img[0x2A4:0x2A8], "little") == len(img):
+            if _one_cmm_image(img):
                 raise ApiError(400, NOT_UPDATE) from None
             raise ApiError(400, str(e)) from None
 
@@ -157,7 +168,8 @@ class Firmware:
             if b is None:
                 raise ApiError(400, f"{h}: board unknown")
             if b != board:
-                raise ApiError(400, f"{h} is an {b.upper()}; this file is for the {board.upper()}")
+                raise ApiError(400, f"{h} is {'a' if b == 'cmm366a' else 'an'} {b.upper()}; "
+                                    f"this file is for the {board.upper()}")
         img = self._read(board, version)
         want = sb.image_identity(img)["version"]          # what the unit will report, not the file's name
         for h in hosts:

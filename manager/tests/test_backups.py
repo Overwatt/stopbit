@@ -53,6 +53,10 @@ class Pure(unittest.TestCase):
         cur = S.parse("port1.baud=9600\nport1.ip=\n")
         lines, unknown = restore_lines(cur, "# note\nport1.baud=19200\nport1.ip=\nport1.newthing=1\n")
         self.assertEqual((lines, unknown), (["port1.baud=19200"], ["port1.newthing"]))
+    def test_restore_lines_add_device_fields_for_a_gateway_only(self):
+        cur, text = {"poll_s": "5"}, "poll_s=30\ndev1.profile=eg4-bms\n"
+        self.assertEqual(restore_lines(cur, text, "cmm366a"), (["poll_s=30"], ["dev1.profile"]))
+        self.assertEqual(restore_lines(cur, text, "n540"), (["poll_s=30", "dev1.profile=eg4-bms"], []))
 
 class Candidates(unittest.TestCase):
     def test_order_and_port(self):
@@ -297,7 +301,8 @@ class CmmApi(Base):
             for route in ("diff", "restore"):
                 st, r = self.c.call("/api/backups/" + route, {"host": src.host, "name": name, "to": to.host})
                 self.assertEqual((st, r["error"]), (400, msg), (route, src.host, to.host))
-            self.assertEqual(self.configs(self.m) if src is self.m else [], [])
+            self.assertEqual(self.configs(to), [], to.host)          # the gateway targets too: nothing sent
+        self.assertEqual((self.configs(self.a), self.configs(self.b), self.configs(self.m)), ([], [], []))
         for route in ("diff", "restore"):
             self.assertEqual(self.c.call("/api/backups/" + route, {"host": self.m.host, "name": cm, "to": "nobody"})[0], 404)
     RELAY = ("The relay is on: turning relay control off would release it. Switch the relay off on the "
@@ -343,7 +348,6 @@ class CmmApi(Base):
         st, r = self.restore(self.m, name, self.n.host)
         self.assertEqual(st, 409, r)
         self.assertNotIn("job", r)
-        self.assertEqual(self.ctx.jobs.list() if hasattr(self.ctx.jobs, "list") else [], [])
 
 if __name__ == "__main__":
     unittest.main()

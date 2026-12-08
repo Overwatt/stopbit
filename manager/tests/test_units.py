@@ -323,9 +323,6 @@ class Reads(Base):
             self.assertIsNone(self.ctx.units._probe(big.addr, 2.0))
             self.assertEqual(self.ctx.units.scan([big.addr]), 0)
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WithCmm(Base):
     def setUp(self):
@@ -361,3 +358,7 @@ class WithCmm(Base):
         self.addCleanup(m.__exit__, None, None, None)
         self.ctx.units.scan([m.addr])
         self.assertEqual(self.rows()["genset-shed"]["board"], "cmm366a")
+
+
+if __name__ == "__main__":
+    unittest.main()

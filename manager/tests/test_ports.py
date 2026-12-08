@@ -193,9 +193,6 @@ class Jobs(unittest.TestCase):
             j, err = self.run_job(fail)
             self.assertEqual((j["state"], j["error"], err), ("failed", str(e), ""))
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class WithCmm(Base):
     def setUp(self):
@@ -216,3 +213,7 @@ class WithCmm(Base):
             st, r = self.c.call(path, {"host": self.m.host, **body})
             self.assertEqual((st, r["error"]), (400, "a CMM366A has no devices"), path)
         self.assertEqual(self.m.posts, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

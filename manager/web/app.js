@@ -823,7 +823,7 @@ const CMM_GROUPS = [           /* [title, [[setting, label, select choices | "te
     ["poll_s", "Poll every, s", {type: "number", min: 1, max: 3600}],
     ["poll_unit", "Controller unit", {type: "number", min: 1, max: 247}]]],
   ["Relay, inputs and USB", [
-    ["relay_control", "Relay control", [["off", "Off: never driven"], ["on", "On: switched on its own page, in Home Assistant and over USB"]]],
+    ["relay_control", "Relay control", [["off", "Off: never driven"], ["on", "On: can be switched on its own page, in Home Assistant and over USB"]]],
     ["input1", "Input 1 (terminal 3)", CMM_USE],
     ["input2", "Input 2 (terminal 4)", CMM_USE],
     ["usb_power", "USB power", [["off", "Off"], ["on", "On"]]]]],
@@ -896,7 +896,13 @@ function drawCmmCard(u, s) {
     typeof st.up === "number" ? "up " + duration(st.up * 1000) : null, typeof st.boots === "number" ? plural(st.boots, "boot") : null];
   fill(s.head, h("div", {class: "acts"}, h("h3", {class: "grow"}, u.host, h("span", {class: "sub inline"}, "CMM366A"))),
     h("p", {class: "hint"}, [...new Set(facts.filter(Boolean))].join(" · ")));
-  if (u.error) { fill(s.status, h("p", {class: "msg bad"}, u.error)); s.set.hidden = true; return; }
+  if (u.error) {
+    fill(s.status, h("p", {class: "msg bad"}, u.error));
+    /* An apply or an MQTT password change under way stays in view, until it ends and is closed. */
+    s.set.hidden = !s.applying && !s.pwOut.hasChildNodes();
+    cmmFields(u.host);                         /* everything off: the unit could not be read */
+    return;
+  }
   fill(s.status, h("div", {class: "blocks"}, cmmStatus(st)));
   s.set.hidden = false;
   cmmFields(u.host);
@@ -912,8 +918,9 @@ function cmmStatus(st) {
   return [
     block("Controller", st.alarm ? tag("bad", "Not responding: the last 3 requests had no reply.") : null, link,
       p.from === "gateway" ? "polling off" : "last good read " + (p.age == null ? "never" : duration(p.age * 1000) + " ago") + ", " + n(p.failed, "failed read", "failed reads"),
-      (g.line || "").toUpperCase() + ": " + n(g.requests, "request", "requests") + ", " + n(g.replies, "reply", "replies"),
-      n(g.timeouts, "timeout", "timeouts") + ", " + n(g.exceptions, "exception", "exceptions") + (g.replies ? ", " + g.avg_ms + " ms average" : "")),
+      (typeof g.line === "string" && g.line ? g.line.toUpperCase() + ": " : "") + n(g.requests, "request", "requests") + ", " + n(g.replies, "reply", "replies"),
+      n(g.timeouts, "timeout", "timeouts") + ", " + n(g.exceptions, "exception", "exceptions")
+        + (g.replies && typeof g.avg_ms === "number" ? ", " + g.avg_ms + " ms average" : "")),
     block("Modbus TCP clients", ...(cl.length ? cl.map(c => [h("span", {class: "mono"}, c.ip), " ", c.write ? tag("ok", "may write") : "read only"])
       : ["No clients are connected."])),
     block("WiFi", [tag(w.state === "up" ? "ok" : "warn", WIFI_STATE[w.state] || w.state || "?"), w.state === "up" && w.rssi ? ", " + w.rssi + " dBm" : ""],
@@ -930,12 +937,13 @@ function cmmStatus(st) {
     se.some(Boolean) ? block("Serial errors", tag("bad", "WiFi module: " + (se[0] || 0)), tag("bad", "Controller line: " + (se[1] || 0))) : null,
   ];
 }
-/* Put the settings in the fields, except the one being typed in; the editing controls follow the key. */
+/* Put the settings in the fields, except the one being typed in and any the unit did not send (a
+   card that could not be read keeps what it showed); the editing controls follow the key. */
 function cmmFields(host) {
   const s = C.secs[host], u = cmmUnit(host), p = C.pending[host] || {}, can = cmmCan(u), have = u.settings || {};
   if (!s) return;
   for (const [k, e] of Object.entries(s.fields)) {
-    if (document.activeElement !== e) {
+    if (document.activeElement !== e && have[k] != null) {
       const v = cmmCur(host, k), kind = CMM_SPEC[k][2];
       if (Array.isArray(kind)) e.replaceChildren(...options(kind, v));
       e.value = k === "writers" ? writersLines(v) : v == null ? "" : v;
@@ -944,8 +952,10 @@ function cmmFields(host) {
     e.classList.toggle("changed", k in p);
   }
   s.pwIn.disabled = s.pwBtn.disabled = !can || s.pwBusy;
-  s.why.hidden = can;
-  s.why.textContent = "Add its password on Units to change settings.";
+  const why = u.password_set === false ? "This unit has no web password yet: set one over USB with webpass."
+    : u.key_state !== "ok" ? "Add its password on Units to change settings." : "";
+  s.why.hidden = !why;
+  s.why.textContent = why;
   const count = Object.keys(p).length;
   s.review.disabled = !count || !can || s.applying;
   s.discard.disabled = !count || s.applying;
@@ -1004,7 +1014,7 @@ function cmmReview(host) {
 function cmmPassForm(host, s) {
   s.pwIn = h("input", {type: "password", maxlength: 63, autocomplete: "new-password", disabled: true});
   s.pwBtn = h("button", {disabled: true}, "Change password");
-  const out = h("div");
+  const out = s.pwOut = h("div");
   const f = h("form", {class: "row"}, h("label", {}, "Broker password", s.pwIn), s.pwBtn);
   f.onsubmit = ev => { ev.preventDefault(); cmmPassword(host, s, out); };
   return [f, h("p", {class: "hint"}, "1 to 63 printable characters. Changed on its own, not with the settings."), out];
@@ -1014,7 +1024,10 @@ function cmmPassword(host, s, out) {
   s.pwIn.value = "";
   if (!/^[\x20-\x7e]{1,63}$/.test(pw)) { pw = null; return fill(out, h("p", {class: "msg bad"}, "The MQTT password: 1 to 63 printable characters.")); }
   const go = h("button", {type: "button", class: "primary"}, "Apply"), job = h("div", {class: "job"});
-  const cancel = button("Cancel", () => { pw = null; out.replaceChildren(); });
+  const cancel = button("Cancel", () => {
+    pw = null; out.replaceChildren();
+    if (cmmUnit(host).error && !s.applying) s.set.hidden = true;     /* kept in view only for this */
+  });
   fill(out, h("p", {}, "The MQTT password will be changed on " + host + "."), h("div", {class: "acts"}, go, cancel), job);
   go.onclick = async () => {
     go.disabled = cancel.disabled = true;
@@ -1209,13 +1222,16 @@ function keptImages(u) {
   if (!u.kept.length) return "none";
   return h("table", {class: "vals"}, h("tbody", {}, u.kept.map(i => h("tr", {},
     h("td", {}, i.version, isCmm(u) && typeof i.slot === "number" ? h("span", {class: "sub"}, "slot " + slotName(u, i.slot)) : null), h("td", {class: "hint"}, size(i.size)),
-    h("td", {}, i.running ? h("span", {class: "ok"}, "running") : button("Roll back to this", () => rollback(u, i), "small"))))));
+    h("td", {}, i.running ? h("span", {class: "ok"}, "running") : cmmNoRollback(u, i) ? h("span", {class: "hint"}, cmmNoRollback(u, i))
+      : button("Roll back to this", () => rollback(u, i), "small"))))));
 }
+/* A CMM366A starts again only an image that was kept and not dropped since (it refuses the others). */
+const cmmNoRollback = (u, i) => !isCmm(u) ? null : i.dropped ? "dropped by a rollback" : !i.kept ? "never kept" : null;
 function fwPanel(...kids) { const p = $("f-panel"); p.hidden = false; fill(p, kids); p.scrollIntoView({block: "nearest"}); return p; }
 function closeFw() { $("f-panel").hidden = true; $("f-panel").replaceChildren(); }
 $("f-up").addEventListener("click", async ev => {
   const b = ev.currentTarget, m = $("f-msg"), file = $("f-file").files[0];
-  if (!file) return say(m, "Choose a file first: build/app.bin, or the app.bin of a release.", "bad");
+  if (!file) return say(m, "Choose a file first: a gateway's build/app.bin or a release's app.bin, or a CMM366A's cmm366a-update.bin.", "bad");
   if (file.size > 4 * 1024 * 1024) return say(m, "That file is larger than any app image.", "bad");
   b.disabled = true; say(m, "Sending " + file.name + "…");
   try {

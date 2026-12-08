@@ -188,9 +188,6 @@ class T(Base):
             j = wait_job(self.c, self.c.call("/api/firmware/install", {"hosts": [self.a.host], "board": "n540", "version": "v2"})[1]["job"], 200)
         self.assertEqual((j["state"], err.getvalue()), ("failed", ""))
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TCmm(Base):
     def setUp(self):
@@ -265,6 +262,12 @@ class TCmm(Base):
 
     def test_boards_do_not_mix(self):
         self.upload(cmm_update_file("cmm-2")); up(self.c, b"N5AP", "v2")
-        st, r = self.install(self.a.host, "cmm-2"); self.assertEqual(st, 400, r)
-        st, r = self.install(self.m.host, "v2", "n540"); self.assertEqual(st, 400, r)
+        st, r = self.install(self.a.host, "cmm-2")
+        self.assertEqual((st, r["error"]), (400, f"{self.a.host} is an N540; this file is for the CMM366A"))
+        st, r = self.install(self.m.host, "v2", "n540")
+        self.assertEqual((st, r["error"]), (400, f"{self.m.host} is a CMM366A; this file is for the N540"))
         self.assertEqual((self.m.version, self.a.version), ("cmm-1", "fake-1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

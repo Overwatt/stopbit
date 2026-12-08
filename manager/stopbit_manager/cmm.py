@@ -14,7 +14,7 @@ from .server import ApiError, route
 from .units import is_cmm
 
 CACHE_S = 5
-MAX_BODY = 3500                     # the unit's request body limit is 4096 bytes
+MAX_BODY = 3500     # the unit's HTTP_REQ_MAX, 4096 bytes, covers the whole request, headers included: room for them
 ONLY = re.compile(".*")
 KEY_OK = re.compile("|".join(S.CMM_KEYS))
 
@@ -57,8 +57,8 @@ def _send(d, lines):
 @route("/api/cmm")
 def r_cmm(ctx, req):
     def one(u):
-        row = {"host": u["host"], "online": u["online"], "key_state": u["key_state"], "version": u.get("version"),
-               "slot": u.get("slot"), "start": u.get("start")}
+        row = {"host": u["host"], "online": u["online"], "key_state": u["key_state"], "password_set": u["password_set"],
+               "version": u.get("version"), "slot": u.get("slot"), "start": u.get("start")}
         if not u["online"]:
             return {**row, "error": "offline"}
         try:
@@ -102,11 +102,19 @@ def _xor(a, b):
     return bytes(x ^ y for x, y in zip(a, b))
 
 
+def _xor_into(buf, pad):
+    """buf ^= pad, in place in the bytearray buf: no other copy of what it ends up holding."""
+    for i in range(len(buf)):
+        buf[i] ^= pad[i]
+
+
 def check_plain(buf):
-    """The length of a 64-byte password buffer: 1 to 63 printable ASCII bytes, then zeros."""
+    """The length of a 64-byte password buffer: 1 to 63 printable ASCII bytes, then zeros. Read by
+    index: a slice would be a copy of the password that nobody zeroes."""
     m = buf.find(0)
     m = len(buf) if m < 0 else m
-    if not 1 <= m <= 63 or any(buf[m:]) or not all(0x20 <= c <= 0x7E for c in buf[:m]):
+    if (not 1 <= m <= 63 or any(buf[i] for i in range(m, len(buf)))
+            or not all(0x20 <= buf[i] <= 0x7E for i in range(m))):
         raise ApiError(400, "the MQTT password must be 1 to 63 printable characters")
     return m
 
@@ -119,8 +127,9 @@ def r_cmm_mqttpass(ctx, req):
     if not isinstance(enc, str) or not HEX128.fullmatch(enc):
         raise ApiError(400, "enc must be 128 hex digits")
     ctx.units.device(host)                                      # a missing key is refused before a job
-    plain = bytearray(_xor(bytes.fromhex(enc), pads(req.key, req.nonce)))
+    plain = bytearray(bytes.fromhex(enc))                       # the browser's encryption until the XOR
     try:
+        _xor_into(plain, pads(req.key, req.nonce))
         check_plain(plain)
     except BaseException:
         plain[:] = bytes(len(plain))

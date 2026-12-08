@@ -4,6 +4,7 @@ from fakecmm import FakeCmm
 from stopbit_manager import settings as S
 from test_units import Base, steal_first
 from stopbit_manager import cmm
+from stopbit_manager.server import ApiError
 from test_ports import wait_job
 
 
@@ -34,6 +35,12 @@ class T(Base):
         self.assertEqual(r["status"], self.m.status_json())
         self.assertEqual(r["settings"], self.m.settings)
         self.assertEqual((r["version"], r["slot"], r["start"], r["key_state"]), ("cmm-1", 0, "normal", "ok"))
+
+    def test_password_set_in_the_row(self):
+        self.assertIs(self.rows()[0]["password_set"], True)
+        self.m.password_set = False
+        self.ctx.units.poll_once()                  # /api/login is read again after a key change
+        self.assertIs(self.rows()[0]["password_set"], False)
 
     def test_cached_five_seconds(self):
         self.rows(); self.rows()
@@ -197,6 +204,21 @@ class T(Base):
         self.assertNotIn(self.PW, repr(j))
         self.assertEqual(self.m.mqtt_pass, "")
         self.assertEqual(self.rows()[0]["key_state"], "needs password")
+
+    def test_password_bounds(self):
+        def length(raw):
+            return cmm.check_plain(bytearray(raw.ljust(64, b"\0")))
+        self.assertEqual((length(b"\x20"), length(b"\x7e"), length(b"\x20\x7e" * 31 + b"!")), (1, 1, 63))
+        for raw in (b"\x7f", b"ab\x7f", b"\x1f", b"x" * 64, b"", b"ab\0c"):
+            with self.assertRaises(ApiError, msg=raw):
+                length(raw)
+        for pw in ("\x20", "\x7e", "\x20\x7e" * 31 + "!"):
+            st, r = self.post(pw=pw)
+            self.assertEqual(st, 200, r)
+            j = wait_job(self.c, r["job"])
+            self.assertEqual((j["state"], self.m.mqtt_pass), ("done", pw), j)
+        self.assertEqual(self.post(pw=b"\x7f")[0], 400)
+        self.assertEqual(self.m.mqtt_pass, "\x20\x7e" * 31 + "!")
 
     def test_refused_before_a_job(self):
         for raw in (b"", b"x" * 64, b"ab\x07c", b"ab\0c", b"\xc3\xa9"):
