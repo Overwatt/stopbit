@@ -8,13 +8,14 @@ import stopbitlib as sb
 
 from .jobs import Failed
 from .server import ApiError, route
-from .units import GATEWAYS
+from .units import BOARDS
 
 MAX_IMAGE = 2 * 1024 * 1024
 VERSION = re.compile(r"[\w.+-]{1,24}", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}")
 NOT_APP = "not a Stopbit app image (loader images are installed with tools/n540.py)"
-NOT_CMM = "the Manager does not manage CMM366A units yet; use cmm366a/tools/update.py"
+NOT_UPDATE = "a CMM366A file must be the update file, cmm366a-update.bin"
+CMM_FACTORY = "the CMM366A factory file goes over USB with tools/flash_dfu.sh"
 IN_LOADER = "is in its loader: update it with tools/n540.py"
 
 
@@ -26,8 +27,8 @@ def _version(v):
 
 
 def _board(b):
-    if not isinstance(b, str) or b not in GATEWAYS:
-        raise ApiError(400, "board must be n540 or n580")
+    if not isinstance(b, str) or b not in BOARDS:
+        raise ApiError(400, "board must be " + ", ".join(BOARDS[:-1]) + " or " + BOARDS[-1])
     return b
 
 
@@ -50,10 +51,12 @@ class Firmware:
     # -- the library
     def add(self, img):
         ident = sb.image_identity(img)
-        if ident["kind"] == "app" and ident["board"] == "cmm366a":
-            raise ApiError(400, NOT_CMM)
-        if ident["kind"] != "app" or ident["board"] not in GATEWAYS:
+        if ident["kind"] == "loader" and ident["board"] == "cmm366a":
+            raise ApiError(400, CMM_FACTORY)
+        if ident["kind"] != "app" or ident["board"] not in BOARDS:
             raise ApiError(400, NOT_APP)
+        if ident["board"] == "cmm366a":
+            self._check_cmm(img)
         if len(img) > MAX_IMAGE:
             raise ApiError(400, "image is larger than 2 MiB")
         board, version = ident["board"], _version(ident["version"])
@@ -75,6 +78,16 @@ class Firmware:
         self.store.write_bytes(self._rel(board, version), img)
         return {"board": board, "version": version, "size": len(img), "sha": sha}
 
+    @staticmethod
+    def _check_cmm(img):
+        """An update file holds both slot images. A single image (its own end covers the file) is refused."""
+        try:
+            sb.cmm_split(img)
+        except sb.GatewayError as e:
+            if len(img) >= 0x2C4 and int.from_bytes(img[0x2C0:0x2C4], "little") - int.from_bytes(img[0x2A4:0x2A8], "little") == len(img):
+                raise ApiError(400, NOT_UPDATE) from None
+            raise ApiError(400, str(e)) from None
+
     def _read(self, board, version):
         try:
             with open(self.store.path(*self._rel(_board(board), _version(version)).split("/")), "rb") as f:
@@ -84,7 +97,7 @@ class Firmware:
 
     def library(self):
         out = {}
-        for board in GATEWAYS:
+        for board in BOARDS:
             d = self.store.path("firmware", board)
             items = []
             try:

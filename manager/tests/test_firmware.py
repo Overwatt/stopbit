@@ -1,6 +1,7 @@
 import os
 import unittest
 import paths  # noqa: F401
+from fakecmm import FakeCmm, cmm_half, cmm_update_file
 from fakeunit import FakeUnit
 from test_ports import wait_job
 from test_units import Base
@@ -24,7 +25,7 @@ class T(Base):
         self.assertEqual(self.c.call("/api/firmware/upload", body=b"not an image")[0], 400)
         self.assertEqual(up(self.c, b"N5LD", "ldr-1")[0], 400)
         self.assertEqual(up(self.c, b"CMAP", "cmm-1")[0], 400)
-        self.assertEqual(self.c.call("/api/firmware")[1]["library"], {"n540": [], "n580": []})
+        self.assertEqual(self.c.call("/api/firmware")[1]["library"], {"n540": [], "n580": [], "cmm366a": []})
         self.assertFalse(os.path.exists(self.tmp + "/firmware/cmm366a"))
         for bad in ("../x", "..", "a b", ""):
             self.assertEqual(up(self.c, b"N5AP", bad)[0], 400, bad)
@@ -188,3 +189,67 @@ class T(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TCmm(Base):
+    def setUp(self):
+        super().setUp()
+        self.m = FakeCmm().__enter__()
+        self.addCleanup(self.m.__exit__, None, None, None)
+        self.c.call("/api/units/scan"); self.ctx.units.scan([self.m.addr])
+        self.add_key(self.a, "pw-unit"); self.add_key(self.m, "pw-unit")
+
+    def upload(self, data):
+        return self.c.call("/api/firmware/upload", body=data)
+
+    def install(self, host, version, board="cmm366a"):
+        return self.c.call("/api/firmware/install", {"hosts": [host], "board": board, "version": version})
+
+    def test_update_file_is_accepted(self):
+        st, r = self.upload(cmm_update_file("cmm-2"))
+        self.assertEqual((st, r["board"], r["version"]), (200, "cmm366a", "cmm-2"), r)
+        self.assertTrue(os.path.isfile(self.tmp + "/firmware/cmm366a/cmm-2.bin"))
+        lib = self.c.call("/api/firmware")[1]["library"]
+        self.assertEqual([i["version"] for i in lib["cmm366a"]], ["cmm-2"])
+
+    def test_wrong_files_are_refused(self):
+        st, r = self.upload(cmm_half("cmm-2", 0))
+        self.assertEqual(st, 400); self.assertIn("a CMM366A file must be the update file, cmm366a-update.bin", str(r))
+        st, r = self.upload(cmm_half("cmm-2", 1))
+        self.assertEqual(st, 400); self.assertIn("cmm366a-update.bin", str(r))
+        loader = bytearray(0x1000); loader[0x2A0:0x2A4] = b"CMLD"
+        st, r = self.upload(bytes(loader))
+        self.assertEqual(st, 400); self.assertIn("the CMM366A factory file goes over USB with tools/flash_dfu.sh", str(r))
+        st, r = self.upload(cmm_half("cmm-2", 0) + cmm_half("cmm-3", 1))
+        self.assertEqual(st, 400); self.assertIn("differ in version", str(r))
+        self.assertEqual(self.c.call("/api/firmware")[1]["library"]["cmm366a"], [])
+
+    def test_install_and_rollback(self):
+        self.upload(cmm_update_file("cmm-2"))
+        j = wait_job(self.c, self.install(self.m.host, "cmm-2")[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        paths = [p for p, _ in self.m.posts]
+        self.assertEqual([p for p in paths if p in ("/install/begin", "/install", "/confirm")],
+                         ["/install/begin", "/install", "/confirm"])
+        self.assertEqual((self.m.version, self.m.running_slot), ("cmm-2", 1))
+        self.assertTrue(self.m.slots[1]["confirmed"])
+        self.assertEqual(self.m.slots[1]["data"], cmm_half("cmm-2", 1))
+        u = next(i for i in self.c.call("/api/firmware")[1]["units"] if i["host"] == self.m.host)
+        self.assertEqual((u["version"], u["slot"]), ("cmm-2", 1))
+        sha = next(i["sha"] for i in u["kept"] if i["version"] == "cmm-1")
+        j = wait_job(self.c, self.c.call("/api/firmware/rollback", {"host": self.m.host, "sha": sha})[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual((self.m.version, self.m.running_slot), ("cmm-1", 0))
+        self.assertTrue(self.m.slots[0]["confirmed"])
+
+    def test_install_refused_by_unit(self):
+        self.upload(cmm_update_file("cmm-2")); self.m.relay_on = True
+        j = wait_job(self.c, self.install(self.m.host, "cmm-2")[1]["job"], 200)
+        self.assertEqual(j["state"], "failed"); self.assertIn("relay is on", j["error"])
+        self.assertEqual(self.m.version, "cmm-1")
+
+    def test_boards_do_not_mix(self):
+        self.upload(cmm_update_file("cmm-2")); up(self.c, b"N5AP", "v2")
+        st, r = self.install(self.a.host, "cmm-2"); self.assertEqual(st, 400, r)
+        st, r = self.install(self.m.host, "v2", "n540"); self.assertEqual(st, 400, r)
+        self.assertEqual((self.m.version, self.a.version), ("cmm-1", "fake-1"))
