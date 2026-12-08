@@ -46,8 +46,25 @@ class T(Base):
         r = self.rows()[0]
         self.assertEqual(r["error"], "offline")
         self.assertNotIn("status", r)
+        self.assertNotIn("settings", r)
+
+    def test_online_but_unreadable(self):
+        real = self.m.get
+        self.m.get = lambda path: self.m.err(500, "broken") if path == "/api/status" else real(path)
+        r = self.rows()[0]
+        self.assertTrue(r["online"])
+        self.assertIn("error", r)
+        self.assertNotIn("status", r)
+        self.assertNotIn("settings", r)
+
+    def test_apply_many_lines_in_one_post(self):
+        st, r = self.c.call("/api/cmm/apply", {"host": self.m.host, "set": {"poll_s": "30", "mqtt_port": "1884"}})
+        j = wait_job(self.c, r["job"])
+        self.assertEqual((j["state"], j["result"]), ("done", {"applied": 2}), j)
+        self.assertEqual(self.configs(), ["mqtt_port=1884\npoll_s=30"])
 
     def test_preview(self):
+        self.assertEqual((self.m.settings["line"], self.m.settings["poll_s"]), ("rs485", "5"))     # the defaults relied on
         st, r = self.c.call("/api/cmm/preview", {"host": self.m.host, "set": {"poll_s": 30, "line": "rs485"}})
         self.assertEqual(st, 200, r)
         self.assertEqual(r["lines"], ["poll_s=30"])
@@ -65,10 +82,11 @@ class T(Base):
     def test_apply_refused_by_unit_changes_nothing(self):
         before = dict(self.m.settings)
         st, r = self.c.call("/api/cmm/apply", {"host": self.m.host,
-                            "set": {"poll_s": "30", "mqtt_port": "1884", "rs485_format": "9N9"}})
+                            "set": {"poll_s": "30", "mqtt_port": "1884", "usb_power": "x"}})
         j = wait_job(self.c, r["job"])
         self.assertEqual(j["state"], "failed")
-        self.assertIn("rs485_format: one of 8N1 8E1 8O1 8N2", j["error"])
+        self.assertIn("usb_power: on or off", j["error"])
+        self.assertLessEqual(len(self.configs()), 1)
         self.assertEqual(self.m.settings, before)
 
     def test_refusals(self):

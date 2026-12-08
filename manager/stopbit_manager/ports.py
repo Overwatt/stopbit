@@ -78,8 +78,9 @@ def _preview(ctx, req, only, devices=False, key_ok=KEY_OK):
     return 200, {"lines": lines, "diff": S.diff(cfg, lines)}
 
 
-def _apply(ctx, req, only, title, devices=False, key_ok=KEY_OK, send=sb.load_lines):
+def _apply(ctx, req, only, title, devices=False, key_ok=KEY_OK, send=None):
     """send(d, lines) puts the changed lines on the unit through its signed device d."""
+    send = send or sb.load_lines
     host = _host(req)
     if devices:
         _gateway(ctx, host)
