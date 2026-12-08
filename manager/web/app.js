@@ -225,7 +225,9 @@ async function portsInfo(maxAge) {
 /* The CMM366A has no ports or devices; its two firmware slots are called A and B. */
 const isCmm = u => !!u && u.board === "cmm366a";
 const slotName = (u, slot) => isCmm(u) ? (slot === 0 ? "A" : slot === 1 ? "B" : "?") : slot;
-const START_NOTE = {trial: "on trial", fallback: "started from the fallback", last_resort: "last-resort start"};
+/* /status `start` says how the loader chose this boot's slot and stays until the next restart, so it
+   reads "trial" after a confirm too: "on trial" comes from the running slot (u.trial, status.trial). */
+const START_NOTE = {fallback: "started from the fallback", last_resort: "last-resort start"};
 const gateways = list => list.filter(u => !isCmm(u));
 function unitPorts(host) {
   if (isCmm(units.find(x => x.host === host))) return [];
@@ -328,7 +330,7 @@ function drawUnits() {
       h("td", {class: "mono"}, u.addr),
       h("td", {}, u.board ? u.board.toUpperCase() : "unknown"),
       h("td", {}, u.version || "?", h("span", {class: "sub"}, "slot " + slotName(u, u.slot) + (u.mode && u.mode !== "app" ? ", in its " + u.mode : "")
-        + (START_NOTE[u.start] ? ", " + START_NOTE[u.start] : ""))),
+        + (u.trial === true ? ", on trial" : "") + (START_NOTE[u.start] ? ", " + START_NOTE[u.start] : ""))),
       h("td", {}, u.online ? h("span", {class: "ok"}, "online") : h("span", {class: "bad"}, "offline"),
         h("span", {class: "sub"}, !u.online ? "last seen " + (u.seen ? new Date(u.seen * 1000).toLocaleString() : "never")
           : typeof u.uptime_ms === "number" ? "up " + duration(u.uptime_ms) : "")),

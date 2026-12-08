@@ -1,7 +1,8 @@
 """A fake CMM366A for the manager's tests, modelled on the firmware's web code (cmm366a/src/app: web.c,
 proto.c, config.c, gate.c, fwup.c): the same routes, texts and defaults, the gate's one nonce and its
 lock, the 17 network settings in the unit's order, a relay that relay_control off releases, and two
-firmware slots that install, confirm, roll back and restart. Use as `with FakeCmm() as u:` and talk to
+firmware slots that install, confirm, roll back and restart (/status `start` says how the last restart
+chose its slot, "trial" or "normal", and a confirm leaves it). Use as `with FakeCmm() as u:` and talk to
 `u.addr`. Unlike the real unit it does not
 erase for a while, and a request whose body hash is wrong is a bad signature (the unit says "does not
 match its signed hash" for /install)."""
@@ -151,6 +152,7 @@ class FakeCmm:
         self.key = sb.derive(password, self.salt)
         self.password_set = True            # False: a unit with no web password yet
         self.version, self.boots, self.running_slot = version, 1, 0
+        self.start = "normal"               # how the loader chose this boot's slot: set at each restart
         self.settings = dict(SETTINGS)
         self.mqtt_pass, self.relay_on = "", False
         self.posts = []                     # (path, body) of every signed POST that passed the check
@@ -261,6 +263,7 @@ class FakeCmm:
         self.restart_due = None
         self.boots += 1
         self.running_slot, self.version = slot, self.slots[slot]["version"]
+        self.start = "normal" if self.slots[slot]["confirmed"] else "trial"     # a confirm doesn't change it
         if not self.slots[slot]["confirmed"]:
             self.slots[slot]["tries"] = max(0, self.slots[slot]["tries"] - 1)
         self.boot_t = time.monotonic()
@@ -334,7 +337,7 @@ class FakeCmm:
             return 200, {"mode": "app", "board": "cmm366a", "version": self.version, "host": self.host,
                          "mac": self.mac, "ip": "127.0.0.1", "uptime_ms": self.uptime_ms(), "boots": self.boots,
                          "running_slot": self.running_slot, "slots": self.slots_json(), "crashes": 0,
-                         "start": "normal", "loader": "cmm-ldr-1"}
+                         "start": self.start, "loader": "cmm-ldr-1"}
         if path == "/api/status":
             return 200, self.status_json()
         if path == "/api/settings":

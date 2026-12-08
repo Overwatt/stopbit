@@ -1,6 +1,7 @@
 import os
 import unittest
 import paths  # noqa: F401
+import stopbitlib as sb
 from fakecmm import FakeCmm, cmm_half, cmm_update_file
 from fakeunit import FakeUnit
 from test_ports import wait_job
@@ -241,6 +242,20 @@ class TCmm(Base):
         self.assertEqual(j["state"], "done", j)
         self.assertEqual((self.m.version, self.m.running_slot), ("cmm-1", 0))
         self.assertTrue(self.m.slots[0]["confirmed"])
+
+    def test_trial_follows_the_running_slot_not_start(self):
+        self.upload(cmm_update_file("cmm-2"))
+        j = wait_job(self.c, self.install(self.m.host, "cmm-2")[1]["job"], 200)
+        self.assertEqual(j["state"], "done", j)
+        u = {x["host"]: x for x in self.c.call("/api/units")[1]["units"]}[self.m.host]
+        self.assertEqual((u["version"], u["start"], u["trial"]), ("cmm-2", "trial", False))   # kept, until a restart says trial
+        d = sb.Device(self.m.addr, self.m.key)                  # an install nobody confirms
+        before = d.get_json("/status")["boots"]
+        sb.install_app(d, cmm_update_file("cmm-3"))
+        sb.wait_back(d, boots=before)
+        self.ctx.units.poll_once()
+        u = {x["host"]: x for x in self.c.call("/api/units")[1]["units"]}[self.m.host]
+        self.assertEqual((u["version"], u["start"], u["trial"]), ("cmm-3", "trial", True))
 
     def test_install_refused_by_unit(self):
         self.upload(cmm_update_file("cmm-2")); self.m.relay_on = True

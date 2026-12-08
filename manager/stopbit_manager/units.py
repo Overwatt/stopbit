@@ -88,6 +88,16 @@ class UnitDevice(sb.Device):
         return super().auth(method, path, body, None, timeout)
 
 
+def running_trial(status):
+    """True while the running slot is not confirmed, from /status `slots`; None without them. Not
+    `start`: that says how this boot's slot was chosen and stays "trial" after a confirm."""
+    slots, n = status.get("slots"), status.get("running_slot")
+    if not isinstance(slots, list) or not 0 <= n < len(slots) or not isinstance(slots[n], dict):
+        return None
+    c = slots[n].get("confirmed")
+    return (not c) if isinstance(c, bool) else None
+
+
 def login_fields(lg):
     """What the units list keeps from a unit's /api/login reply (ValueError if it is not one)."""
     if not isinstance(lg, dict):
@@ -164,7 +174,10 @@ class Units:
                    "slot": st["running_slot"], "boots": st.get("boots"), "mode": st["mode"],
                    "uptime_ms": st.get("uptime_ms"), "seen": time.time()}
             if isinstance(st.get("start"), str):
-                rec["start"] = st["start"]
+                rec["start"] = st["start"]      # how the loader chose this boot's slot: kept until a restart
+            trial = running_trial(st)
+            if trial is not None:
+                rec["trial"] = trial
             if login:
                 try:
                     rec.update(login_fields(d.get_json("/api/login", timeout=timeout, limit=PROBE_MAX)))

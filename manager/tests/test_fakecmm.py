@@ -337,7 +337,7 @@ class Install(Base):
         self.post("/install", cmm_half("cmm-2", 1))
         self.wait_boots(2)
         s = self.d.get_json("/status")
-        self.assertEqual((s["version"], s["running_slot"]), ("cmm-2", 1))
+        self.assertEqual((s["version"], s["running_slot"], s["start"]), ("cmm-2", 1, "trial"))
         self.assertEqual((s["slots"][1]["confirmed"], s["slots"][1]["tries"]), (False, 2))
         self.assertTrue(self.d.get_json("/api/status")["trial"])
         st, _, body = self.post("/install/begin")           # not while on trial
@@ -456,6 +456,17 @@ class Install(Base):
         st, _, out = self.post("/rollback", b"sha=" + sha1.encode())
         self.assertEqual((st, json.loads(out)["error"]),
                          (409, "That firmware was never confirmed, or was dropped: it can't be started again."))
+
+    def test_start_says_how_this_boot_began(self):
+        self.assertEqual(self.d.get_json("/status")["start"], "normal")
+        self.install_and_confirm()
+        s = self.d.get_json("/status")
+        self.assertEqual((s["start"], s["slots"][1]["confirmed"]), ("trial", True))     # kept until a restart
+        self.assertFalse(self.d.get_json("/api/status")["trial"])
+        sha = self.d.get_json("/api/library")["images"][0]["sha"]
+        self.post("/rollback", b"sha=" + sha.encode())
+        self.wait_boots(3)
+        self.assertEqual(self.d.get_json("/status")["start"], "normal")                 # into a kept slot
 
     def test_rollback_refusals(self):
         self.install_and_confirm()

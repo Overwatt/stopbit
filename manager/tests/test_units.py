@@ -24,6 +24,13 @@ class Pure(unittest.TestCase):
         self.assertEqual(U.board_of("cmm366a-0a1b2c"), "cmm366a")
         self.assertTrue(U.is_cmm("cmm366a") and U.is_cmm({"board": "cmm366a"}))
         self.assertFalse(U.is_cmm("n540") or U.is_cmm({"board": None}) or U.is_cmm({}))
+    def test_running_trial(self):
+        st = {"running_slot": 1, "slots": [{"confirmed": True}, {"confirmed": False}]}
+        self.assertIs(U.running_trial(st), True)
+        self.assertIs(U.running_trial({**st, "running_slot": 0}), False)
+        for bad in ({"running_slot": 0}, {"running_slot": 2, "slots": st["slots"]}, {"running_slot": 0, "slots": [{}]},
+                    {"running_slot": 0, "slots": "x"}, {"running_slot": 0, "slots": [{"confirmed": 1}]}):
+            self.assertIsNone(U.running_trial(bad), bad)
     def test_expand_limits_and_names(self):
         import time
         t = time.time()
