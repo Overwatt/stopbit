@@ -1,8 +1,9 @@
 # Stopbit Manager
 
-A web app that manages several Stopbit gateways from one page. It finds them on your network,
-shows their state, copies their settings to and from files, backs the settings up every night,
-and updates their firmware. It runs as one small container (Python standard library only).
+A web app that manages several Stopbit gateways, and CMM366A units (`cmm366a/`), from one page.
+It finds them on your network, shows their state, copies their settings to and from files, backs
+the settings up every night, and updates their firmware. It runs as one small container (Python
+standard library only).
 
 It never changes a gateway on its own. Reads happen by themselves; every change is shown to
 you first and goes out only when you confirm it.
@@ -118,14 +119,56 @@ must allow 4 MiB bodies (nginx's default is 1 MB: set `client_max_body_size 4m`)
 - Find devices transmits on a port's RS-485 bus. It asks
   you to confirm by typing the port number, and it is refused on ports set to listen-only.
 
+## CMM366A
+
+A CMM366A (the open firmware in `cmm366a/`) is added and found like a gateway, with its web
+password. It shows in Units, Backups and Firmware, and has a tab of its own, **CMM366A**. The tab
+shows only while a CMM366A unit is known. Ports and Devices leave these units out: the CMM366A
+has one controller line, not Stopbit ports, and no devices.
+
+The CMM366A tab has one card per unit:
+
+- **Status**, refreshed every 10 seconds while the tab is shown: whether the controller answers,
+  the gateway's counts, the Modbus TCP clients, WiFi, MQTT, the relay and inputs, and USB power.
+  This works without a key.
+- **Settings**, the 17 the unit takes over the network, in five groups: Controller line, Write
+  access, MQTT, Polling, and Relay, inputs and USB. A change is held until you press Review
+  changes, which shows each line before and after. Apply sends them in one request, and the
+  unit takes all of them or none: a refused line changes nothing, and the unit's reason is shown.
+  Editing needs the unit's key.
+- **MQTT password**: its own box and Change password button. The browser encrypts the password
+  for the app, the app encrypts it again for the unit, and it is never stored or shown, not even
+  in the review.
+- **Backups** work as for a gateway. A CMM366A backup can also be restored to another CMM366A,
+  which is how to swap a board: Restore asks which unit to send it to. A gateway's backup goes
+  back to the same unit only. The MQTT password is not in a backup and stays the target unit's
+  own. Keep the old unit in the Manager's list until its backup has been restored to the new one:
+  the Backups tab lists the backups of known units.
+- **Firmware**: see Firmware below.
+
+These stay on the unit:
+
+- WiFi, the HTTP and Modbus TCP ports, and the module's baud rate: set over USB.
+- The web password: set over USB with `webpass` (`cmm366a/tools/console.py`). A unit without one
+  says so on Units.
+- Switching the relay. It may be wired to the generator, so the Manager shows it and never
+  switches it: use the unit's own page or Home Assistant.
+- The factory file (the loader): over USB DFU with `tools/flash_dfu.sh`.
+
 ## Firmware
 
-The app installs application images only, chosen by board (N540 or N580). It never takes or
+The app installs application images only, chosen by board (N540, N580 or CMM366A). It never takes or
 holds an update key, because that would hand it loader-level control too. A unit that has an
 update key shows a warning before an install: the file must come from a build made with your
 key, or `tools/n540.py update` stops working for that unit. Loader updates are not done from
 here: they need the update key, so use `tools/n540.py` (see the main README). A unit started in
 its loader is not updated from here either, for the same reason.
+
+For a CMM366A, the library takes only the update file, `cmm366a-update.bin`, which holds both
+slots' images. A one-slot image or the factory file is refused, and the message names the right
+file. An install goes to the slot that is not running and is confirmed like a gateway's;
+rollback goes back to the other slot. Installs and rollbacks are refused while the relay is on,
+because the restart would release it.
 
 The library holds each version once: uploading a version it has with different contents is
 refused (delete the old one first); uploading the same file again changes nothing.

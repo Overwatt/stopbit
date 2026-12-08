@@ -153,8 +153,8 @@ that may stop the generator. Switch the relay off first. It is also refused whil
 image is on trial (confirm it or roll back first), while another update is under way, and while
 a restart is pending.
 
-The Manager does not yet manage CMM366A units: it refuses their images ("the Manager does not
-manage CMM366A units yet; use cmm366a/tools/update.py"). It will in a later part.
+The Stopbit Manager manages CMM366A units too: it installs the update file, confirms it and rolls
+back, with the same refusals. See the CMM366A section of [manager/README.md](../manager/README.md).
 
 ### How the unit keeps from failing
 
