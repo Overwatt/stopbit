@@ -313,15 +313,18 @@ class CmmApi(Base):
             u.settings["relay_control"], u.relay_on = "on", True
         for to in (None, self.n.host):
             body = {"host": self.m.host, "name": name, **({"to": to} if to else {})}
-            for route in ("diff", "restore"):
-                st, r = self.c.call("/api/backups/" + route, body)
-                self.assertEqual((st, r.get("error")), (409, self.RELAY), (route, to))
-                self.assertNotIn("job", r)
+            st, r = self.c.call("/api/backups/diff", body)          # the comparison still shows, with the reason
+            self.assertEqual((st, r.get("refused")), (200, self.RELAY), to)
+            self.assertIn({"key": "relay_control", "before": "on", "after": "off"}, r["diff"])
+            st, r = self.c.call("/api/backups/restore", body)
+            self.assertEqual((st, r.get("error")), (409, self.RELAY), to)
+            self.assertNotIn("job", r)
         self.assertEqual((self.configs(self.m), self.configs(self.n)), ([], []))
         self.assertTrue(self.m.relay_on and self.n.relay_on)
         self.n.relay_on = False                                      # allowed once the relay is off
-        self.assertEqual(self.c.call("/api/backups/diff", {"host": self.m.host, "name": name, "to": self.n.host})[1]["diff"],
-                         [{"key": "relay_control", "before": "on", "after": "off"}])
+        r = self.c.call("/api/backups/diff", {"host": self.m.host, "name": name, "to": self.n.host})[1]
+        self.assertEqual(r["diff"], [{"key": "relay_control", "before": "on", "after": "off"}])
+        self.assertNotIn("refused", r)
         j = wait_job(self.c, self.restore(self.m, name, self.n.host)[1]["job"])
         self.assertEqual((j["state"], self.n.settings["relay_control"]), ("done", "off"), j)
     def test_relay_switched_on_before_the_restore_sends(self):

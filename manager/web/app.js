@@ -283,11 +283,12 @@ async function review(box, o) {
   let r;
   try { r = await o.preview(); }
   catch (e) { return fill(box, o.title ? h("h4", {}, o.title) : null, h("p", {class: "msg bad"}, e.message), h("div", {class: "acts"}, cancel)); }
-  const go = h("button", {type: "button", class: "primary", disabled: !r.diff.length}, o.applyText || "Apply");
+  const go = h("button", {type: "button", class: "primary", disabled: !r.diff.length || !!r.refused}, o.applyText || "Apply");
   const out = h("div", {class: "job"});
   fill(box, o.title ? h("h4", {}, o.title) : null,
     r.diff.length ? diffTable(r.diff, o.after) : h("p", {}, "Nothing to change: the unit already has these settings."),
     r.unknown && r.unknown.length ? h("p", {class: "note warn"}, "Not known to the unit, so left out: " + r.unknown.join(", ")) : null,
+    r.refused ? h("p", {class: "note bad"}, r.refused) : null,
     o.note || null, h("div", {class: "acts"}, go, cancel), out);
   go.onclick = async () => {
     go.disabled = cancel.disabled = true;
@@ -1116,6 +1117,7 @@ async function compareBackup(u, b) {
     bPanel(u, h("h4", {}, "The backup of " + b.when + " against " + u.host + " now"),
       r.diff.length ? diffTable(r.diff, "In the backup") : h("p", {}, "The same: the unit has every setting in this backup."),
       r.unknown.length ? h("p", {class: "note warn"}, "In the backup but not known to the unit now (a restore leaves them out): " + r.unknown.join(", ")) : null,
+      r.refused ? h("p", {class: "note warn"}, "A restore of this backup is refused now. " + r.refused) : null,
       close);
   } catch (e) { bPanel(u, h("p", {class: "msg bad"}, e.message), close); }
 }

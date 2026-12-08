@@ -208,9 +208,15 @@ def r_diff(ctx, req):
     board = _board(ctx, target)
     cur = dev_fields(_cfg(ctx, target, 0), board)
     lines, unknown = restore_lines(cur, text, board)
+    out = {"diff": S.diff(cur, lines), "unknown": unknown}
     if is_cmm(board):
-        relay_guard(ctx, target, cur, lines)                # the review shows a restore that would be refused
-    return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
+        try:                                    # the comparison still shows; the review names why a restore is refused
+            relay_guard(ctx, target, cur, lines)
+        except ApiError as e:
+            if e.status != 409:
+                raise
+            out["refused"] = e.message
+    return 200, out
 
 
 def restored(current, lines):
