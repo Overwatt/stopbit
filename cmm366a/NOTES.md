@@ -776,7 +776,8 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
 **The loader's rules**
 
 - At every start: a DFU request in register 2 is cleared and the ROM bootloader started first.
-  Then it sets the clocks to 120 MHz (so a check takes about 0.15 s), picks a slot, writes the
+  Then it sets the clocks to 120 MHz (so checking both slots is quick: 81 ms from reset to the
+  app's clock, measured 2026-12-07), picks a slot, writes the
   flag the choice needs, writes register 4, starts the watchdog at its longest timeout (about
   32 s), resets the clocks, turns off SysTick, points `VTOR` at the slot and jumps.
 - Intact: the record is sound, the identity block matches (magic, link address, size), and the
@@ -830,24 +831,51 @@ repository's top `docs/`). Built and tested on the host; the board tests below a
 
 Slot B's erase (two of the 128 KB sectors, plus the 16 KB record sector) should take about 2 to
 4.5 s at the worst, hence "about 2 s, at most about 5 s" for `/install/begin`. Measured on the
-board: not measured yet.
+board (2026-12-07, the whole `/install/begin` request): slot B 2.4 s, slot A 2.0 to 2.1 s.
 
-**What the board tests are to measure** (each flash with the user's go; none done yet)
+**The board tests** (2026-12-07, build 27d58f8, every flash with the user's go; port 502, the
+page and `/status` probed every 2 s throughout). All passed.
 
-1. The factory file over USB. The settings, the web password and the boot count must be kept.
-2. `update.py` to slot B, then confirm. Record the erase time (`/install/begin`), the upload
-   time, and the serial overrun counts (must stay 0), with the port 502 and page probes running
-   throughout. Erase and upload times: not measured yet. Overrun counts: not measured yet.
-3. `update.py` back to slot A.
-4. A rollback.
-5. An install with `--no-confirm`: the unit restarts itself 3 minutes after each start, and
-   after 3 starts runs the old slot (about 10 minutes, with no one touching it).
-6. A test build (`-DFW_TEST_HANG=ON`, its version ending in `-hang`) hung with the console
-   `hang`, right after it starts: back to the old slot after its 3 attempts.
-7. The crash limit: a confirmed image made to hang 5 times in a row within 30 s is dropped, and
-   the other slot starts.
-8. An upload cut off part way, then a restart: the old image runs.
-9. The loader's time from reset to the app: not measured yet.
+1. The factory file over USB, over the pre-loader firmware: written in 17 s. The settings (the
+   hash of `show`), the web password (a signed request was accepted) and the boot count (37,
+   then 38) were kept. Slot A confirmed, start normal. Register 3 still held a value from the
+   old firmware, so that first start reported 1063 crashes. That did no harm, as slot B was
+   empty, and the count went to 0 after 30 s up. Option bytes, read over DFU: RDP level 0, no
+   sector write-protected, software watchdog, brown-out reset at level 3 (about 2.7 V).
+2. `update.py` to slot B, then confirm. `/install/begin` (erase) 2.4 s; `/install` (105 KB) 3.4
+   s; 23 s in all, with the restart and the confirm. The page, `/status` and port 502 answered
+   during the erase and the upload.
+3. `update.py` back to slot A: erase 2.1 s, upload 2.9 s. The console's `status`, read every
+   0.7 s over USB, showed no new module serial error and no command or send error from the erase
+   to the restart (the console itself paused about 2.5 s during the erase, as USB is held off).
+   The app was up 1 s after the console went away; WiFi and both servers were back 9 to 13 s
+   after the restart.
+4. A rollback: slot A dropped, slot B started normally.
+5. `--no-confirm`: the unit restarted itself every 181 s, one attempt per start, and the fourth
+   start ran slot B (9 min 22 s, no one touching it).
+6. The `-hang` build installed with `--no-confirm` and hung by `hang` at each of its 3 starts:
+   slot B started normally after the third.
+7. The crash limit: the `-hang` build installed and confirmed, then hung 5 starts in a row each
+   within 30 s of starting. The next start dropped it and ran slot B (start: fallback). A hang
+   after 30 s up doesn't count, as the app has set the count to 0 by then.
+8. An upload cut off after 48 KB: slot A empty, slot B still running; after a restart slot B
+   started normally.
+9. Reset to the app's clock: 81 ms, three times, both slots intact (`reset` on the console,
+   then `/status`'s `uptime_ms` with a 30 ms round trip).
+
+Seen during the tests, not explained yet:
+
+- Two installs in a row, 2 to 4 minutes after test 6's watchdog restarts, failed. Each time
+  `/install/begin` had erased the spare slot and then `/install` was reset 0.12 s in (`dropped`
+  went up by one). Between them, a signed `/api/check` got no answer for 60 s (`send errors`
+  went up by one). Both failures were safe: the spare slot was left empty and the running image
+  ran on. Running `update.py` again then worked, and 12 more 105 KB POSTs and 2 installs after
+  that were fine. If it happens again, the debug build's `modlog` should show the module's
+  events.
+- About 1 probe round in 30 while the unit was simply running: `/status` took more than 4 s.
+  Earlier builds showed the same (a few `/api/status` replies of about 100 over 2 s, the module
+  slow to send during MQTT traffic). Port 502 sometimes took more than 3 s, as there is no
+  controller on RS485 (each request waits out the 1 s timeout) and another client polls 502.
 
 ## Still unknown
 
