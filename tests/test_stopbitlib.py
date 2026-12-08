@@ -52,6 +52,11 @@ class T(unittest.TestCase):
     def test_error_text(self):
         e = sb.GatewayError("POST /x: 401 bad auth", 401)
         self.assertEqual((str(e), e.status), ("POST /x: 401 bad auth", 401))
+    def test_error_text_reads_json_replies(self):
+        self.assertEqual(sb.error_text(b'{"ok":false,"error":"line 3: bad"}'), "line 3: bad")
+        self.assertEqual(sb.error_text(b"Bad request\n"), "Bad request")
+        self.assertEqual(sb.error_text(b'{"ok":false}'), '{"ok":false}')
+        self.assertEqual(sb.error_text(b'{"error":5}'), '{"error":5}')
     def test_cmm_identity_and_split(self):
         a, b = cmm_img(0x0800C000, 2048), cmm_img(0x08040000, 2052)
         self.assertEqual(sb.image_identity(a + b), {"board": "cmm366a", "kind": "app", "version": "v-1"})
@@ -86,6 +91,9 @@ class Flow(unittest.TestCase):
     def test_get_non200(self):
         with self.assertRaises(sb.GatewayError) as c: Stub([(503, b"busy\n")]).get("/x")
         self.assertEqual((str(c.exception), c.exception.status), ("GET /x: 503 busy", 503))
+    def test_json_error_body_in_message(self):
+        with self.assertRaises(sb.GatewayError) as c: Stub([(400, b'{"ok":false,"error":"nope"}')]).get("/x")
+        self.assertEqual((str(c.exception), c.exception.status), ("GET /x: 400 nope", 400))
     def test_auth_no_key(self):
         d = Stub([], key=None)
         with self.assertRaises(sb.GatewayError) as c: d.auth("POST", "/x")

@@ -18,6 +18,19 @@ class GatewayError(Exception):
         self.status = status
 
 
+def error_text(data):
+    """A unit's error reply as text: the `error` of a JSON object reply (the CMM366A's), else the
+    reply as it is (a gateway sends plain text)."""
+    text = data.decode(errors="replace").strip()
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(obj, dict) and isinstance(obj.get("error"), str):
+        return obj["error"]
+    return text
+
+
 def derive(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS)
 
@@ -62,7 +75,7 @@ class Device:
     def get(self, path, timeout=10, limit=None):
         st, data = self.raw("GET", path, timeout=timeout, **({} if limit is None else {"limit": limit}))
         if st != 200:
-            raise GatewayError(f"GET {path}: {st} {data.decode(errors='replace').strip()}", st)
+            raise GatewayError(f"GET {path}: {st} {error_text(data)}", st)
         return data
 
     def get_json(self, path, timeout=10, limit=None):
@@ -83,7 +96,7 @@ class Device:
             hdr["Content-Length"] = str(len(body))
         st, data = self.raw(method, path, body, hdr, timeout)
         if st != 200:
-            raise GatewayError(f"{method} {path}: {st} {data.decode(errors='replace').strip()}", st)
+            raise GatewayError(f"{method} {path}: {st} {error_text(data)}", st)
         return data
 
 

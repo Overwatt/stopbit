@@ -16,10 +16,23 @@ from .store import StoreError
 ONLINE_S = 90
 LOGIN_S = 3600              # /api/login: read at a scan or add, after a key change, then at most hourly
 PROBE_MAX = 16 * 1024       # bytes of a probe's reply read at most (a scan reads whatever answers)
-BOARDS = ("n540", "n580")
+GATEWAYS = ("n540", "n580")
+BOARDS = GATEWAYS + ("cmm366a",)
 NO_PASSWORD = ("this unit has no web password yet: set one on its own page or with "
                "tools/n540.py HOST passwd")
+NO_PASSWORD_CMM = ("this unit has no web password yet: set one over USB with webpass "
+                   "(cmm366a/tools/console.py)")
 NETWORK_ERRORS = (OSError, sb.GatewayError, ValueError)
+
+
+def is_cmm(rec_or_board):
+    """True for a unit record, or a board name, of the CMM366A."""
+    b = rec_or_board.get("board") if isinstance(rec_or_board, dict) else rec_or_board
+    return b == "cmm366a"
+
+
+def no_password(board):
+    return NO_PASSWORD_CMM if is_cmm(board) else NO_PASSWORD
 
 
 NAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
@@ -150,6 +163,8 @@ class Units:
             rec = {"host": st["host"], "addr": addr, "mac": st["mac"], "version": st["version"],
                    "slot": st["running_slot"], "boots": st.get("boots"), "mode": st["mode"],
                    "uptime_ms": st.get("uptime_ms"), "seen": time.time()}
+            if isinstance(st.get("start"), str):
+                rec["start"] = st["start"]
             if login:
                 try:
                     rec.update(login_fields(d.get_json("/api/login", timeout=timeout, limit=PROBE_MAX)))
@@ -332,7 +347,9 @@ class Units:
                 self._login_at[host] = time.monotonic()
                 self._save()
         if not fields["password_set"]:
-            raise ApiError(409, NO_PASSWORD)
+            with self.reg:
+                board = self.units.get(host, {}).get("board")
+            raise ApiError(409, no_password(board))
         if not isinstance(lg.get("salt"), str):
             raise ApiError(502, f"{host} sent a login reply the manager cannot read")
         return lg["salt"]

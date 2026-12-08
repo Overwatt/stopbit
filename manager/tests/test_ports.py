@@ -1,6 +1,7 @@
 import time, unittest
 import paths  # noqa: F401
 from test_units import Base
+from fakecmm import FakeCmm
 
 def wait_job(c, jid, tries=100):
     for _ in range(tries):
@@ -194,3 +195,24 @@ class Jobs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WithCmm(Base):
+    def setUp(self):
+        super().setUp()
+        self.m = FakeCmm().__enter__()
+        self.addCleanup(self.m.__exit__, None, None, None)
+        self.c.call("/api/units/scan"); self.ctx.units.scan([self.m.addr])
+        self.add_key(self.a, "pw-unit"); self.assertEqual(self.add_key(self.m, "pw-unit")[0], 200)
+        del self.m.posts[:]                 # the key check is the one signed POST so far
+    def test_no_ports_row_for_it(self):
+        hosts = [u["host"] for u in self.c.call("/api/ports")[1]["units"]]
+        self.assertIn(self.a.host, hosts); self.assertNotIn(self.m.host, hosts)
+    def test_devices_routes_refuse_it(self):
+        s = {"dev1.profile": "eg4-bms"}
+        for path, body in (("/api/devices", {}), ("/api/devices/preview", {"set": s}),
+                           ("/api/devices/apply", {"set": s}),
+                           ("/api/devices/find", {"port": 1, "confirm": 1, "profile": "eg4-bms"})):
+            st, r = self.c.call(path, {"host": self.m.host, **body})
+            self.assertEqual((st, r["error"]), (400, "a CMM366A has no devices"), path)
+        self.assertEqual(self.m.posts, [])

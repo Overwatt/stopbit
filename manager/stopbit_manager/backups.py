@@ -13,6 +13,7 @@ from . import settings as S
 from .jobs import Failed
 from .ports import _cfg, _host, _int
 from .server import ApiError, route
+from .units import GATEWAYS
 
 NAME = re.compile(r"\d{4}-\d\d-\d\dT\d{6}\.txt")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -26,9 +27,19 @@ def _strip(text):
     return [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
 
 
-def restore_lines(current, backup_text):
+def dev_fields(cfg, board):
+    """cfg with the device fields a gateway can add; a CMM366A has none. An unknown board is a gateway."""
+    return cfg if board not in (None, *GATEWAYS) else S.with_dev_fields(cfg)
+
+
+def _board(ctx, host):
+    with ctx.units.reg:
+        return ctx.units.units.get(host, {}).get("board")
+
+
+def restore_lines(current, backup_text, board=None):
     """(lines that make `current` like the backup, backup keys the unit no longer knows)."""
-    cur = S.with_dev_fields(current)
+    cur = dev_fields(current, board)
     want = S.parse(backup_text)
     known = {k: v for k, v in want.items() if k in cur}
     return S.changes(cur, known), [k for k in want if k not in cur]
@@ -175,8 +186,9 @@ def r_get(ctx, req):
 def r_diff(ctx, req):
     host = _host(req)
     text = ctx.backups.read(host, _name(req))
-    cur = S.with_dev_fields(_cfg(ctx, host, 0))
-    lines, unknown = restore_lines(cur, text)
+    board = _board(ctx, host)
+    cur = dev_fields(_cfg(ctx, host, 0), board)
+    lines, unknown = restore_lines(cur, text, board)
     return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
 
 
@@ -254,7 +266,7 @@ def r_restore(ctx, req):
     def run(job):
         with ctx.units.session(host) as d:
             cur = _cfg(ctx, host, 0)
-            lines, unknown = restore_lines(cur, text)
+            lines, unknown = restore_lines(cur, text, _board(ctx, host))
             job.step(f"sending {len(lines)} lines to {host}" + (f" ({len(unknown)} unknown, skipped)" if unknown else ""))
             pending = False
             if lines:
@@ -283,7 +295,7 @@ def _copy_args(req):
 
 
 def _copy_lines(ctx, fh, fp, th, tp, dev):
-    src, dst = _cfg(ctx, fh, 0), S.with_dev_fields(_cfg(ctx, th, 0))
+    src, dst = _cfg(ctx, fh, 0), dev_fields(_cfg(ctx, th, 0), _board(ctx, th))
     if not any(k.startswith(f"port{fp}.") for k in src):
         raise ApiError(400, f"{fh} has no port {fp}")
     if not any(k.startswith(f"port{tp}.") for k in dst):

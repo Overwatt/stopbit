@@ -8,7 +8,7 @@ import stopbitlib as sb
 
 from .jobs import Failed
 from .server import ApiError, route
-from .units import BOARDS
+from .units import GATEWAYS
 
 MAX_IMAGE = 2 * 1024 * 1024
 VERSION = re.compile(r"[\w.+-]{1,24}", re.ASCII)
@@ -26,7 +26,7 @@ def _version(v):
 
 
 def _board(b):
-    if not isinstance(b, str) or b not in BOARDS:
+    if not isinstance(b, str) or b not in GATEWAYS:
         raise ApiError(400, "board must be n540 or n580")
     return b
 
@@ -52,7 +52,7 @@ class Firmware:
         ident = sb.image_identity(img)
         if ident["kind"] == "app" and ident["board"] == "cmm366a":
             raise ApiError(400, NOT_CMM)
-        if ident["kind"] != "app" or ident["board"] not in BOARDS:
+        if ident["kind"] != "app" or ident["board"] not in GATEWAYS:
             raise ApiError(400, NOT_APP)
         if len(img) > MAX_IMAGE:
             raise ApiError(400, "image is larger than 2 MiB")
@@ -84,7 +84,7 @@ class Firmware:
 
     def library(self):
         out = {}
-        for board in BOARDS:
+        for board in GATEWAYS:
             d = self.store.path("firmware", board)
             items = []
             try:

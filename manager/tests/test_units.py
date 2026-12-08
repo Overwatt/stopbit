@@ -2,6 +2,7 @@ import json, pathlib, tempfile, unittest
 import paths  # noqa: F401
 import stopbitlib as sb
 from fakeunit import FakeUnit
+from fakecmm import FakeCmm
 from stopbit_manager import units as U
 from stopbit_manager.store import Store, StoreError
 from test_auth import start
@@ -17,6 +18,12 @@ class Pure(unittest.TestCase):
         self.assertTrue(U.identify({"mode": "app", "version": "v", "host": "h", "mac": "m", "running_slot": 0}))
         self.assertFalse(U.identify({"mode": "app"}))
         self.assertEqual((U.board_of("n580-abc123"), U.board_of("pump")), ("n580", None))
+    def test_cmm_board(self):
+        self.assertEqual(U.BOARDS, ("n540", "n580", "cmm366a"))
+        self.assertEqual(U.GATEWAYS, ("n540", "n580"))
+        self.assertEqual(U.board_of("cmm366a-0a1b2c"), "cmm366a")
+        self.assertTrue(U.is_cmm("cmm366a") and U.is_cmm({"board": "cmm366a"}))
+        self.assertFalse(U.is_cmm("n540") or U.is_cmm({"board": None}) or U.is_cmm({}))
     def test_expand_limits_and_names(self):
         import time
         t = time.time()
@@ -311,3 +318,39 @@ class Reads(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WithCmm(Base):
+    def setUp(self):
+        super().setUp()
+        self.m = FakeCmm().__enter__()
+        self.addCleanup(self.m.__exit__, None, None, None)
+    def rows(self):
+        return {u["host"]: u for u in self.ctx.units.list()}
+    def test_scan_lists_it_with_board_and_start(self):
+        self.assertEqual(self.c.call("/api/units/scan")[1], {"found": 2})
+        self.ctx.units.scan([self.m.addr])
+        r = self.rows()[self.m.host]
+        self.assertEqual((r["board"], r["update_key"], r["start"]), ("cmm366a", False, "normal"))
+        self.assertNotIn("start", self.rows()[self.a.host])
+    def test_key_right_and_wrong_password(self):
+        self.ctx.units.scan([self.m.addr])
+        st, r = self.add_key(self.m, "wrong")
+        self.assertEqual((st, r["error"]), (400, "that password is not this unit's"))
+        self.assertEqual(self.add_key(self.m, "pw-unit")[0], 200)
+        self.assertEqual(self.rows()[self.m.host]["key_state"], "ok")
+    def test_no_password_text_by_board(self):
+        self.c.call("/api/units/scan"); self.ctx.units.scan([self.m.addr])
+        self.m.password_set = False
+        st, r = self.c.call("/api/units/salt", {"host": self.m.host})
+        self.assertEqual((st, r["error"]), (409, "this unit has no web password yet: set one over USB "
+                                                 "with webpass (cmm366a/tools/console.py)"))
+        self.a.password_set = False
+        st, r = self.c.call("/api/units/salt", {"host": self.a.host})
+        self.assertEqual((st, r["error"]), (409, U.no_password("n540")))
+        self.assertIn("tools/n540.py", r["error"])
+    def test_renamed_unit_still_a_cmm(self):
+        m = FakeCmm(host="genset-shed").__enter__()
+        self.addCleanup(m.__exit__, None, None, None)
+        self.ctx.units.scan([m.addr])
+        self.assertEqual(self.rows()["genset-shed"]["board"], "cmm366a")

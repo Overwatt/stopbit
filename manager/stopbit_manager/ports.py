@@ -8,6 +8,7 @@ import stopbitlib as sb
 
 from . import settings as S
 from .server import ApiError, route
+from .units import is_cmm
 
 CACHE_S = 5
 FIND_CACHE_S = 1        # while a unit runs a device search, /api/devices is read at most 1 s old
@@ -35,6 +36,14 @@ def _cfg(ctx, host, cache_s=CACHE_S):
 _with_dev_fields = S.with_dev_fields
 
 
+def _gateway(ctx, host):
+    """Devices belong to the gateways: a CMM366A has none."""
+    with ctx.units.reg:
+        u = ctx.units.units.get(host)
+    if u is not None and is_cmm(u):
+        raise ApiError(400, "a CMM366A has no devices")
+
+
 def _want(req, only):
     want = req.json.get("set")
     if not isinstance(want, dict) or not want:
@@ -60,6 +69,8 @@ def _lines(cfg, want):
 
 def _preview(ctx, req, only, devices=False):
     host = _host(req)
+    if devices:
+        _gateway(ctx, host)
     want = _want(req, only)
     cfg = _cfg(ctx, host, 0)
     cfg = _with_dev_fields(cfg) if devices else cfg
@@ -69,6 +80,8 @@ def _preview(ctx, req, only, devices=False):
 
 def _apply(ctx, req, only, title, devices=False):
     host = _host(req)
+    if devices:
+        _gateway(ctx, host)
     want = _want(req, only)
     cfg = _cfg(ctx, host, 0)
     _lines(_with_dev_fields(cfg) if devices else cfg, want)     # refuse bad keys before a job exists
@@ -115,7 +128,7 @@ def r_ports(ctx, req):
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             return {**row, "error": f"could not read {u['host']}: {type(e).__name__}"}
-    units = ctx.units.list()
+    units = [u for u in ctx.units.list() if not is_cmm(u)]
     with ThreadPoolExecutor(max_workers=8) as ex:
         return 200, {"units": list(ex.map(one, units))}
 
@@ -138,6 +151,7 @@ def _searching(obj):
 @route("/api/devices")
 def r_devices(ctx, req):
     host = _host(req)
+    _gateway(ctx, host)
     obj = ctx.units.get_json(host, "/api/devices", cache_s=CACHE_S)     # an apply or a find forgets it
     if _searching(obj):                     # the page follows a search: keep its progress moving
         obj = ctx.units.get_json(host, "/api/devices", cache_s=FIND_CACHE_S)
@@ -169,6 +183,7 @@ def _int(v, name, required=True):
 def r_find(ctx, req):
     j = req.json
     host = _host(req)
+    _gateway(ctx, host)
     port = _int(j.get("port"), "port")
     if _int(j.get("confirm"), "confirm") != port:
         raise ApiError(400, "confirm the port")
