@@ -13,7 +13,7 @@ from . import settings as S
 from .jobs import Failed
 from .ports import _cfg, _host, _int
 from .server import ApiError, route
-from .units import GATEWAYS
+from .units import GATEWAYS, is_cmm
 
 NAME = re.compile(r"\d{4}-\d\d-\d\dT\d{6}\.txt")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -182,12 +182,30 @@ def r_get(ctx, req):
     return 200, {"text": ctx.backups.read(_host(req), _name(req))}
 
 
+def _target(ctx, req, host):
+    """The unit a backup of `host` is restored to: `to` when given, else `host`. A CMM366A's settings
+    hold no identity, so its backup may go to another CMM366A; a gateway's holds its own address."""
+    to = req.json.get("to")
+    if to is None or to == host:
+        return host
+    if not isinstance(to, str) or not to:
+        raise ApiError(400, "bad target name")
+    with ctx.units.reg:
+        known = to in ctx.units.units
+    if not known:
+        raise ApiError(404, f"unknown unit {to}")
+    if not (is_cmm(_board(ctx, host)) and is_cmm(_board(ctx, to))):
+        raise ApiError(400, "a gateway's backup goes back to the same unit only")
+    return to
+
+
 @route("/api/backups/diff")
 def r_diff(ctx, req):
     host = _host(req)
     text = ctx.backups.read(host, _name(req))
-    board = _board(ctx, host)
-    cur = dev_fields(_cfg(ctx, host, 0), board)
+    target = _target(ctx, req, host)
+    board = _board(ctx, target)
+    cur = dev_fields(_cfg(ctx, target, 0), board)
     lines, unknown = restore_lines(cur, text, board)
     return 200, {"diff": S.diff(cur, lines), "unknown": unknown}
 
@@ -259,8 +277,9 @@ def _wait_and_keep(ctx, host, d, job, cfg):
 
 @route("/api/backups/restore")
 def r_restore(ctx, req):
-    host, name = _host(req), _name(req)
-    text = ctx.backups.read(host, name)
+    src, name = _host(req), _name(req)
+    text = ctx.backups.read(src, name)                      # from the source's folder
+    host = _target(ctx, req, src)                           # everything else is the target's
     ctx.units.device(host)                                  # a missing key now, not in the job
 
     def run(job):
@@ -277,7 +296,7 @@ def r_restore(ctx, req):
             if pending:
                 _wait_and_keep(ctx, host, d, job, restored(cur, lines))
         job.done({"applied": len(lines), "unknown": unknown})
-    return 200, {"job": ctx.jobs.start(f"Restore {host} from {name}", run)}
+    return 200, {"job": ctx.jobs.start(f"Restore {host} from {name}" if host == src else f"Restore {host} from {src} {name}", run)}
 
 
 def _copy_args(req):

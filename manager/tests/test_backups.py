@@ -225,5 +225,72 @@ class Api(Base):
         r = self.c.call("/api/copy/preview", {"from_host": self.b.host, "from_port": 6, "to_host": self.a.host, "to_port": 3, "devices": True})
         self.assertEqual(r[0], 400); self.assertIn(self.a.host + " has room for 0 more devices", r[1]["error"])
 
+class CmmApi(Base):
+    def setUp(self):
+        super().setUp()
+        from fakecmm import FakeCmm
+        self.m, self.n = FakeCmm().__enter__(), FakeCmm().__enter__()
+        self.addCleanup(self.m.__exit__, None, None, None)
+        self.addCleanup(self.n.__exit__, None, None, None)
+        self.c.call("/api/units/scan")
+        self.ctx.units.scan([self.m.addr, self.n.addr])
+        for u in (self.a, self.b, self.m, self.n):
+            self.add_key(u, "pw-unit")
+    def backup(self, u):
+        self.assertIsNotNone(self.c.call("/api/backups/now", {"host": u.host})[1]["taken"])
+        return self.c.call("/api/backups", {"host": u.host})[1]["backups"][0]["name"]
+    def configs(self, u):
+        return [b for p, b in u.posts if p == "/api/config"]
+    def restore(self, u, name, to=None):
+        body = {"host": u.host, "name": name}
+        if to is not None:
+            body["to"] = to
+        return self.c.call("/api/backups/restore", body)
+    def test_cmm_backup_is_stored_and_restored_to_itself(self):
+        name = self.backup(self.m)
+        self.m.settings["poll_s"] = "30"
+        st, r = self.restore(self.m, name)
+        self.assertEqual(st, 200, r)
+        j = wait_job(self.c, r["job"])
+        self.assertEqual((j["state"], j["result"]), ("done", {"applied": 1, "unknown": []}), j)
+        self.assertEqual(self.configs(self.m), ["poll_s=5"])
+        self.assertEqual(self.m.settings["poll_s"], "5")
+        self.assertNotIn("/api/keep", [p for p, _ in self.m.posts])
+    def test_cmm_backup_to_another_cmm(self):
+        name = self.backup(self.m)
+        self.n.settings["poll_s"] = "30"; self.m.settings["poll_s"] = "60"
+        body = {"host": self.m.host, "name": name, "to": self.n.host}
+        d = self.c.call("/api/backups/diff", body)
+        self.assertEqual(d[0], 200, d)
+        self.assertEqual(d[1]["diff"], [{"key": "poll_s", "before": "30", "after": "5"}])
+        j = wait_job(self.c, self.restore(self.m, name, self.n.host)[1]["job"])
+        self.assertEqual((j["state"], j["result"]), ("done", {"applied": 1, "unknown": []}), j)
+        self.assertEqual(self.n.settings["poll_s"], "5")
+        self.assertEqual((self.m.settings["poll_s"], self.configs(self.m)), ("60", []))
+    def test_to_equal_to_the_source_is_no_to(self):
+        name = self.backup(self.a)
+        self.a.settings["port1.baud"] = "19200"
+        j = wait_job(self.c, self.restore(self.a, name, self.a.host)[1]["job"])
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual(self.c.call("/api/backups/diff", {"host": self.a.host, "name": name, "to": self.a.host})[0], 200)
+    def test_board_rule_and_unknown_target(self):
+        msg = "a gateway's backup goes back to the same unit only"
+        ga, cm = self.backup(self.a), self.backup(self.m)
+        for src, name, to in ((self.a, ga, self.b), (self.m, cm, self.a), (self.a, ga, self.m)):
+            for route in ("diff", "restore"):
+                st, r = self.c.call("/api/backups/" + route, {"host": src.host, "name": name, "to": to.host})
+                self.assertEqual((st, r["error"]), (400, msg), (route, src.host, to.host))
+            self.assertEqual(self.configs(self.m) if src is self.m else [], [])
+        for route in ("diff", "restore"):
+            self.assertEqual(self.c.call("/api/backups/" + route, {"host": self.m.host, "name": cm, "to": "nobody"})[0], 404)
+    def test_target_without_a_key_is_409_before_a_job(self):
+        name = self.backup(self.m)
+        with self.ctx.units.reg:
+            self.ctx.units.keys.pop(self.n.host, None)
+        st, r = self.restore(self.m, name, self.n.host)
+        self.assertEqual(st, 409, r)
+        self.assertNotIn("job", r)
+        self.assertEqual(self.ctx.jobs.list() if hasattr(self.ctx.jobs, "list") else [], [])
+
 if __name__ == "__main__":
     unittest.main()
