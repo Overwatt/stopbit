@@ -891,6 +891,11 @@ Seen during the tests, not explained yet:
 - Since then a new client may take the slot of one quiet for 10 s with nothing waiting (README),
   and `/api/status` counts `turned_away` and `replaced`. The panel now waits 5 s for a reply and
   closes cleanly.
+- On the board (release build of 3f2c723, installed over the network): with the panel polling
+  and 3 clients from one computer (one read each), a 5th client at once was closed
+  (`turned_away` 1); 11 s later another took the slot of the computer's first client, which was
+  closed, and got its reply (`replaced` 1); the panel kept its slot. Closing the computer's
+  clients cleanly freed their slots at once.
 
 ## Still unknown
 
