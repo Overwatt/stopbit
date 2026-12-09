@@ -324,8 +324,12 @@ static void cmd_status(int argc, char **argv) {
     mb_stats_t g;
     uint8_t ncl;
     gateway_stats(&g, &ncl);
-    console_printf("gateway: %u clients; requests %lu, replies %lu, exceptions %lu, timeouts %lu, refused %lu, busy %lu%s\r\n",
-                   ncl, (unsigned long)g.requests, (unsigned long)g.replies, (unsigned long)g.exceptions,
+    uint32_t turned_away, replaced;
+    gateway_counts(&turned_away, &replaced);
+    console_printf("gateway: %u clients (%lu turned away, %lu slots taken from quiet ones); requests %lu, replies %lu, "
+                   "exceptions %lu, timeouts %lu, refused %lu, busy %lu%s\r\n",
+                   ncl, (unsigned long)turned_away, (unsigned long)replaced, (unsigned long)g.requests,
+                   (unsigned long)g.replies, (unsigned long)g.exceptions,
                    (unsigned long)g.timeouts, (unsigned long)g.refused, (unsigned long)g.busy,
                    gateway_alarm() ? "; ALARM: the last 3 requests timed out" : "");
     mqtt_line();

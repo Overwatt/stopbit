@@ -23,6 +23,7 @@ uint32_t board_bkp_read(int i) { return i == BKP_CRASHES ? 2 : 0; }
 bool rng_bytes(uint8_t *d, size_t n) { static uint8_t k; for (size_t i = 0; i < n; i++) d[i] = (uint8_t)(k++ * 37 + 1); return true; }
 settings_save_t settings_save(const cfg_t *c) { (void)c; return SETTINGS_SAVED; }
 void gateway_stats(mb_stats_t *s, uint8_t *n) { memset(s, 0, sizeof *s); *n = 0; }
+void gateway_counts(uint32_t *t, uint32_t *r) { *t = 3; *r = 2; }
 bool gateway_client(int i, uint32_t *ip, bool *w) { (void)i; (void)ip; (void)w; return false; }
 bool gateway_alarm(void) { return false; }
 void gateway_link(uint32_t t, bool *known, bool *online) { (void)t; *known = *online = false; }
@@ -367,6 +368,7 @@ static void t_status(void)
     assert(says(17, "200 OK", "\"running_slot\":0,\"slots\":[{\"valid\":true,\"seq\":1,\"version\":\"old-1\","));
     assert(says(17, "200 OK", "\"crashes\":2,\"start\":\"normal\",\"loader\":\"ldr-1\"}"));
     assert(says(18, "200 OK", "\"host\":\"cmm366a-1d7a95\",\"slot\":0,\"trial\":false,\"serial\":[0,0],"));
+    assert(says(18, "200 OK", "\"busy\":0,\"refused\":0,\"turned_away\":3,\"replaced\":2,\"last_ms\":0,"));
     assert(says(19, "200 OK", "{\"spaces\":2,\"job\":\"idle\",\"percent\":0,\"images\":[{\"version\":\"old-1\","));
 }
 

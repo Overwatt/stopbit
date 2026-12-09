@@ -24,6 +24,7 @@ t relay  -Isrc/app tests/test_relay.c src/app/relay.c src/app/onoff.c
 t inputs -Isrc/app tests/test_inputs.c src/app/inputs.c
 t cmm    -I../src/lib -Isrc/app tests/test_cmm.c src/app/cmm.c src/app/config.c ../src/lib/acl.c ../src/lib/ip4.c
 t hsc941 -I../src/lib -Isrc/app tests/test_hsc941.c src/app/hsc941.c
+t gateway -I../src/lib -Isrc/app -Isrc/hw tests/test_gateway.c src/app/gateway.c src/app/config.c ../src/lib/modbus.c ../src/lib/acl.c ../src/lib/ip4.c
 t poll   -I../src/lib -Isrc/app tests/test_poll.c src/app/poll.c src/app/hsc941.c
 t mqtt_pkt -I../src/lib -Isrc/app tests/test_mqtt_pkt.c src/app/mqtt_pkt.c
 t mqtt   -I../src/lib -Isrc/app tests/test_mqtt.c src/app/mqtt.c src/app/mqtt_pkt.c

@@ -12,7 +12,15 @@
 #include "net.h"
 
 void gateway_init(net_t *net, const cfg_t *cfg);           /* also opens the controller's line */
+/* A client's bytes. A new client with all MB_CLIENTS slots taken takes the slot of one that has
+ * sent nothing for GATEWAY_IDLE_MS and has no request queued or on the line (one from its own
+ * address first, then the one quiet longest), whose connection is closed; with no such slot it
+ * is closed itself. The WiFi module doesn't always report a client's close, so a slot can stay
+ * taken by a client that has gone. */
+#define GATEWAY_IDLE_MS 10000u
 void gateway_data(uint16_t rport, uint32_t ip, const uint8_t *d, size_t n, uint32_t now_ms);
+/* New clients turned away (no slot could be taken), and slots taken from quiet clients. */
+void gateway_counts(uint32_t *turned_away, uint32_t *replaced);
 void gateway_closed(uint16_t rport);
 void gateway_poll(uint32_t now_ms);                        /* the line's bytes in, modbus_poll */
 /* The write list or the line settings changed: re-decide may_write per client, and re-open the

@@ -877,6 +877,21 @@ Seen during the tests, not explained yet:
   slow to send during MQTT traffic). Port 502 sometimes took more than 3 s, as there is no
   controller on RS485 (each request waits out the 1 s timeout) and another client polls 502.
 
+## Gateway client slots held by gone clients (2026-12-08)
+
+- An ESPHome panel polling 502 every 3 s held one connection, yet `/api/status` listed 4 clients,
+  all from its address, and its new connections were closed at once (the 5th-client rule) for
+  about 15 minutes, twice. The panel had been closing its connection after a 1.5 s reply timeout,
+  often while its request was still on the line, and restarting for new firmware.
+- The firmware frees a slot only on the module's `+CIPEVENT:CLIENT,CLOSED`, and frees it correctly
+  then, a close during a request included. So the module didn't report some of those closes. A
+  clean close of an idle connection was reported. The stale slots went by themselves after about
+  15 minutes, with no module restart: the module seems to drop dead connections eventually.
+- `refused` didn't show it: it counts Modbus requests refused, not clients turned away.
+- Since then a new client may take the slot of one quiet for 10 s with nothing waiting (README),
+  and `/api/status` counts `turned_away` and `replaced`. The panel now waits 5 s for a reply and
+  closes cleanly.
+
 ## Still unknown
 
 - Whether the module keeps its TCP servers across a WiFi drop (`STATION_DOWN` then `UP`). After

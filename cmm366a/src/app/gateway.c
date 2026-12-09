@@ -11,7 +11,8 @@ static net_t *gw_net;
 static const cfg_t *gw_cfg;
 static uint32_t line_baud;
 static uint8_t line_format, line_which;
-static struct { bool used; uint16_t rport; uint32_t ip; bool may_write; } cl[MB_CLIENTS];
+static struct { bool used; uint16_t rport; uint32_t ip; bool may_write; uint32_t t_last; } cl[MB_CLIENTS];
+static uint32_t turned_away, replaced;
 static uint32_t seen_timeouts, seen_replies;
 static uint8_t timeouts_in_a_row;
 static uint32_t t_heard;               /* the last reply or timeout seen */
@@ -63,6 +64,7 @@ void gateway_init(net_t *net, const cfg_t *cfg) {
     line_baud = 0;                                           /* forces the first line_init */
     line_settings(cfg);
     memset(cl, 0, sizeof cl);
+    turned_away = replaced = 0;
     seen_timeouts = seen_replies = 0;
     timeouts_in_a_row = 0;
     heard = false;
@@ -74,17 +76,46 @@ static int find(uint16_t rport) {
     return -1;
 }
 
+/* Client i has a request queued or on the line. */
+static bool busy(int i) {
+    for (uint8_t k = 0; k < mb.qn; k++) if (mb.q[k].client == i) return true;
+    return false;
+}
+
+/* The slot a new client from ip may take when all are used (gateway.h), or -1. */
+static int quiet_slot(uint32_t ip, uint32_t now_ms) {
+    int best = -1;
+    bool best_same = false;
+    uint32_t best_quiet = 0;
+    for (int i = 0; i < MB_CLIENTS; i++) {
+        uint32_t quiet = now_ms - cl[i].t_last;
+        if (quiet < GATEWAY_IDLE_MS || busy(i)) continue;
+        bool same = cl[i].ip == ip;
+        if (best < 0 || (same && !best_same) || (same == best_same && quiet > best_quiet)) {
+            best = i; best_same = same; best_quiet = quiet;
+        }
+    }
+    return best;
+}
+
 void gateway_data(uint16_t rport, uint32_t ip, const uint8_t *d, size_t n, uint32_t now_ms) {
     int i = find(rport);
     if (i < 0) {
         for (i = 0; i < MB_CLIENTS && cl[i].used; i++) {}
-        if (i == MB_CLIENTS) { net_close(gw_net, rport); return; }   /* a 5th client */
+        if (i == MB_CLIENTS) {                                  /* all used: a quiet one's, or none */
+            i = quiet_slot(ip, now_ms);
+            if (i < 0) { turned_away++; net_close(gw_net, rport); return; }
+            modbus_close(&mb, i);
+            net_close(gw_net, cl[i].rport);                     /* its close later finds no slot */
+            replaced++;
+        }
         cl[i].used = true;
         cl[i].rport = rport;
         cl[i].ip = ip;
         cl[i].may_write = may_write(ip);
         modbus_open(&mb, i, cl[i].may_write);
     }
+    cl[i].t_last = now_ms;
     if (!modbus_from_client(&mb, i, d, n, now_ms)) {          /* not Modbus TCP */
         modbus_close(&mb, i);
         cl[i].used = false;
@@ -136,6 +167,8 @@ bool gateway_client(int i, uint32_t *ip, bool *w) {
     *w = cl[i].may_write;
     return true;
 }
+
+void gateway_counts(uint32_t *t, uint32_t *r) { *t = turned_away; *r = replaced; }
 
 bool gateway_alarm(void) { return timeouts_in_a_row >= 3; }
 

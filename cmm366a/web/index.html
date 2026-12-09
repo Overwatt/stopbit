@@ -300,7 +300,8 @@ function draw(){
  const nwr=cl.filter(c=>c.write).length;
  $("mb-say").textContent="Listening on port "+(cfg?cfg.mbtcp_port:502)+". "+(cl.length?plural(cl.length,"client is","clients are")+" connected; "+(nwr?nwr+" may write.":"none may write."):"No clients are connected.");
  facts("mb-facts",[["Requests",num(g.requests)],["Replies",num(g.replies)],["Exceptions",num(g.exceptions)],["Timeouts",num(g.timeouts),g.timeouts?"no reply in time":null],
-  ["Busy",num(g.busy),"queue full"],["Refused",num(g.refused),"not allowed"],["Bad frames",num(g.bad)],["Response",g.replies?g.avg_ms+" ms":"–",g.replies?"longest "+g.max_ms+" ms":null]]);
+  ["Busy",num(g.busy),"queue full"],["Refused",num(g.refused),"not allowed"],["Turned away",num(g.turned_away),"all 4 client slots in use"],
+  ["Slots reused",num(g.replaced),"taken from a quiet client"],["Bad frames",num(g.bad)],["Response",g.replies?g.avg_ms+" ms":"–",g.replies?"longest "+g.max_ms+" ms":null]]);
  $("mb-clients").hidden=!cl.length;$("mb-none").hidden=!!cl.length;
  $("mb-clients").tBodies[0].replaceChildren(...cl.map(c=>el("tr",null,el("td",null,c.ip),el("td",{class:c.write?"ok":""},c.write?"Yes":"No"))));
  /* Controller line */
