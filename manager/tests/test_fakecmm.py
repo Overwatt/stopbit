@@ -76,7 +76,8 @@ class Reads(Base):
                                    "wifi", "gw", "clients", "relay", "usb", "inputs", "mqtt"])
         self.assertEqual(list(s["wifi"]), ["state", "rssi", "ip", "restarts"])
         self.assertEqual(list(s["gw"]), ["line", "requests", "replies", "exceptions", "timeouts", "bad", "busy",
-                                         "refused", "last_ms", "max_ms", "avg_ms"])
+                                         "refused", "turned_away", "replaced", "idle_closed", "last_ms", "max_ms",
+                                         "avg_ms"])
         self.assertEqual(list(s["clients"][0]), ["ip", "write"])
         self.assertEqual(list(s["inputs"][0]), ["use", "closed", "active"])
         self.assertEqual(list(s["mqtt"]), ["on", "up", "state", "why", "retry", "broker", "port", "user", "node",
