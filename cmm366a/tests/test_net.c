@@ -839,7 +839,7 @@ static void t_stops_unknown(void)
 {
     up();
     conn(40002);                                       /* connected, says nothing: dropped in 10 s */
-    run(10000 + 10);
+    run(10000 + 10 + 300);                             /* the second stop 300 ms after the first's answer: no CLOSED came */
     EXPECT(cmds(0), "AT+CIPSTOP=1,40002|AT|AT+CIPSTOP=2,40002|AT");
     CHECK(st().dropped == 1 && st().cmd_errors == 0 && st().clients == 0);
 
@@ -912,7 +912,7 @@ static void t_clients(void)
     up();                                              /* 8: garbage first bytes */
     conn(40003); sock(40003, "\x01\x02\x03\x04", 4);
     sock(40003, "\x05\x06\x07\x08", 4);                /* more, while it is being closed: ignored */
-    run(5);
+    run(5 + 300);
     EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT|AT+CIPSTOP=2,40003|AT");   /* unknown kind: both servers */
     CHECK(evcount("data") == 0 && net_kind(&net, 40003) == NET_KIND_UNKNOWN && st().clients == 0);
     CHECK(st().dropped == 1 && st().cmd_errors == 0);
@@ -992,7 +992,7 @@ static void t_full(void)
     run(2);
     CHECK(st().clients == 8 && F.ncmd == 0);
     conn(40009);
-    run(5);
+    run(5 + 300);
     EXPECT(cmds(0), "AT+CIPSTOP=1,40009|AT|AT+CIPSTOP=2,40009|AT");   /* its server unknown: both */
     CHECK(st().clients == 8 && st().dropped == 1);
 }
@@ -1103,6 +1103,34 @@ static void t_send_errors(void)
     CHECK(evcount("power 0") == 0);
     run(1);
     CHECK(evtime("power 0", 1) == (long)F.cmd_t[1] + 5000 && F.ncmd == 2 && st().restarts == 1);
+
+    /* ERROR a second or more after the bytes went: the module could not reach the peer (NOTES,
+     * 2026-12-09), and a second try fails the same way 2 s later while every client waits. The
+     * piece does not go again: its queue goes and the client is closed. */
+    up();
+    http_client(40002);
+    rule("AT+CIPSEND=*", ">", "", 1, 0);
+    CHECK(net_send(&net, 40002, big, 100));
+    run(2);
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,100|P100");
+    run(1000);
+    outs(ERR);
+    run(400);
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,100|P100|AT|AT+CIPSTOP=2,40002|AT");
+    CHECK(st().send_fails == 1 && st().send_errors == 1 && st().restarts == 0 && net_room(&net) == NET_TXBUF - 4);
+    snprintf(cl, sizeof cl, "closed %d 40002", NET_KIND_HTTP);
+    CHECK(evcount(cl) == 1);
+
+    up();                                              /* just under a second: it goes again, as before */
+    http_client(40002);
+    rule("AT+CIPSEND=*", ">", "", 1, 0);
+    CHECK(net_send(&net, 40002, big, 100));
+    run(2);
+    run(990);
+    outs(ERR);
+    run(20);
+    EXPECT(cmds(0), "AT+CIPSEND=2,40002,100|P100|AT|AT+CIPSEND=2,40002,100|P100");
+    CHECK(st().send_fails == 1 && st().send_errors == 0);
 
     /* the client goes while its piece is out: no retry, its queue gone */
     up();
@@ -1346,16 +1374,18 @@ static void t_stops(void)
     EXPECT(cmds(4), "AT+CIPSTOP=1,40003|AT|AT+CIPSTOP=2,40003|AT");
     CHECK(st().cmd_errors == 0 && st().dropped == 2);
 
-    up();                                              /* no answer: off at once (fix 2.6) */
+    up();                                              /* no answer: probed 2 s on and sent once more; again none: off (fix 2.6) */
     rule("AT+CIPSTOP=*", SILENT, 0, 0, 0);
     conn(40003); sock(40003, "\x01\x02\x03\x04", 4);
     run(1);
     EXPECT(cmds(0), "AT+CIPSTOP=1,40003");
-    run(4999);
+    run(2001);
+    EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT|AT+CIPSTOP=1,40003");
+    run(1999);
     CHECK(evcount("power 0") == 0);
     run(1);
-    CHECK(evtime("power 0", 1) == (long)F.cmd_t[0] + 5000 && F.ncmd == 1);
-    CHECK(st().restarts == 1 && st().cmd_errors == 1);
+    CHECK(evtime("power 0", 1) == (long)F.cmd_t[2] + 2000 && F.ncmd == 3);
+    CHECK(st().restarts == 1 && st().cmd_errors == 2);
 
     up();                                              /* 9 to close at once: none lost, each counted once */
     for (uint16_t p = 40001; p <= 40009; p++) { conn(p); sock(p, "\x01\x02\x03\x04", 4); }
@@ -1375,9 +1405,52 @@ static void t_stops(void)
  * waits only for the probe ---- */
 static void t_quiet(void)
 {
+    /* A client's stop: the module says CLOSED some milliseconds after its OK, and a command sent
+     * just then is lost (NOTES, 2026-12-09: the second of two stops, then a module restart). So
+     * the next command waits for that CLOSED, 300 ms at most. */
+    up();
+    mb_client(40001);
+    http_client(40002);
+    net_close(&net, 40002);
+    CHECK(net_send(&net, 40001, MB, sizeof MB));
+    run(3);
+    EXPECT(cmds(0), "AT+CIPSTOP=2,40002|AT");
+    run(200);
+    EXPECT(cmds(0), "AT+CIPSTOP=2,40002|AT");          /* waiting for its CLOSED */
+    gone(40002);
+    run(3);
+    EXPECT(cmds(0), "AT+CIPSTOP=2,40002|AT|AT+CIPSEND=1,40001,12|P12");
+    CHECK(st().cmd_errors == 0 && F.overlap == 0);
+
+    up();                                              /* no CLOSED: 300 ms from the stop's answer */
+    mb_client(40001);
+    http_client(40002);
+    net_close(&net, 40002);
+    CHECK(net_send(&net, 40001, MB, sizeof MB));
+    run(400);
+    EXPECT(cmds(0), "AT+CIPSTOP=2,40002|AT|AT+CIPSEND=1,40001,12|P12");
+    CHECK(F.cmd_t[2] - F.cmd_t[0] == 1 + 300 && F.overlap == 0);
+
+    up();                                              /* a stop the module never answers: probed 2 s on, sent again; no restart */
+    http_client(40002);
+    rule("AT+CIPSTOP=*", SILENT, 0, 1, 0);
+    net_close(&net, 40002);
+    run(2400);
+    EXPECT(cmds(0), "AT+CIPSTOP=2,40002|AT|AT+CIPSTOP=2,40002|AT");
+    CHECK(F.cmd_t[1] - F.cmd_t[0] == 2000 && st().restarts == 0 && st().cmd_errors == 1 && evcount("power 0") == 0);
+
+    up();                                              /* the probe unanswered too: the module restarts */
+    http_client(40002);
+    rule("AT+CIPSTOP=*", SILENT, 0, 0, 0);
+    rule("AT", SILENT, 0, 0, 0);
+    net_close(&net, 40002);
+    run(2000 + 5000 + 10);
+    CHECK(st().restarts == 1 && evcount("power 0") == 1);
+
     up();                                              /* an HTTP close, then a queued Modbus reply */
     mb_client(40001);
     http_client(40002);
+    rule("AT+CIPSTOP=2,*", OK "\r\n+CIPEVENT:CLIENT,CLOSED,192.0.2.19,40002\r\n", 0, 1, 0);   /* CLOSED right after the OK */
     rule_late("AT", OK, 1, 50);                        /* the close's probe: OK 50 ms on */
     net_close(&net, 40002);
     CHECK(net_send(&net, 40001, MB, sizeof MB));
@@ -1418,7 +1491,7 @@ static void t_fair(void)
     mb_client(40001);
     CHECK(net_send(&net, 40001, MB, sizeof MB) && net_send(&net, 40001, MB, sizeof MB));
     for (uint16_t p = 40003; p <= 40006; p++) { conn(p); sock(p, "\x01\x02\x03\x04", 4); }
-    run(50);
+    run(50 + 8 * 300);                                 /* 300 ms after each stop: no CLOSED comes here */
     EXPECT(cmds(0), "AT+CIPSTOP=1,40003|AT|AT+CIPSEND=1,40001,12|P12|AT+CIPSTOP=2,40003|AT|"
                     "AT+CIPSEND=1,40001,12|P12|AT+CIPSTOP=1,40004|AT|AT+CIPSTOP=2,40004|AT|"
                     "AT+CIPSTOP=1,40005|AT|AT+CIPSTOP=2,40005|AT|AT+CIPSTOP=1,40006|AT|AT+CIPSTOP=2,40006|AT");

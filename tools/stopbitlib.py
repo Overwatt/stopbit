@@ -170,27 +170,116 @@ def cmm_split(img):
     return halves
 
 
+# No answer: the request may or may not have reached the unit. A CMM366A's WiFi module now and
+# then cannot send on a connection (cmm366a/NOTES.md): the reply never comes and the connection
+# stays open until the timeout. Only requests that are safe to repeat are asked again.
+NO_ANSWER = (OSError, http.client.HTTPException)
+TRIES = 3
+
+
+def _again(what, ask, tries=TRIES, wait=2.0):
+    for k in range(tries):
+        try:
+            return ask()
+        except NO_ANSWER as e:
+            last = e
+            if k + 1 < tries:
+                time.sleep(wait)
+    raise GatewayError(f"{what}: no answer in {tries} tries ({type(last).__name__}: {last})")
+
+
+def auth_again(d, method, path, body=b"", timeout=15, tries=TRIES):
+    """d.auth, asked again with a new nonce when no answer comes. An answer, good or bad, is
+    final. For requests that may be repeated: /api/check, /install/begin, /confirm."""
+    return _again(f"{method} {path}", lambda: d.auth(method, path, body, timeout=timeout), tries)
+
+
+def get_json_again(d, path, timeout=10, tries=TRIES):
+    return _again(f"GET {path}", lambda: d.get_json(path, timeout=timeout), tries)
+
+
+def _slot_of(out, what):
+    slot = int(out.split(b"slot=")[1].split()[0]) if b"slot=" in out else -1
+    if slot not in (0, 1):
+        raise GatewayError(f"unexpected answer to {what}: {out[:60]!r}")
+    return slot
+
+
+def _cmm_begin(d):
+    """POST /install/begin; returns the slot it erased. After a try with no answer the unit may
+    still be busy with that try's erase: it then answers 409, and is asked again, 3 s apart."""
+    lost = False
+
+    def ask():
+        nonlocal lost
+        try:
+            return d.auth("POST", "/install/begin", b"", timeout=15)
+        except NO_ANSWER:
+            lost = True
+            raise
+
+    for k in range(TRIES + 1):
+        try:
+            return _slot_of(_again("POST /install/begin", ask), "/install/begin")
+        except GatewayError as e:
+            if e.status != 409 or not lost or k == TRIES:
+                raise
+            time.sleep(3)
+
+
+def _cmm_took(d, slot, want):
+    """True: the unit runs the image just sent. False: it answers and does not. None: no answer."""
+    try:
+        st = d.get_json("/status", timeout=5)
+    except NO_ANSWER + (ValueError, GatewayError):
+        return None
+    return st.get("mode") == "app" and st.get("running_slot") == slot and st.get("version") == want
+
+
 def install_app(d, img, timeout=150):
     """Installs img into the unit's spare slot; returns the slot. A CMM366A first erases the slot
-    (/install/begin, which names it), then takes the half of the update file linked for it."""
-    if image_identity(img)["board"] == "cmm366a":
-        halves = cmm_split(img)
-        out = d.auth("POST", "/install/begin", b"", timeout=60)
-        slot = int(out.split(b"slot=")[1].split()[0]) if b"slot=" in out else -1
-        if slot not in (0, 1):
-            raise GatewayError(f"unexpected answer to /install/begin: {out[:60]!r}")
-        img = halves[slot]
-    return int(d.auth("POST", "/install", img, timeout=timeout).split(b"slot=")[1].split()[0])
+    (/install/begin, which names it), then takes the half of the update file linked for it. When
+    it gives no answer to the image, it may have taken it and be restarting, or be dropping a cut
+    one (for up to 30 s): its /status says which, and a cut image is sent once more."""
+    if image_identity(img)["board"] != "cmm366a":
+        return int(d.auth("POST", "/install", img, timeout=timeout).split(b"slot=")[1].split()[0])
+    halves, want = cmm_split(img), image_identity(img)["version"]
+    slot = _cmm_begin(d)
+    for attempt in (1, 2):
+        try:
+            nonce = _again("GET /nonce", d.nonce)
+            return _slot_of(d.auth("POST", "/install", halves[slot], nonce=nonce, timeout=timeout), "/install")
+        except NO_ANSWER as e:
+            lost = f"{type(e).__name__}: {e}"
+        ready = False
+        for k in range(15):                               # up to about 45 s
+            took = _cmm_took(d, slot, want)
+            if took:
+                return slot                               # it took the image: only the answer was lost
+            if took is False and attempt == 2:
+                break
+            if took is False:                             # the old image answers: ready for the image again?
+                try:
+                    slot = _slot_of(auth_again(d, "POST", "/install/begin"), "/install/begin")
+                    ready = True
+                    break
+                except GatewayError as e:
+                    if e.status != 409:
+                        raise
+            time.sleep(3)
+        if not ready:
+            break
+    raise GatewayError(f"POST /install: no answer to the image, {'twice' if attempt == 2 else 'and the unit did not get ready for it again'} ({lost})")
 
 
 def confirm_started(d, want, slot, before):
     """Wait for the image just installed, then keep it."""
-    s = wait_back(d, boots=before)
+    s = wait_back(d, 75, boots=before)                    # a unit's WiFi module may need a second start
     # The version alone can't tell a rollback apart from success; the slot can.
     if s["mode"] != "app" or s["running_slot"] != slot or s["version"] != want:
         raise GatewayError(f"new image did not come up (rolled back: now {s['mode']} "
                            f"{s['version']} slot {s['running_slot']}, wanted slot {slot}); not confirmed")
-    d.auth("POST", "/confirm")
+    auth_again(d, "POST", "/confirm")
     return s
 
 

@@ -27,11 +27,11 @@ def password(path):
 
 def connect(host, pwfile):
     d = sb.Device(host)
-    login = d.get_json("/api/login")
+    login = sb.get_json_again(d, "/api/login")
     if not login.get("password_set"):
         sys.exit(f"{host} has no web password: set one over USB with webpass")
     d.key = sb.derive(password(pwfile), bytes.fromhex(login["salt"]))
-    d.auth("POST", "/api/check")                 # a wrong password fails here, once
+    sb.auth_again(d, "POST", "/api/check")       # a wrong password fails here, once
     return d
 
 
@@ -48,14 +48,14 @@ def main(argv=None):
         ap.error("give exactly one of: an update file, --rollback, --confirm")
     try:
         d = connect(a.host, a.password_file)
-        st = d.get_json("/status")
+        st = sb.get_json_again(d, "/status")
         print(f"{a.host}: {st['version']} in slot {'AB'[st['running_slot']]}, boot {st['boots']}")
         if a.confirm:
             sl = st["slots"][st["running_slot"]]
             if sl["confirmed"]:
                 print(f"{a.host}: {st['version']} in slot {'AB'[st['running_slot']]} is already confirmed")
                 return
-            d.auth("POST", "/confirm", b"")
+            sb.auth_again(d, "POST", "/confirm")
             print(f"{a.host}: {st['version']} in slot {'AB'[st['running_slot']]}, confirmed")
             return
         if a.rollback:

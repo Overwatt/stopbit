@@ -125,6 +125,70 @@ class Flow(unittest.TestCase):
             sb.install_app(d, a + b)
         self.assertTrue(str(c.exception).startswith("unexpected answer to /install/begin: "))
         self.assertNotIn(("POST", "/install"), d.sent)
+    def test_auth_again(self):
+        d = Stub([(200, b"n1"), TimeoutError("timed out"), (200, b"n2"), (200, b"ok\n")])
+        self.assertEqual(sb.auth_again(d, "POST", "/api/check"), b"ok\n")
+        self.assertEqual(d.sent, [("GET", "/nonce"), ("POST", "/api/check")] * 2)
+        d = Stub([ConnectionResetError(54, "reset"), (200, b"n2"), (200, b"ok\n")])     # the nonce itself
+        self.assertEqual(sb.auth_again(d, "POST", "/confirm"), b"ok\n")
+        self.assertEqual(d.sent, [("GET", "/nonce"), ("GET", "/nonce"), ("POST", "/confirm")])
+        d = Stub([(200, b"n"), http.client.RemoteDisconnected("gone")] * 3)
+        with self.assertRaises(sb.GatewayError) as c: sb.auth_again(d, "POST", "/confirm")
+        self.assertEqual(str(c.exception), "POST /confirm: no answer in 3 tries (RemoteDisconnected: gone)")
+        self.assertEqual(len(d.sent), 6)
+        d = Stub([(200, b"n"), (401, b"bad auth")])                  # an answer is an answer: not asked again
+        with self.assertRaises(sb.GatewayError) as c: sb.auth_again(d, "POST", "/confirm")
+        self.assertEqual((c.exception.status, len(d.sent)), (401, 2))
+    def test_get_json_again(self):
+        d = Stub([TimeoutError("timed out"), (200, b'{"a":1}')])
+        self.assertEqual(sb.get_json_again(d, "/status"), {"a": 1})
+        d = Stub([TimeoutError("timed out")] * 3)
+        with self.assertRaises(sb.GatewayError) as c: sb.get_json_again(d, "/status")
+        self.assertEqual(str(c.exception), "GET /status: no answer in 3 tries (TimeoutError: timed out)")
+        d = Stub([(404, b"not found")])
+        with self.assertRaises(sb.GatewayError) as c: sb.get_json_again(d, "/x")
+        self.assertEqual((c.exception.status, len(d.sent)), (404, 1))
+    def test_install_cmm_begin_asked_again(self):
+        a, b = cmm_img(0x0800C000, 2048), cmm_img(0x08040000, 2052)
+        d = Stub([(200, b"n1"), TimeoutError("timed out"), (200, b"n2"), (200, b"ok slot=1\n"), (200, b"n3"), (200, b"ok slot=1\n")])
+        self.assertEqual(sb.install_app(d, a + b), 1)
+        self.assertEqual([p for m, p in d.sent if m == "POST"], ["/install/begin", "/install/begin", "/install"])
+        busy = (409, b'{"ok":false,"error":"An update is already under way."}')
+        d = Stub([(200, b"n1"), TimeoutError("timed out"), (200, b"n2"), busy,      # the first try's erase is still running
+                  (200, b"n3"), (200, b"ok slot=0\n"), (200, b"n4"), (200, b"ok slot=0\n")])
+        self.assertEqual(sb.install_app(d, a + b), 0)
+        trial = (409, b'{"ok":false,"error":"The running firmware is on trial: confirm it or roll back first."}')
+        d = Stub([(200, b"n1"), trial])                              # a refusal at the first try is a refusal
+        with self.assertRaises(sb.GatewayError) as c: sb.install_app(d, a + b)
+        self.assertEqual((c.exception.status, len(d.sent)), (409, 2))
+    def test_install_cmm_image_taken_answer_lost(self):
+        a, b = cmm_img(0x0800C000, 2048), cmm_img(0x08040000, 2052)
+        new = b'{"mode":"app","version":"v-1","running_slot":1,"boots":9}'
+        d = Stub([(200, b"n1"), (200, b"ok slot=1\n"), (200, b"n2"), ConnectionResetError(54, "reset"),
+                  ConnectionRefusedError(61, "restarting"), (200, new)])
+        self.assertEqual(sb.install_app(d, a + b), 1)
+        self.assertEqual([p for m, p in d.sent if m == "POST"], ["/install/begin", "/install"])
+        self.assertEqual(d.sent[-1], ("GET", "/status"))
+    def test_install_cmm_image_sent_again(self):
+        a, b = cmm_img(0x0800C000, 2048), cmm_img(0x08040000, 2052)
+        old = (200, b'{"mode":"app","version":"v-0","running_slot":0,"boots":9}')
+        busy = (409, b'{"ok":false,"error":"An update is already under way."}')
+        d = Stub([(200, b"n1"), (200, b"ok slot=1\n"), (200, b"n2"), TimeoutError("timed out"),     # the image: no answer
+                  old, (200, b"n3"), busy,                                                           # it is still dropping the cut one
+                  old, (200, b"n4"), (200, b"ok slot=1\n"), (200, b"n5"), (200, b"ok slot=1\n")])
+        self.assertEqual(sb.install_app(d, a + b), 1)
+        self.assertEqual([p for m, p in d.sent if m == "POST"],
+                         ["/install/begin", "/install", "/install/begin", "/install/begin", "/install"])
+        self.assertEqual(d.bodies[-1], b)
+        d = Stub([(200, b"n1"), (200, b"ok slot=1\n"), (200, b"n2"), TimeoutError("timed out"),     # and again: given up
+                  old, (200, b"n3"), (200, b"ok slot=1\n"), (200, b"n4"), TimeoutError("timed out"), old])
+        with self.assertRaises(sb.GatewayError) as c: sb.install_app(d, a + b)
+        self.assertEqual(str(c.exception), "POST /install: no answer to the image, twice (TimeoutError: timed out)")
+    def test_confirm_asked_again(self):
+        st = b'{"mode":"app","version":"new","running_slot":1,"boots":5}'
+        d = Stub([(200, st), (200, b"n1"), TimeoutError("timed out"), (200, b"n2"), (200, b"ok\n")])
+        self.assertEqual(sb.confirm_started(d, "new", 1, 4)["boots"], 5)
+        self.assertEqual(d.sent[-1], ("POST", "/confirm"))
     def test_install_n540_unchanged(self):
         img = bytearray(0x400)
         img[0x2A0:0x2A4] = b"N5AP"

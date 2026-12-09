@@ -145,7 +145,8 @@ struct net {
     uint16_t cmd_rport;          /* the client an AT+CIPSTOP is for */
     /* clients, and those waiting for an AT+CIPSTOP */
     struct net_client cl[NET_CLIENTS];
-    struct { uint16_t rport; uint8_t id, alt, tries; } stops[NET_CLIENTS];   /* alt: the id to try on ERROR */
+    struct { uint16_t rport; uint8_t id, alt, tries, lost; } stops[NET_CLIENTS];   /* alt: the id to try on ERROR;
+                                                                                      lost: unanswered once */
     uint8_t  nstops;
     bool     stopped;            /* the last of a stop and a piece was a stop: a queued piece goes next */
     /* the broker socket */
@@ -164,5 +165,7 @@ struct net {
     int8_t   rssi;
     uint32_t ip;
     uint32_t restarts, cmd_errors, send_errors, send_fails, dropped;
+    uint32_t quiet_ms;                /* how long this quiet lasts */
+    uint16_t quiet_rport;             /* the client whose CLOSED ends it early, or 0 */
 };
 #endif
