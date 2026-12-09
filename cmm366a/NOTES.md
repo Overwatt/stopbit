@@ -863,7 +863,8 @@ page and `/status` probed every 2 s throughout). All passed.
 9. Reset to the app's clock: 81 ms, three times, both slots intact (`reset` on the console,
    then `/status`'s `uptime_ms` with a 30 ms round trip).
 
-Seen during the tests, not explained yet:
+Seen during the tests, not explained then (both are the module's failed sends: see "Sends the
+module cannot make", 2026-12-09):
 
 - Two installs in a row, 2 to 4 minutes after test 6's watchdog restarts, failed. Each time
   `/install/begin` had erased the spare slot and then `/install` was reset 0.12 s in (`dropped`
@@ -903,6 +904,68 @@ Seen during the tests, not explained yet:
   client from a computer asked once and stayed silent. It was still open and listed at 4 min
   55 s; by 5 min 10 s the CMM had closed it (`idle_closed` 1) and only the panel was listed.
 
+## Sends the module cannot make, and a stop it loses (2026-12-09)
+
+Network installs failed now and then: two of two one morning (a connection reset, then
+`/nonce` unanswered for 10 s right after `/install/begin`), later about one in five. It was
+the same as the two "not explained yet" items above (2026-12-07). The debug build's `modlog`
+gained times and a stop at the first trouble for this (above all so the lead-up is kept: the
+4 KB roll past a fault in about 10 s).
+
+What the module does (A276, three captures with times):
+
+- **A send it cannot make.** A client connects, its request arrives, the reply's
+  `AT+CIPSEND=<id>,<rport>,<n>` gets its `>` and its bytes, and then nothing for 2.0 s, then
+  `ERROR`. The client is still listed, `AT` is answered at once, other clients' sends work
+  straight after. The same send again: 2.0 s, `ERROR`. A `CIPSTOP` for it is answered `OK`, but
+  the peer sees no close: it waits out its own timeout (60 s for a signed POST), and only then
+  does the module say `CLOSED`. So that one connection is dead from the start, while its
+  request got through. Seen for the Manager's second request of a poll (`/status`, then
+  `/api/hardware`, back to back), for `/install/begin`'s answer after the erase, and for
+  `/api/check` (the third connection of a sign-in, back to back).
+- **What brings it on is not known.** Not connections that overlap (100 rounds with a second
+  client arriving 3 to 40 ms into a reply: none). Not one host's connections following each
+  other at once (40 sign-ins of 3 back to back: none), though every capture was such a
+  connection. Not the erase by itself (`/install/begin`, then a request every 0.4 s: clean).
+  With one client asking `/status` every 0.4 s and a Manager polling every 28 s, about one
+  reply in 300 to 600 stalled; several came within a minute of a restart.
+- **A stop it loses.** Two clients that wait for the unit to close (they read to the end, as
+  `curl` does without a Content-Length): 3 s later net stops both. `CIPSTOP=2,<a>` `OK`, `AT`
+  `OK`, `CIPSTOP=2,<b>`, and the module's `+CIPEVENT:CLIENT,CLOSED,...,<a>` lands in the middle
+  of that command's echo (`AT+CIPSTOP=2,587` then the event): no answer to it, ever. 5 s later
+  net restarted the module (all clients dropped, MQTT opened again). Two runs of three.
+
+What the firmware did with them: after the `ERROR` it probed, sent the same piece again
+(another 2 s), then closed the client: 4 to 5 s in which no client got anything, Modbus
+replies included. And any command with no answer was a module restart.
+
+Since then:
+
+- A send answered `ERROR` a second or more after its bytes does not go again (`SEND_DEAD_MS`).
+  An `ERROR` that comes at once still gets its second try (the module busy, as before).
+- After a client's stop, the next command waits for that client's `CLOSED`, 300 ms at most
+  (`STOP_QUIET_MS`). It usually comes within some tens of ms.
+- A client's stop with no answer in 2 s is probed and sent once more; unanswered again, or the
+  probe unanswered, the module restarts as before.
+- net counts every refused send (`send_fails`; the console's "sends refused"); `send errors`
+  still counts the clients given up on.
+- `tools/stopbitlib.py` (so `update.py` and the Manager) asks a signed request that may be
+  repeated again, with a new nonce, when no answer comes (3 tries). When the image gets no
+  answer, `/status` says whether the unit took it and restarted; if not, it is sent once more.
+
+On the board (debug build of 781e682): the two waiting clients, 8 rounds, both closed at 3 s,
+no command lost, no module restart. `update.py`, 10 installs in a row: 10 confirmed; one took
+19.5 s to write where the others took 5, a try without an answer ridden out. Before, with the
+old tool, 3 of 13 installs that day had failed.
+
+Two more things the traces showed:
+
+- After the module starts its servers by itself (its saved state, as after its own restart),
+  its data events carry socket id 0 for every client (`+CIPEVENT:SOCKET,0,<rport>,...`), not 1
+  or 2. net goes by the remote port and the first bytes, so it doesn't matter.
+- A new client's data event can come before its `CONNECTED` (a close and a connect back to
+  back). net holds the bytes until then (`EARLY_MS`).
+
 ## Still unknown
 
 - Whether the module keeps its TCP servers across a WiFi drop (`STATION_DOWN` then `UP`). After
@@ -912,3 +975,4 @@ Seen during the tests, not explained yet:
 - What the LINK port carries; whether a real Modbus device works on the RS232 port (none on
   hand).
 - How stock's PC software talks over USB, and the cloud protocol on port 91 (not needed now).
+- What makes the module unable to send on a connection it has just taken (2026-12-09).

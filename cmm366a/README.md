@@ -135,6 +135,10 @@ with the web key, and never prints the password or the key. It:
 3. waits for the unit, checks that it runs the new version in the new slot;
 4. confirms it (`/confirm`).
 
+The unit's WiFi module now and then fails to send one reply (NOTES.md). The tool asks again
+when no answer comes: up to 3 times for a step that may be repeated, and for the image it first
+reads `/status` to see whether the unit took it. An install then takes 15 to 20 s longer.
+
 Options:
 
 - `--no-confirm` stops before step 4. The new image stays on trial: the unit restarts 3 minutes
@@ -236,7 +240,10 @@ restart it). `modlog` hides as it records, so the secrets never enter its memory
 password (in `AT+WJAP=` and the module's echo of it) and the broker's name and port (in
 `AT+CIPSTART=3,` and its echo) show as `<hidden>`, and the data to and from clients and the
 broker (the page's requests carry signatures and settings, the MQTT login its password) shows only as
-`<N bytes>`. Commands and the module's answers show as they are.
+`<N bytes>`. Commands and the module's answers show as they are. A pause of 100 ms or more shows
+as `[+N ms]`. At the first trouble with the module (a send refused, a command unanswered, a
+client dropped, a module restart) the trace stops 700 characters later, so what led to it stays;
+`modlog go` records again.
 
 The gateway serves 4 Modbus TCP clients at once. A 5th takes the slot of a client that has sent
 nothing for 10 s and has no request waiting, one from its own address first, and that client's
