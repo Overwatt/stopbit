@@ -32,7 +32,7 @@ t ha     -I../src/lib -Isrc/app tests/test_ha.c src/app/ha.c src/app/hsc941.c sr
 t slots  -I../src/lib -Isrc/app tests/test_slots.c src/app/slots.c ../src/lib/sha256.c
 t fwup   -I../src/lib -Isrc/app tests/test_fwup.c src/app/fwup.c src/app/slots.c ../src/lib/sha256.c ../src/lib/signreq.c
 # web.c with the page the firmware embeds; the board, net and the rest are test_web.c's stubs.
-mkdir -p "$O/gen" && python3 -I tools/embed_web.py web/index.html "$O/gen/web_page.h"
+python3 -I ../tools/embed.py web/index.html "$O/gen/web_page.h" > /dev/null
 t web    -I../src/lib -Isrc/app -Isrc/hw -I"$O/gen" tests/test_web.c src/app/web.c src/app/http.c src/app/gate.c \
          src/app/proto.c src/app/config.c src/app/fwup.c src/app/slots.c ../src/lib/acl.c ../src/lib/ip4.c \
          ../src/lib/sha256.c ../src/lib/signreq.c

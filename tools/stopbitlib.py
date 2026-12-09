@@ -5,7 +5,7 @@ Requests that change something are signed: X-Auth = HMAC-SHA256(key, nonce "\n" 
 good once. Keys are PBKDF2-HMAC-SHA256(password, the unit's salt, 30000 rounds)."""
 import hashlib, hmac, http.client, json, re, socket, time
 
-PBKDF2_ROUNDS = 30000        # must match web/index.html and manager/web/crypto.js
+PBKDF2_ROUNDS = 30000        # must match web/shared/sign.js and manager/web/crypto.js
 DEV_LINE = re.compile(r"dev(\d+)\.")
 MAGIC = {b"N5AP": ("n540", "app"), b"N8AP": ("n580", "app"), b"N5LD": ("n540", "loader"), b"N8LD": ("n580", "loader"),
          b"CMAP": ("cmm366a", "app"), b"CMLD": ("cmm366a", "loader")}

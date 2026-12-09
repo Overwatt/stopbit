@@ -405,7 +405,7 @@ static int app_post(void *ctx, const http_req_t *r, char *out, size_t cap, bool 
     return code;
 }
 
-static http_app_t app = {web_page, WEB_PAGE_LEN, app_get, app_post, NULL};
+static http_app_t app = {WEB_PAGE, WEB_PAGE_LEN, app_get, app_post, NULL};
 
 static bool is_post(const http_req_t *r, const char *path) { return !strcmp(r->method, "POST") && !strcmp(r->path, path); }
 

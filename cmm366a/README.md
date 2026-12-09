@@ -537,6 +537,9 @@ switch stays on the broker, shown as available but doing nothing. Clear
 
 All Python standard library only:
 
+- `../tools/embed.py`: builds the page (`web/index.html` with Stopbit's shared styles, header
+  parts and signing code from `../web/shared` put in) into the firmware; with `--page` it writes
+  the page as a browser gets it.
 - `tools/console.py`: run console commands; `--wifi-from FILE` enters WiFi settings from a file
   without printing them, and `--webpass-from FILE` likewise sets the web password (`webpass`,
   both prompts answered from the file; it prints `<webpass>` in its place). `--mqtt-from FILE`

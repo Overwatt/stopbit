@@ -119,13 +119,14 @@ file(GLOB FW_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/src/app/*.c
     ${CMAKE_SOURCE_DIR}/src/hw/*.c)
 list(APPEND FW_SOURCES ${LIB}/acl.c ${LIB}/ip4.c ${LIB}/modbus.c ${LIB}/sha256.c ${LIB}/pbkdf2.c ${LIB}/signreq.c)   # after src/hw, as before
-# The settings page, gzipped into a C array (build/gen/web_page.h).
+# The settings page with Stopbit's shared parts put in (../web/shared, ../tools/embed.py), gzipped
+# into a C array (build/gen/web_page.h).
+file(GLOB WEB_SHARED CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/../web/shared/*")
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/gen
-    COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/embed_web.py ${CMAKE_SOURCE_DIR}/web/index.html
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/../tools/embed.py ${CMAKE_SOURCE_DIR}/web/index.html
             ${CMAKE_BINARY_DIR}/gen/web_page.h
-    DEPENDS ${CMAKE_SOURCE_DIR}/web/index.html ${CMAKE_SOURCE_DIR}/tools/embed_web.py
+    DEPENDS ${CMAKE_SOURCE_DIR}/web/index.html ${WEB_SHARED} ${CMAKE_SOURCE_DIR}/../tools/embed.py
     COMMENT "Embedding web/index.html")
 add_library(cmm366a_app OBJECT
     ${CMAKE_BINARY_DIR}/gen/web_page.h

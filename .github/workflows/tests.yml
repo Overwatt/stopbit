@@ -54,9 +54,10 @@ jobs:
           ninja -C build-debug
       - name: The page's scripts parse
         run: |
+          python3 ../tools/embed.py --page web/index.html page.html
           python3 -c '
           import re, pathlib
-          page = pathlib.Path("web/index.html").read_text()
+          page = pathlib.Path("page.html").read_text()
           for i, js in enumerate(re.findall(r"<script>(.*?)</script>", page, re.S)):
               pathlib.Path(f"{i}.page.js").write_text(js)'
           for f in *.page.js; do node --check "$f"; done

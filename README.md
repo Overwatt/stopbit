@@ -250,9 +250,10 @@ src/net/      Ethernet driver, lwIP glue
 src/common/   flash, slots, watchdog
 src/lib/      plain C shared with cmm366a/: Modbus, address lists, IPv4 text, SHA-256
 src/board/    the pin map
-web/          the page, one file, built into the firmware
+web/          the gateways' page, built into the firmware; web/shared holds what every
+              device's page pulls in (styles, header parts, signing code)
 profiles/     device profiles, built into the firmware
-tools/        n540.py (updates, console), SWD scripts
+tools/        n540.py (updates, console), embed.py (builds a page), SWD scripts
 manager/      the multi-gateway web app (Docker image, stack, docs)
 cmm366a/      the SmartGen CMM366A-WiFi firmware (its own build, tests and docs)
 tests/        host, simulator, fuzz and on-device tests
@@ -260,7 +261,9 @@ docs/         GATEWAY, HARDWARE, NETWORK-UPDATE, DUMPS, HTTPS, ROADMAP
 ```
 
 [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md) record what the pages are for and how
-they look. Plans are in [ROADMAP.md](docs/ROADMAP.md).
+they look. Each device's page is one file that pulls the shared parts in with `/*@include NAME*/`
+or `<!--@include NAME-->`; `tools/embed.py --page web/index.html build/page.html` writes the
+page as a browser gets it. Plans are in [ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 

@@ -1,12 +1,9 @@
-// The page's crypto (web/index.html, between "crypto: begin" and "crypto: end") against values
-// from tools/stopbitlib.py: the sign-in key, a signed request, and the pads.
+// The pages' signing code (../web/shared/sign.js, which this page and the gateways' page pull in)
+// against values from tools/stopbitlib.py: the sign-in key, a signed request, and the pads.
 //   node tests/page_crypto.mjs        (from cmm366a/)
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const page = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-const parts = page.split("/* crypto: begin */");
-assert.equal(parts.length, 2, "one crypto: begin marker");
-const src = parts[1].split("/* crypto: end */")[0];
+const src = readFileSync(new URL("../../web/shared/sign.js", import.meta.url), "utf8");
 const c = new Function(src + ";return {sha,hmac,pbkdf2,cat,utf,hex,unhex,ROUNDS}")();
 assert.equal(c.ROUNDS, 30000);
 const key = c.pbkdf2(c.utf("correct horse"), c.unhex("00112233445566778899aabbccddeeff"), c.ROUNDS);

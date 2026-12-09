@@ -211,6 +211,9 @@ something that can be operated, or measured traffic.
 It must never look like the vendor's old web UI (frames and grey forms), and it must never
 look like a marketing dashboard (big number tiles, gradients, charts for show).
 
+The styles every device's page uses are one file, `web/shared/base.css`. A page adds only the
+rules for what it alone has, after it.
+
 **Key Characteristics:**
 - A verdict, then a list in a fixed order, then one report.
 - State marked by shape, word and colour together.

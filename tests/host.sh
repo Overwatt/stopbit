@@ -61,6 +61,7 @@ if out=$(python3 -I tests/test_mkstock.py 2>&1); then echo "mkstock: $out"; else
 if out=$(python3 -I tests/test_mkinstaller.py 2>&1); then echo "mkinstaller: $out"; else echo "mkinstaller: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_restorerun.py 2>&1); then echo "restorerun: $out"; else echo "restorerun: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_usrcrypt.py 2>&1); then echo "usrcrypt: $out"; else echo "usrcrypt: FAILED"; echo "$out"; fail=1; fi
+if out=$(python3 -I tests/test_embed.py 2>&1); then echo "embed: $out"; else echo "embed: FAILED"; echo "$out"; fail=1; fi
 if out=$(python3 -I tests/test_stopbitlib.py 2>&1); then echo "stopbitlib: $(echo "$out" | tail -1)"; else echo "stopbitlib: FAILED"; echo "$out"; fail=1; fi
 if out=$(cd manager/tests && python3 -m unittest -q 2>&1); then echo "manager: ok"; else echo "manager: FAILED"; echo "$out"; fail=1; fi
 if command -v node > /dev/null; then

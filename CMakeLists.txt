@@ -269,10 +269,12 @@ if(BOARD STREQUAL "n580")
     endif()
 endif()
 
+# The page with web/shared's parts put in (tools/embed.py), gzipped into a C array.
+file(GLOB WEB_SHARED CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/web/shared/*")
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/web_page.h
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/embed.py
             ${CMAKE_SOURCE_DIR}/web/index.html ${CMAKE_BINARY_DIR}/gen/web_page.h
-    DEPENDS ${CMAKE_SOURCE_DIR}/web/index.html ${CMAKE_SOURCE_DIR}/tools/embed.py)
+    DEPENDS ${CMAKE_SOURCE_DIR}/web/index.html ${WEB_SHARED} ${CMAKE_SOURCE_DIR}/tools/embed.py)
 file(GLOB PROFILE_TXT CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/profiles/*.txt")
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/profiles_gen.h
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/embed_profiles.py
