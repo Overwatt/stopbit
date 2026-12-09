@@ -899,6 +899,9 @@ Seen during the tests, not explained yet:
 - Then a client silent for 5 minutes with nothing waiting is closed too (`idle_closed`): the
   module passes on only about 5 clients per port, so gone clients it still counts could keep a
   new one from ever reaching the gateway, and the slot rule above needs that client's bytes.
+- On the board (release build of a7906fa, installed over the network): with the panel polling, a
+  client from a computer asked once and stayed silent. It was still open and listed at 4 min
+  55 s; by 5 min 10 s the CMM had closed it (`idle_closed` 1) and only the panel was listed.
 
 ## Still unknown
 
