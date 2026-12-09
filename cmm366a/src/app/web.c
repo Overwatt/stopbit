@@ -142,8 +142,8 @@ static void status_json(void *ctx, char *out, size_t cap) {
     mb_stats_t g;
     uint8_t ncl;
     gateway_stats(&g, &ncl);
-    uint32_t turned_away, replaced;
-    gateway_counts(&turned_away, &replaced);
+    uint32_t turned_away, replaced, idle_closed;
+    gateway_counts(&turned_away, &replaced, &idle_closed);
     size_t at = put(out, cap, 0, "{\"fw\":");
     at = put_str(out, cap, at, FW_VERSION);
     bool trial = w_fw->running >= 0 && w_fw->running < SLOT_COUNT && !w_fw->info[w_fw->running].confirmed;
@@ -159,12 +159,12 @@ static void status_json(void *ctx, char *out, size_t cap) {
     if (ns.ip) at = put_ip(out, cap, at, ns.ip); else at = put(out, cap, at, "null");
     at = put(out, cap, at, ",\"restarts\":%lu},\"gw\":{\"line\":\"%s\",\"requests\":%lu,\"replies\":%lu,\"exceptions\":%lu,"
              "\"timeouts\":%lu,\"bad\":%lu,\"busy\":%lu,\"refused\":%lu,\"turned_away\":%lu,\"replaced\":%lu,"
-             "\"last_ms\":%lu,\"max_ms\":%lu,\"avg_ms\":%lu},"
+             "\"idle_closed\":%lu,\"last_ms\":%lu,\"max_ms\":%lu,\"avg_ms\":%lu},"
              "\"clients\":[",
              (unsigned long)ns.restarts, w_cfg->line == CFG_LINE_RS232 ? "rs232" : "rs485", (unsigned long)g.requests,
              (unsigned long)g.replies,
              (unsigned long)g.exceptions, (unsigned long)g.timeouts, (unsigned long)g.bad, (unsigned long)g.busy,
-             (unsigned long)g.refused, (unsigned long)turned_away, (unsigned long)replaced,
+             (unsigned long)g.refused, (unsigned long)turned_away, (unsigned long)replaced, (unsigned long)idle_closed,
              (unsigned long)g.last_ms, (unsigned long)g.max_ms,
              (unsigned long)(g.replies ? g.total_ms / g.replies : 0));
     bool first = true;

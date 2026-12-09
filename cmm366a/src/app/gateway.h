@@ -19,10 +19,14 @@ void gateway_init(net_t *net, const cfg_t *cfg);           /* also opens the con
  * taken by a client that has gone. */
 #define GATEWAY_IDLE_MS 10000u
 void gateway_data(uint16_t rport, uint32_t ip, const uint8_t *d, size_t n, uint32_t now_ms);
-/* New clients turned away (no slot could be taken), and slots taken from quiet clients. */
-void gateway_counts(uint32_t *turned_away, uint32_t *replaced);
+/* New clients turned away (no slot could be taken), slots taken from quiet clients, and clients
+ * closed for silence (gateway_poll). */
+void gateway_counts(uint32_t *turned_away, uint32_t *replaced, uint32_t *idle_closed);
 void gateway_closed(uint16_t rport);
-void gateway_poll(uint32_t now_ms);                        /* the line's bytes in, modbus_poll */
+/* The line's bytes in, modbus_poll; then a client that has sent nothing for GATEWAY_TIMEOUT_MS
+ * and has no request queued or on the line is closed and its slot freed. */
+#define GATEWAY_TIMEOUT_MS 300000u
+void gateway_poll(uint32_t now_ms);
 /* The write list or the line settings changed: re-decide may_write per client, and re-open the
  * line if its port, speed or format changed. */
 void gateway_settings(const cfg_t *cfg);

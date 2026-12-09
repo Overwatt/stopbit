@@ -896,6 +896,9 @@ Seen during the tests, not explained yet:
   (`turned_away` 1); 11 s later another took the slot of the computer's first client, which was
   closed, and got its reply (`replaced` 1); the panel kept its slot. Closing the computer's
   clients cleanly freed their slots at once.
+- Then a client silent for 5 minutes with nothing waiting is closed too (`idle_closed`): the
+  module passes on only about 5 clients per port, so gone clients it still counts could keep a
+  new one from ever reaching the gateway, and the slot rule above needs that client's bytes.
 
 ## Still unknown
 

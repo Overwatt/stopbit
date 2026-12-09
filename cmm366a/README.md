@@ -240,9 +240,10 @@ broker (the page's requests carry signatures and settings, the MQTT login its pa
 
 The gateway serves 4 Modbus TCP clients at once. A 5th takes the slot of a client that has sent
 nothing for 10 s and has no request waiting, one from its own address first, and that client's
-connection is closed; with no such slot the 5th is closed. The WiFi module doesn't always report a
-client's close, so without this a client that had gone could keep its slot. The page and
-`/api/status` count both (`turned_away`, `replaced`). (The WiFi module itself passes on only
+connection is closed; with no such slot the 5th is closed. A client silent for 5 minutes with no
+request waiting is closed too, freeing its slot and the module's connection. The WiFi module
+doesn't always report a client's close, so without these a client that had gone could keep its
+slot. The page and `/api/status` count all three (`turned_away`, `replaced`, `idle_closed`). (The WiFi module itself passes on only
 about 5 clients per port: a 6th connects but its requests never arrive.)
 
 ## The page

@@ -73,9 +73,16 @@ static bool closed(uint16_t rport)
 
 static void counts(uint32_t want_turned, uint32_t want_replaced)
 {
-    uint32_t t, r;
-    gateway_counts(&t, &r);
+    uint32_t t, r, i;
+    gateway_counts(&t, &r, &i);
     assert(t == want_turned && r == want_replaced);
+}
+
+static uint32_t idle_closed(void)
+{
+    uint32_t t, r, i;
+    gateway_counts(&t, &r, &i);
+    return i;
 }
 
 /* A full table and a 5th client while every slot has been heard from lately: turned away. */
@@ -181,6 +188,42 @@ static void test_write_permission_own(void)
     assert(!has_client(A) && has_client(E));
 }
 
+/* A client silent for GATEWAY_TIMEOUT_MS is closed and its slot freed; one that spoke since isn't. */
+static void test_idle_closed(void)
+{
+    start();
+    gateway_data(1001, A, HALF, 2, now);
+    gateway_data(1002, B, HALF, 2, now);
+    gateway_data(1002, B, HALF, 2, now + 200000);              /* B spoke again */
+    gateway_poll(now + GATEWAY_TIMEOUT_MS - 1);
+    assert(N.nclosed == 0 && clients() == 2 && idle_closed() == 0);
+    gateway_poll(now + GATEWAY_TIMEOUT_MS);
+    assert(closed(1001) && N.nclosed == 1 && !has_client(A) && has_client(B) && clients() == 1);
+    assert(idle_closed() == 1);
+    counts(0, 0);
+    gateway_closed(1001);                                      /* net's close of it: nothing more */
+    assert(clients() == 1 && has_client(B));
+    gateway_data(1003, C, HALF, 2, now + GATEWAY_TIMEOUT_MS + 1);   /* the freed slot, no replacing */
+    assert(has_client(C) && clients() == 2);
+    counts(0, 0);
+    gateway_poll(now + 200000 + GATEWAY_TIMEOUT_MS);
+    assert(closed(1002) && !has_client(B) && idle_closed() == 2);
+}
+
+/* Silent too long but with a request queued or on the line: kept until it has been answered. */
+static void test_idle_busy_kept(void)
+{
+    start();
+    gateway_data(1001, A, READ, sizeof READ, now);
+    gateway_data(1002, B, READ, sizeof READ, now);
+    gateway_poll(now + GATEWAY_TIMEOUT_MS);                    /* A's goes on the line; B's waits */
+    assert(N.nclosed == 0 && clients() == 2);
+    uint32_t t = now + GATEWAY_TIMEOUT_MS;
+    for (int k = 0; k < 100 && clients() > 0; k++) gateway_poll(t += 100);   /* both time out */
+    assert(clients() == 0 && closed(1001) && closed(1002) && idle_closed() == 2);
+    assert(N.closed[0] == 1001 && N.closed[1] == 1002);       /* A first: its request ended first */
+}
+
 int main(void)
 {
     test_full_recent();
@@ -189,6 +232,8 @@ int main(void)
     test_same_address_first();
     test_busy_kept();
     test_write_permission_own();
+    test_idle_closed();
+    test_idle_busy_kept();
     puts("gateway: ok");
     return 0;
 }
