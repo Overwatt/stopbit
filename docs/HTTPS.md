@@ -38,7 +38,11 @@ Asking the gateway for another request makes another key: install the certificat
 
 mbedTLS 4.1.2 (supported to March 2029), TLS 1.2 only, one suite: ECDHE-ECDSA P-256 with
 AES-128-GCM. Sessions resume (tickets, keys changed every 12 hours and at every start). Up to 4 connections, kept open
-between requests for a minute; idle ones give way to new ones.
+between requests for a minute. When all 4 are taken, a new one takes the place of one that is
+only being kept open: first one whose client has already closed it, then the one unused for
+longest. One that has just connected and not asked yet
+keeps its place for a second (its handshake was the costly part, and its request is on its way);
+with no place to give, the new one is turned away and the client tries again.
 
 - **Handshakes do not hold up the ports.** The arithmetic runs on its own stack in slices of
   1 ms between passes of the main loop (`src/app/worker.c`). It is cooperative: the calls it

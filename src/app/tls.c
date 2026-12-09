@@ -27,6 +27,7 @@
 #define SHAKE_MS     20000u
 #define REQUEST_MS   20000u
 #define IDLE_MS      60000u
+#define FRESH_MS     1000u               /* a connection just up keeps its place this long without asking */
 #define STUCK_MS     180000u             /* a reply nobody takes; installs are slow too */
 #define TICKET_MS    (12u * 3600u * 1000u)
 #define SEND_MAX     2048u               /* plaintext per record sent */
@@ -345,12 +346,16 @@ struct tls {
     struct pbuf *q;                      /* received, not yet read */
     uint32_t q_off, flush;               /* flush: length of a write to repeat */
     uint32_t at, since;                  /* last activity; accepted */
+    uint32_t order;                      /* last activity, in the order things happened (at is whole ms) */
+    bool     asked;                      /* a request's bytes have come on it */
     uint32_t slices0;
     int      ret;
     void    *http;
     mbedtls_ssl_context ssl;
 };
 static struct tls s_t[TLS_MAX], *s_shaking;
+static uint32_t s_order;
+static void active(struct tls *t) { t->at = HAL_GetTick(); t->order = ++s_order; }
 static struct tcp_pcb *s_listen;
 static uint32_t s_shakes, s_failed, s_refused, s_last_ms, s_last_slices;
 
@@ -401,7 +406,7 @@ static err_t cb_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
         return ERR_OK;
     }
     if (!p) { t->eof = true; return ERR_OK; }
-    t->at = HAL_GetTick();
+    active(t);
     if (t->q) pbuf_cat(t->q, p);
     else { t->q = p; t->q_off = 0; }
     return ERR_OK;
@@ -448,14 +453,25 @@ static err_t cb_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     struct tls *t = NULL, *idle = NULL;
     uint32_t now = HAL_GetTick();
+    bool gone = false;                   /* idle's client has closed */
     (void)arg;
     if (err != ERR_OK || !pcb) return ERR_VAL;
+    /* No free place: one that is only being kept alive makes room. First one whose client has
+     * closed, which service() has only not come to yet: a client that closes and opens again
+     * is often here before that, and its old place is the one to give it. Then the one not used
+     * for longest. Not one that has just come up and not asked yet: its request is on its way
+     * and its handshake was the costly part, and put out it would only come again (clients that
+     * open and close fast kept two others to a few pages in 12 s that way). After FRESH_MS of
+     * silence it may go too. */
     for (int i = 0; i < TLS_MAX; i++) {
         struct tls *c = &s_t[i];
         if (c->state == T_FREE) { t = c; break; }
-        if (c->state == T_OPEN && c->http && http_tls_idle(c->http) && (!idle || now - c->at > now - idle->at)) idle = c;
+        if (c->state != T_OPEN || !c->http || !http_tls_idle(c->http)) continue;
+        bool left = c->eof || c->dead;
+        if (!left && !c->asked && now - c->at < FRESH_MS) continue;
+        if (!idle || left > gone || (left == gone && (int32_t)(c->order - idle->order) < 0)) { idle = c; gone = left; }
     }
-    if (!t && idle) { finish(idle); t = idle; }      /* one that is only being kept alive */
+    if (!t && idle) { finish(idle); t = idle; }
     if (!t) {
         s_refused++;
         tcp_abort(pcb);
@@ -464,6 +480,7 @@ static err_t cb_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     t->state = T_HELLO;
     t->pcb = pcb;
     t->at = t->since = now;
+    t->order = ++s_order;
     tcp_arg(pcb, t);
     tcp_recv(pcb, cb_recv);
     tcp_err(pcb, cb_err);
@@ -515,7 +532,7 @@ static void shaken(struct tls *t)
     s_shakes++;
     s_last_ms = HAL_GetTick() - t->since;
     s_last_slices = w.slices - t->slices0;
-    t->at = HAL_GetTick();
+    active(t);
     t->state = T_OPEN;
     if (!(t->http = http_tls_open(t))) { s_refused++; t->state = T_CLOSE; }
 }
@@ -537,7 +554,7 @@ static void wrote(struct tls *t, int r, uint32_t n)
 
 void tls_write(tls_t *t, const void *d, uint32_t n)
 {
-    t->at = HAL_GetTick();
+    active(t);
     if (n) wrote(t, mbedtls_ssl_write(&t->ssl, d, n), n);
 }
 
@@ -545,7 +562,7 @@ void tls_close(tls_t *t)
 {
     t->http = NULL;
     t->state = T_CLOSE;
-    t->at = HAL_GetTick();
+    active(t);
 }
 
 /* Read the clock here, not earlier: `at` may have moved on since. */
@@ -575,7 +592,8 @@ static void service(struct tls *t)
         int r = mbedtls_ssl_read(&t->ssl, buf, want < sizeof buf ? want : sizeof buf);
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) break;
         if (r <= 0) { t->dead = true; break; }          /* closed, or nonsense */
-        t->at = HAL_GetTick();
+        active(t);
+        t->asked = true;
         took += (uint32_t)r;
         http_tls_data(t->http, buf, (uint32_t)r);
     }

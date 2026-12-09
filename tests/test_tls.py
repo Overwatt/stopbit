@@ -187,6 +187,27 @@ quiet("mixed"); ok(f"{sum(done)} pages during {tls()['handshakes'] - n0} handsha
 idle = [conn() for _ in range(4)]; [get(s, "/status") for s in idle]
 for i in range(4): s = conn(); assert get(s, "/status")[0] == 200; s.close()
 [s.close() for s in idle]; quiet("idle"); ok("idle ones make room")
+# ... but one that has only just come up keeps its place until it has asked once, or a second has
+# passed: its first request is on its way, and its handshake was the costly part
+fresh = [conn() for _ in range(4)]
+try: s = conn(timeout=5); get(s, "/status"); s.close(); took = True
+except (OSError, EOFError): took = False
+assert not took, "a connection that had not asked yet was put out for a newer one"
+assert [get(s, "/status")[0] for s in fresh] == [200] * 4          # all four still there
+s = conn(); assert get(s, "/status")[0] == 200; s.close()            # now they are only kept alive: one makes room
+[s.close() for s in fresh]; quiet("fresh")
+fresh = [conn() for _ in range(4)]; time.sleep(1.3)                  # silent for over a second: one makes room
+s = conn(); assert get(s, "/status")[0] == 200; s.close(); [s.close() for s in fresh]; quiet("fresh and silent")
+ok("one just up keeps its place for a second")
+# one whose client has closed gives its place before any that is still open, however lately it was used
+kept = [conn() for _ in range(3)]; [get(s, "/status") for s in kept]
+last = conn(); get(last, "/status")
+for i in range(30):
+    last.close(); last = conn()                                      # closes, and is back at once
+    assert get(last, "/status")[0] == 200
+try: assert [get(s, "/status")[0] for s in kept] == [200] * 3
+except (OSError, EOFError): raise SystemExit("one still open was put out for a new one, though another's client had just closed")
+last.close(); [s.close() for s in kept]; quiet("closed first"); ok("one whose client has closed makes room first")
 
 # cut off at every byte of a real handshake
 rec = []

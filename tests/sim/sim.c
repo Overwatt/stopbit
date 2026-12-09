@@ -144,6 +144,40 @@ err_t dns_gethostbyname(const char *name, ip_addr_t *ip, void (*cb)(const char *
     return ERR_OK;
 }
 
+/* Takes what has come in on a connection: one piece, or its end. False: nothing came, or the
+ * connection is no more. */
+static bool hear(struct tcp_pcb *p)
+{
+    uint8_t b[TCP_MSS];
+    if (!p->used || p->listening || p->connected || p->closing || p->wnd <= 0 || p->eof) return false;
+    size_t want = p->wnd < TCP_MSS ? (size_t)p->wnd : TCP_MSS;
+    ssize_t k = recv(p->fd, b, want, 0);
+    if (k > 0) {
+        p->wnd -= (int)k;
+        size_t cut = k > 1 && rand() % 3 == 0 ? (size_t)rand() % (size_t)k : 0;   /* sometimes a chain */
+        struct pbuf *h = NULL, **tail = &h;
+        for (size_t at = 0; at < (size_t)k;) {
+            size_t n = at == 0 && cut ? cut : (size_t)k - at;
+            struct pbuf *q = calloc(1, sizeof *q);
+            q->payload = malloc(n);
+            memcpy(q->payload, b + at, n);
+            q->len = (u16_t)n;
+            q->ref = 1;
+            s_pbufs++;
+            q->tot_len = (u16_t)((size_t)k - at);
+            *tail = q; tail = &q->next;
+            at += n;
+        }
+        return p->rx(p->arg, p, h, ERR_OK) != ERR_ABRT;
+    }
+    if (k == 0) {
+        p->eof = true;
+        return !p->rx || p->rx(p->arg, p, NULL, ERR_OK) != ERR_ABRT;
+    }
+    if (errno != EAGAIN) { tcp_err_fn e = p->err; void *a = p->arg; drop(p); if (e) e(a, ERR_RST); }
+    return false;
+}
+
 static void serve(struct tcp_pcb *p)
 {
     if (p->connected) {                 /* an outgoing one, until it is up */
@@ -166,6 +200,10 @@ static void serve(struct tcp_pcb *p)
         n->fd = fd;
         n->port = p->port;
         n->polled = t_now;
+        /* On a wire things are heard in the order they were sent. A client that closes one
+         * connection and at once opens another must not be seen to open first: all its places
+         * would look taken, and the gateway would put out one that is in use to make room. */
+        for (int i = 0; i < 40; i++) if (P[i].port == p->port && &P[i] != n) while (hear(&P[i])) {}
         p->acc(p->arg, n, ERR_OK);
         return;
     }
@@ -182,32 +220,7 @@ static void serve(struct tcp_pcb *p)
         if (!p->out_n) { shutdown(p->fd, SHUT_WR); closed(p); drop(p); }
         return;
     }
-    if (p->wnd > 0 && !p->eof) {
-        uint8_t b[TCP_MSS];
-        size_t want = p->wnd < TCP_MSS ? (size_t)p->wnd : TCP_MSS;
-        ssize_t k = recv(p->fd, b, want, 0);
-        if (k > 0) {
-            p->wnd -= (int)k;
-            size_t cut = k > 1 && rand() % 3 == 0 ? (size_t)rand() % (size_t)k : 0;   /* sometimes a chain */
-            struct pbuf *h = NULL, **tail = &h;
-            for (size_t at = 0; at < (size_t)k;) {
-                size_t n = at == 0 && cut ? cut : (size_t)k - at;
-                struct pbuf *q = calloc(1, sizeof *q);
-                q->payload = malloc(n);
-                memcpy(q->payload, b + at, n);
-                q->len = (u16_t)n;
-                q->ref = 1;
-                s_pbufs++;
-                q->tot_len = (u16_t)((size_t)k - at);
-                *tail = q; tail = &q->next;
-                at += n;
-            }
-            if (p->rx(p->arg, p, h, ERR_OK) == ERR_ABRT) return;
-        } else if (k == 0) {
-            p->eof = true;
-            if (p->rx && p->rx(p->arg, p, NULL, ERR_OK) == ERR_ABRT) return;
-        } else if (errno != EAGAIN) { tcp_err_fn e = p->err; void *a = p->arg; drop(p); if (e) e(a, ERR_RST); return; }
-    }
+    hear(p);
     if (p->used && !p->closing && p->poll && t_now - p->polled >= 1000) { p->polled = t_now; p->poll(p->arg, p); }
 }
 
