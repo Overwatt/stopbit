@@ -41,6 +41,8 @@ typedef struct {
     uint32_t ip;             /* network order, 0 = none */
     uint8_t  clients;        /* connected now */
     uint32_t restarts, cmd_errors, send_errors;
+    uint32_t send_fails;     /* sends the module refused or lost, each try (send_errors: the clients
+                                and broker sessions given up on after them) */
     uint32_t dropped;        /* clients net closed itself: no CONNECTED within 2 s, early data
                                 overflowed, neither Modbus nor HTTP, no kind 10 s after CONNECTED,
                                 or the table was full */
@@ -161,6 +163,6 @@ struct net {
     /* status */
     int8_t   rssi;
     uint32_t ip;
-    uint32_t restarts, cmd_errors, send_errors, dropped;
+    uint32_t restarts, cmd_errors, send_errors, send_fails, dropped;
 };
 #endif

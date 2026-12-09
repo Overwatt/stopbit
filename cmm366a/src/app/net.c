@@ -352,7 +352,7 @@ static void station_down(net_t *n)
  * piece may have reached the broker, so a retry would break its stream; MQTT opens a new one. */
 static void sent(net_t *n, int r)
 {
-    if (r != R_OK) { n->settle = true; n->settle_slow = true; }
+    if (r != R_OK) { n->send_fails++; n->settle = true; n->settle_slow = true; }
     if (n->piece_id == NET_BROKER_ID) {
         piece_done(n);
         if (r == R_OK) { n->fails = 0; return; }
@@ -977,6 +977,7 @@ void net_status(const net_t *n, net_status_t *s)
     s->restarts = n->restarts;
     s->cmd_errors = n->cmd_errors;
     s->send_errors = n->send_errors;
+    s->send_fails = n->send_fails;
     s->dropped = n->dropped;
     s->no_ssid = !n->ssid[0];
 }

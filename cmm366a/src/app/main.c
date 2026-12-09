@@ -154,13 +154,26 @@ static void apply(void) {
 #ifdef CMM_DEBUG
 /* Debug builds: the last 4 KB to and from the module, for `modlog`. modlog.c scrubs the bytes
  * as they are recorded (the WiFi password, every send's payload, every client's data), so the
- * ring never holds a secret. */
+ * ring never holds a secret. Pauses of 100 ms or more are noted. At the first trouble (a send
+ * refused, a command unanswered, a client dropped, the module restarted) the trace stops
+ * MLOG_AFTER characters later, so what led to it is still there; `modlog go` records again. */
+#define MLOG_AFTER 700
 static modlog_t mlog;
+static uint32_t mlog_trouble, mlog_t_held;
 static void modlog_out(void *ctx, const char *s, size_t n) { (void)ctx; console_write(s, n); }
 static void cmd_modlog(int argc, char **argv) {
-    (void)argc; (void)argv;
+    if (argc > 1 && !strcmp(argv[1], "go")) { modlog_go(&mlog); console_printf("recording\r\n"); return; }
     modlog_print(&mlog, modlog_out, NULL);
     console_printf("\r\n");
+    if (modlog_held(&mlog))
+        console_printf("(stopped after trouble with the module, %lu s ago; `modlog go` records again)\r\n",
+                       (unsigned long)((board_ms() - mlog_t_held) / 1000));
+}
+/* Called each pass with net's counts: the first change asks the trace to stop. */
+static void modlog_watch(const net_status_t *s) {
+    uint32_t sum = s->restarts + s->cmd_errors + s->send_errors + s->send_fails + s->dropped;
+    if (sum != mlog_trouble && !modlog_held(&mlog) && !mlog.hold) { modlog_hold(&mlog, MLOG_AFTER); mlog_t_held = board_ms(); }
+    mlog_trouble = sum;
 }
 #endif
 
@@ -168,7 +181,7 @@ static size_t io_write(void *ctx, const uint8_t *d, size_t n) {
     (void)ctx;
     size_t k = mod_uart_write(d, n);
 #ifdef CMM_DEBUG
-    if (k) modlog_tx(&mlog, d, k);
+    if (k) { modlog_at(&mlog, board_ms()); modlog_tx(&mlog, d, k); }
 #endif
     return k;
 }
@@ -317,10 +330,10 @@ static void cmd_status(int argc, char **argv) {
     char ip[16] = "none";
     if (ns.ip) ip4_fmt(ns.ip, ip);
     console_printf("wifi: %s, address %s, signal %d dBm, %u clients; module restarts %lu, command errors %lu, "
-                   "send errors %lu, dropped %lu\r\n",
+                   "sends refused %lu, send errors %lu, dropped %lu\r\n",
                    ns.state == NET_JOINING && ns.no_ssid ? "no network set (use wifi)" : states[ns.state & 7], ip,
                    ns.rssi, ns.clients, (unsigned long)ns.restarts, (unsigned long)ns.cmd_errors,
-                   (unsigned long)ns.send_errors, (unsigned long)ns.dropped);
+                   (unsigned long)ns.send_fails, (unsigned long)ns.send_errors, (unsigned long)ns.dropped);
     mb_stats_t g;
     uint8_t ncl;
     gateway_stats(&g, &ncl);
@@ -675,7 +688,7 @@ static const console_cmd_t commands[] = {
     {"mqtt",   "[off]         set the MQTT broker (asks; the password isn't shown), or turn MQTT off", cmd_mqtt},
 #ifdef CMM_DEBUG
     {"module", "off           DEBUG BUILD: cut the module's power (a fault test)", cmd_module},
-    {"modlog", "              DEBUG BUILD: the last 4 KB to and from the module (secrets and payloads hidden)", cmd_modlog},
+    {"modlog", "[go]         DEBUG BUILD: the last 4 KB to and from the module (secrets and payloads hidden); it stops after trouble, go records again", cmd_modlog},
 #endif
 };
 
@@ -742,6 +755,7 @@ int main(void) {
         size_t k;
         while ((k = mod_uart_read(buf, sizeof buf)) > 0) {
 #ifdef CMM_DEBUG
+            modlog_at(&mlog, board_ms());
             modlog_rx(&mlog, buf, k);
 #endif
             net_rx(&net, buf, k, board_ms());
@@ -757,6 +771,9 @@ int main(void) {
         usb_mqtt();                        /* ... and the USB power's */
         net_status_t ns;
         net_status(&net, &ns);
+#ifdef CMM_DEBUG
+        modlog_watch(&ns);
+#endif
         cmm_fill(&ns);
         ha_tick(&ha, &mq, &pl, &rl, &inp, &cs, board_ms());  /* at most one message, sent by mqtt_poll */
         mqtt_poll(&mq, board_ms(), ns.state == NET_UP);

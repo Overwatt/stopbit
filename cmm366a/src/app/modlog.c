@@ -13,17 +13,36 @@ static const char MARK[] = "WJAP=";
 
 void modlog_init(modlog_t *m) { memset(m, 0, sizeof *m); }
 
+static void keep(modlog_t *m, char c)
+{
+    m->ring[m->n++ % MODLOG_SIZE] = c;
+    if (!m->n) m->n = MODLOG_SIZE;              /* the count wrapped: the ring stays full */
+}
+
+/* Record text, counting down to a stop if one is set. */
+static void rec(modlog_t *m, const char *s, size_t n)
+{
+    for (size_t i = 0; i < n && !m->held; i++) {
+        keep(m, s[i]);
+        if (m->hold && !--m->hold) m->held = true;
+    }
+}
+
 static void put(modlog_t *m, uint8_t dir, const char *s, size_t n)
 {
-    if (!n) return;
+    if (!n || m->held) return;
+    if (m->timed && m->now - m->t_last >= MODLOG_GAP_MS) {   /* a pause: noted, and the run starts again */
+        char t[24];
+        int k = snprintf(t, sizeof t, "\r\n[+%lu ms]", (unsigned long)(m->now - m->t_last));
+        rec(m, t, (size_t)k);
+        m->dir = 0;
+    }
+    m->t_last = m->now;
     if (dir != m->dir) {
         m->dir = dir;
-        put(m, dir, dir == DIR_TX ? "\r\nTX " : "\r\nRX ", 5);
+        rec(m, dir == DIR_TX ? "\r\nTX " : "\r\nRX ", 5);
     }
-    for (size_t i = 0; i < n; i++) {
-        m->ring[m->n++ % MODLOG_SIZE] = s[i];
-        if (!m->n) m->n = MODLOG_SIZE;          /* the count wrapped: the ring stays full */
-    }
+    rec(m, s, n);
 }
 static void put_str(modlog_t *m, uint8_t dir, const char *s) { put(m, dir, s, strlen(s)); }
 
@@ -167,6 +186,29 @@ void modlog_rx_reset(modlog_t *m)
 }
 
 bool modlog_rx_in_data(const modlog_t *m) { return m->skip != 0; }
+
+void modlog_at(modlog_t *m, uint32_t now_ms)
+{
+    if (!m->timed) { m->timed = true; m->t_last = now_ms; }
+    m->now = now_ms;
+}
+
+void modlog_hold(modlog_t *m, uint32_t after)
+{
+    if (m->held || m->hold) return;
+    if (after) m->hold = after; else m->held = true;
+}
+
+bool modlog_held(const modlog_t *m) { return m->held; }
+
+void modlog_go(modlog_t *m)
+{
+    static const char mark[] = "\r\n-- stopped here; recording again --";
+    m->held = false;
+    m->hold = 0;
+    m->dir = 0;                                 /* the next run starts with its TX or RX */
+    for (size_t i = 0; i < sizeof mark - 1; i++) keep(m, mark[i]);
+}
 
 void modlog_print(const modlog_t *m, void (*out)(void *ctx, const char *s, size_t n), void *ctx)
 {

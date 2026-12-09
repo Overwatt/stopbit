@@ -1064,6 +1064,7 @@ static void t_send_errors(void)
     run(20);                                           /* twice (an AT after each): queue gone, client closed */
     EXPECT(cmds(0), "AT+CIPSEND=2,40002,1024|P1024|AT|AT+CIPSEND=2,40002,1024|P1024|AT|AT+CIPSTOP=2,40002|AT");
     CHECK(st().send_errors == 1 && st().cmd_errors == 0 && net_room(&net) == NET_TXBUF - 4);
+    CHECK(st().send_fails == 2);                       /* each refused send counts; one client given up on */
     char cl[40];
     snprintf(cl, sizeof cl, "closed %d 40002", NET_KIND_HTTP);
     CHECK(evcount(cl) == 1 && net_kind(&net, 40002) == NET_KIND_UNKNOWN && st().clients == 0);
@@ -1114,6 +1115,7 @@ static void t_send_errors(void)
     CHECK(evcount("closed 1 40001") == 1 && net_room(&net) == NET_TXBUF - 4);
     run(200);
     CHECK(count("AT+CIPSEND") == 1 && st().send_errors == 0 && st().restarts == 0);
+    CHECK(st().send_fails == 1);                       /* refused once, though no client was given up on */
 }
 
 /* ---- a send answered ERROR: the module may be busy (an A276 flash write after a client stop,

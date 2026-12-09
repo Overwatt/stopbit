@@ -49,6 +49,7 @@ static void clean(void)
     }
 }
 
+#define EXPECT_TEXT(want) do { if (strcmp(printed(), want)) { printf("line %d: got [%s]\n", __LINE__, text); abort(); } } while (0)
 static void tx(const char *s) { modlog_tx(&m, (const uint8_t *)s, strlen(s)); }
 static void rx(const char *s) { modlog_rx(&m, (const uint8_t *)s, strlen(s)); }
 static void rx_split(const char *s, size_t n, const size_t *cuts, size_t ncuts)
@@ -291,6 +292,62 @@ int main(void)
             at += k;
         }
     }
+
+    /* Hold: the trace stops so many characters later and keeps what led there; `go` records
+     * again. While it is stopped the scrubber still follows the stream, so nothing of a payload
+     * that was under way shows afterwards. */
+    modlog_init(&m);
+    tx("AT\r");
+    rx("\r\nOK\r\n");
+    size_t had = strlen(printed());
+    modlog_hold(&m, 10);
+    assert(!modlog_held(&m));
+    tx("AT+CIPSEND=1,49152,3\r");                       /* "\r\nTX " and the line: more than 10 */
+    assert(modlog_held(&m));
+    assert(strlen(printed()) == had + 10);
+    modlog_hold(&m, 500);                                /* stopped already: stays stopped */
+    assert(modlog_held(&m));
+    rx(ECHO);
+    tx(WJAP);
+    assert(strlen(printed()) == had + 10);               /* nothing more is recorded */
+    clean();
+    modlog_go(&m);
+    assert(!modlog_held(&m));
+    tx("AT\r");
+    assert(strstr(printed(), "-- stopped here; recording again --\r\nTX AT\\r"));
+    clean();
+    modlog_init(&m);                                     /* stopped in the middle of a payload */
+    modlog_hold(&m, 1);
+    size_t cut = (size_t)(strstr(sock, "Wh0le") - sock);
+    modlog_rx(&m, (const uint8_t *)sock, cut);
+    assert(modlog_held(&m));
+    modlog_go(&m);
+    modlog_rx(&m, (const uint8_t *)sock + cut, sock_n - cut);
+    clean();
+    assert(strstr(printed(), "+CIPEVENT:CLIENT,CLOSED,192.0.2.7,49152"));
+    assert(!strstr(printed(), "password=") && !strstr(printed(), "KeyWh0le"));
+    modlog_init(&m);                                     /* a second call while counting down changes nothing */
+    modlog_hold(&m, 8);
+    tx("AT\r");                                         /* 5 + 4 characters: stops at 8 */
+    assert(modlog_held(&m) && strlen(printed()) == 8);
+
+    /* Time: told the time before each write, the trace notes a pause of 100 ms or more. */
+    modlog_init(&m);
+    modlog_at(&m, 5000);
+    tx("AT\r");
+    modlog_at(&m, 5040);
+    rx("\r\nOK\r\n");
+    modlog_at(&m, 7540);
+    tx("AT\r");
+    modlog_at(&m, 7541);
+    rx("\r\nOK\r\n");
+    EXPECT_TEXT("\r\nTX AT\\r\r\nRX \\r\\nOK\\r\\n\r\n[+2500 ms]\r\nTX AT\\r\r\nRX \\r\\nOK\\r\\n");
+    modlog_init(&m);                                     /* a pause inside one direction's run */
+    modlog_at(&m, 100);
+    rx("\r\nOK\r\n");
+    modlog_at(&m, 400);
+    rx("\r\nOK\r\n");
+    EXPECT_TEXT("\r\nRX \\r\\nOK\\r\\n\r\n[+300 ms]\r\nRX \\r\\nOK\\r\\n");
 
     puts("modlog: ok");
     return 0;
